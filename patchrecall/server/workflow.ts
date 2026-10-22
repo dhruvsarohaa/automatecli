@@ -107,7 +107,11 @@ export class Workflow {
       project.readiness = await checkReadiness(project, run.settings, this.memory, { probeModel: true, probeGraphWrite: true, signal }); await this.store.save();
       if (!project.readiness.ready) throw new Error(project.readiness.items.filter(item => item.status === "action_required").map(item => `${item.name}: ${item.detail}`).join("\n"));
       const observed = failures.map(check => `${check.command.command} ${check.command.args.join(" ")}\n${check.output.slice(-2000)}`).join("\n");
-      run.facts = await this.memory.request<Fact[]>("search", project, run.settings, { query: `${task.slice(0, 8000)}${observed ? `\nObserved baseline failures:\n${observed.slice(0, 4000)}` : ""}` }, signal);
+      const tombstones = (this.store.data.tombstones || []).filter(t => t.namespace === project.namespace).map(t => t.uuid);
+      run.facts = await this.memory.request<Fact[]>("search", project, run.settings, {
+        query: `${task.slice(0, 8000)}${observed ? `\nObserved baseline failures:\n${observed.slice(0, 4000)}` : ""}`,
+        tombstones,
+      }, signal);
       await this.phase(run, "recall", "done", `${run.facts.length} relevant facts retrieved`);
       await this.cycle(run, signal);
     });

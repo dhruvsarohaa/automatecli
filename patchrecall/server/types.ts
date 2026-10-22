@@ -18,7 +18,17 @@ export type ReadinessReport = { checkedAt: string; ready: boolean; items: Readin
 export type MemoryReceipt = { id: string; kind: "outcome" | "accepted" | "diagnostic"; status: "pending" | "synced"; createdAt: string; attempts: number; episodeId?: string; error?: string; nextRetryAt?: string };
 export type PhaseId = "prepare" | "diagnose" | "recall" | "edit" | "validate" | "review" | "remember";
 export type Phase = { id: PhaseId; status: "pending" | "running" | "done" | "failed" | "skipped"; detail: string };
-export type Fact = { uuid: string; fact: string; source: string[]; validAt?: string; invalidAt?: string };
+export type Fact = {
+  uuid: string;
+  fact: string;
+  source: string[];
+  validAt?: string;
+  invalidAt?: string;
+  kind?: "accepted" | "checked" | "diagnostic";
+  commitSha?: string;
+  acceptance?: "explicit_user_acceptance" | "automatic_candidate_check";
+};
+export type FactTombstone = { uuid: string; namespace: string; deletedAt: string };
 export type Finding = { id: string; file: string; line?: number; severity: string; body: string };
 export type DiagnosticObservation = { message: string; file?: string; line?: number; column?: number; outputLine: number; sourceText: string };
 export type CheckResult = { command: Command; code: number | null; output: string; at: string; error?: string; observations?: DiagnosticObservation[]; commitSha?: string; treeHash?: string };
@@ -34,5 +44,5 @@ export type Run = {
   validationRuntime?: Project["runtime"];
   snapshotId?: string;
 };
-export type StoreData = { settings: Settings; projects: Project[]; runs: Run[] };
+export type StoreData = { settings: Settings; projects: Project[]; runs: Run[]; tombstones?: FactTombstone[] };
 export type EngineStatus = { id: string; name: string; ready: boolean; detail: string };

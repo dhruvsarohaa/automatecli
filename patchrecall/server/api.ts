@@ -125,7 +125,13 @@ export class Api {
         const input = z.object({ projectId: z.string(), uuid: z.string().min(1).max(100) }).parse(await body(req));
         const project = this.store.data.projects.find(p => p.id === input.projectId);
         if (!project) return json(res, 404, { error: "Repository not found." });
-        return json(res, 200, await this.workflow.memory.request("delete", project, this.store.data.settings, { uuid: input.uuid }));
+        const result = await this.workflow.memory.request("delete", project, this.store.data.settings, { uuid: input.uuid });
+        this.store.data.tombstones = this.store.data.tombstones || [];
+        if (!this.store.data.tombstones.some(t => t.uuid === input.uuid)) {
+          this.store.data.tombstones.push({ uuid: input.uuid, namespace: project.namespace, deletedAt: new Date().toISOString() });
+          await this.store.save();
+        }
+        return json(res, 200, result);
       }
       if (req.method === "GET" && route === "/api/environment") {
         return json(res, 200, { envFile: path.join(root, ".env.local"), keys: ["GOOGLE_API_KEY", "OPENAI_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD"].map(name => ({ name, present: Boolean(process.env[name]) })) });

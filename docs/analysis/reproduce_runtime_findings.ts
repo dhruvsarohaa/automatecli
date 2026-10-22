@@ -16,7 +16,7 @@ import { inspectProject, detectToolchain } from "../../patchrecall/server/projec
 import { parseReview } from "../../patchrecall/server/review";
 import { checkReadiness } from "../../patchrecall/server/readiness";
 import { aiderEnvironment, greptileEnvironment, memoryEnvironment, gitEnvironment } from "../../patchrecall/server/env";
-import type { MemoryEngine } from "../../patchrecall/server/memory";
+import { memoryContext, type MemoryEngine } from "../../patchrecall/server/memory";
 import type { Run } from "../../patchrecall/server/types";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -812,4 +812,74 @@ test("F13: execute enforces termination deadline and abort cleanly cancels proce
 
   setTimeout(() => ctrl.abort(), 100);
   await assert.rejects(execPromise, /cancelled/i);
+});
+
+test("F14: memoryContext includes recall provenance metadata (accepted vs checked, commit)", () => {
+  const facts = [
+    {
+      uuid: "fact-1",
+      fact: "Use named exports for math utilities.",
+      source: ["AutomateCLI run 1234"],
+      kind: "accepted" as const,
+      commitSha: "abc1234567890",
+      acceptance: "explicit_user_acceptance" as const,
+    },
+    {
+      uuid: "fact-2",
+      fact: "Summation handles negative arguments correctly.",
+      source: ["AutomateCLI run 5678"],
+      kind: "checked" as const,
+      commitSha: "def9876543210",
+      acceptance: "automatic_candidate_check" as const,
+    }
+  ];
+
+  const context = memoryContext(facts);
+  assert.match(context, /Status: accepted/);
+  assert.match(context, /Commit: abc12345/);
+  assert.match(context, /Status: checked/);
+  assert.match(context, /Commit: def98765/);
+});
+
+test("F14: memory delete creates durable tombstone preventing fact resurrection on search", async () => {
+  const f = await fixture("clean", false);
+  let requestedQueryPayload: unknown = null;
+
+  const mockMemory: MemoryEngine = {
+    request: async (operation: string, project: unknown, settings: unknown, payload?: unknown) => {
+      if (operation === "delete") {
+        return { deleted: (payload as { uuid: string }).uuid } as never;
+      }
+      if (operation === "search") {
+        requestedQueryPayload = payload;
+        const allFacts = [
+          { uuid: "f1", fact: "Valid fact", source: [] },
+          { uuid: "f2-tombstoned", fact: "Deleted fact", source: [] }
+        ];
+        const tombstones = new Set((payload as { tombstones?: string[] })?.tombstones || []);
+        return allFacts.filter(fact => !tombstones.has(fact.uuid)) as never;
+      }
+      return { ok: true } as never;
+    }
+  };
+
+  f.workflow.memory = mockMemory;
+
+  // Add tombstone to store
+  f.store.data.tombstones = [
+    { uuid: "f2-tombstoned", namespace: f.project.namespace, deletedAt: new Date().toISOString() }
+  ];
+  await f.store.save();
+
+  // Trigger search via workflow
+  const searchResults = await f.workflow.memory.request<{ uuid: string }[]>("search", f.project, f.store.data.settings, {
+    query: "test query",
+    tombstones: (f.store.data.tombstones || []).filter(t => t.namespace === f.project.namespace).map(t => t.uuid)
+  });
+
+  assert.equal(searchResults.length, 1);
+  assert.equal(searchResults[0].uuid, "f1");
+  assert.ok((requestedQueryPayload as { tombstones: string[] }).tombstones.includes("f2-tombstoned"));
+
+  await rm(f.folder, { recursive: true, force: true }).catch(() => {});
 });

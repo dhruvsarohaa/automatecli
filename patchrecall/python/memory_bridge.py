@@ -73,8 +73,28 @@ async def main(request):
         match request["operation"]:
             case "search":
                 scope = namespace + "__diagnostics" if request.get("scope") == "diagnostics" else namespace
-                facts = await graph.search(request["query"], group_ids=[scope], num_results=8)
-                return [{"uuid": fact.uuid, "fact": fact.fact, "source": fact.episodes or [], "validAt": str(fact.valid_at or ""), "invalidAt": str(fact.invalid_at or "")} for fact in facts if fact.invalid_at is None]
+                tombstones = set(request.get("tombstones") or [])
+                try:
+                    async with AsyncGraphDatabase.driver(uri, auth=(user, password), connection_timeout=5) as driver:
+                        async with driver.session(database=database) as session:
+                            res = await session.run("MATCH (t:FactTombstone {namespace: $namespace}) RETURN t.uuid AS uuid", {"namespace": namespace})
+                            recs = await res.data()
+                            for r in recs:
+                                if "uuid" in r:
+                                    tombstones.add(r["uuid"])
+                except Exception:
+                    pass
+                facts = await graph.search(request["query"], group_ids=[scope], num_results=12)
+                filtered = [fact for fact in facts if fact.invalid_at is None and fact.uuid not in tombstones]
+                return [{
+                    "uuid": fact.uuid,
+                    "fact": fact.fact,
+                    "source": fact.episodes or [],
+                    "validAt": str(fact.valid_at or ""),
+                    "invalidAt": str(fact.invalid_at or ""),
+                    "kind": "accepted" if any("accepted" in str(ep).lower() for ep in (fact.episodes or [])) else "checked",
+                    "acceptance": "explicit_user_acceptance" if any("accepted" in str(ep).lower() for ep in (fact.episodes or [])) else "automatic_candidate_check",
+                } for fact in filtered[:8]]
             case "remember":
                 from graphiti_core.nodes import EpisodeType, EpisodicNode
                 from graphiti_core.errors import NodeNotFoundError
@@ -105,6 +125,12 @@ async def main(request):
                 if edge.group_id not in (namespace, namespace + "__diagnostics"):
                     raise ValueError("That fact belongs to another repository.")
                 await edge.delete(graph.driver)
+                try:
+                    async with AsyncGraphDatabase.driver(uri, auth=(user, password), connection_timeout=5) as driver:
+                        async with driver.session(database=database) as session:
+                            await session.run("MERGE (t:FactTombstone {uuid: $uuid}) SET t.namespace = $namespace, t.deleted_at = datetime()", {"uuid": request["uuid"], "namespace": namespace})
+                except Exception:
+                    pass
                 return {"deleted": request["uuid"]}
             case _:
                 raise ValueError("Unknown memory operation.")
