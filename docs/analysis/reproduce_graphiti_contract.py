@@ -1,14 +1,14 @@
-"""Offline check of the INSTALLED Graphiti API; no database/provider connection.
+"""Offline regression test of the INSTALLED Graphiti API; no database/provider connection.
 
 Run with patchrecall/.engines/graphiti/Scripts/python.exe on Windows.
-Only the database response and tracing are replaced. add_episode and
-EpisodicNode.get_by_uuid are the real installed implementations.
+Tests that add_episode with a designated UUID creates a new episode without raising NodeNotFoundError.
 """
 import asyncio
 import contextlib
 import importlib.metadata
 import json
 import os
+import unittest
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -43,30 +43,33 @@ class Tracer:
         return contextlib.nullcontext(Span())
 
 
-async def run():
-    driver = EmptyDatabase()
-    graph = object.__new__(Graphiti)
-    graph.tracer = Tracer()
-    graph._resolve_request_scope = lambda group_id: (group_id, driver, None)
+class TestGraphitiContract(unittest.IsolatedAsyncioTestCase):
+    async def test_f01_new_episode_uuid_contract(self):
+        """F01 Regression Test: add_episode with a designated UUID must successfully
+        create a new episode and return it without raising NodeNotFoundError.
+        """
+        driver = EmptyDatabase()
+        graph = object.__new__(Graphiti)
+        graph.tracer = Tracer()
+        graph._resolve_request_scope = lambda group_id: (group_id, driver, None)
 
-    async def previous(*args, **kwargs):
-        return []
+        async def previous(*args, **kwargs):
+            return []
 
-    graph.retrieve_episodes = previous
-    result = {"installed_version": importlib.metadata.version("graphiti-core"), "external_requests": 0}
-    try:
-        await graph.add_episode(
-            name="Offline contract audit", episode_body="{}", source_description="Audit fixture",
-            reference_time=datetime.now(timezone.utc), source=EpisodeType.json,
-            group_id="audit_fixture", uuid="11111111-1111-5111-a111-111111111111",
+        graph.retrieve_episodes = previous
+
+        episode = await graph.add_episode(
+            name="Offline contract audit",
+            episode_body="{}",
+            source_description="Audit fixture",
+            reference_time=datetime.now(timezone.utc),
+            source=EpisodeType.json,
+            group_id="audit_fixture",
+            uuid="11111111-1111-5111-a111-111111111111",
         )
-    except Exception as error:
-        result.update(exception=type(error).__name__, message=str(error), database_queries=len(driver.queries))
-    assert result.get("exception") == "NodeNotFoundError", result
-    assert len(driver.queries) == 1 and "MATCH (e:Episodic" in driver.queries[0], result
-    result["finding_reproduced"] = True
-    Path(__file__).with_name("graphiti_contract_results.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(result, indent=2))
+        self.assertIsNotNone(episode, "add_episode must return an episode object")
+        self.assertEqual(getattr(episode, "uuid", None), "11111111-1111-5111-a111-111111111111")
 
 
-asyncio.run(run())
+if __name__ == "__main__":
+    unittest.main()
