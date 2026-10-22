@@ -771,3 +771,45 @@ test("F09: engines receive minimal scoped environments without leaking cross-eng
     if (oldSecret === undefined) delete process.env.UNTRUSTED_SECRET_TOKEN; else process.env.UNTRUSTED_SECRET_TOKEN = oldSecret;
   }
 });
+
+test("F13: execute handles thrown onOutput callback safely without unhandled rejection", async () => {
+  let outputCalls = 0;
+  const result = await execute({
+    command: process.execPath,
+    args: ["-e", "console.log('line 1'); console.log('line 2');"]
+  }, {
+    onOutput: () => {
+      outputCalls++;
+      throw new Error("Consumer onOutput handler failure");
+    }
+  });
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /line 1/);
+  assert.match(result.stdout, /line 2/);
+  assert.ok(outputCalls >= 1, "onOutput should have been called");
+});
+
+test("F13: execute safely decodes multibyte UTF-8 characters across chunk boundaries", async () => {
+  // 4-byte unicode character: 🚀 (bytes: F0 9F 9A 80)
+  const result = await execute({
+    command: process.execPath,
+    args: ["-e", "process.stdout.write(Buffer.from([0xF0, 0x9F])); setTimeout(() => { process.stdout.write(Buffer.from([0x9A, 0x80, 0x0A])); }, 50);"]
+  });
+  assert.equal(result.code, 0);
+  assert.ok(result.stdout.includes("🚀"), "Decoded output must contain complete emoji without replacement characters");
+  assert.ok(!result.stdout.includes("\uFFFD"), "Decoded output must not contain UTF-8 replacement character");
+});
+
+test("F13: execute enforces termination deadline and abort cleanly cancels process", async () => {
+  const ctrl = new AbortController();
+  const execPromise = execute({
+    command: process.execPath,
+    args: ["-e", "setInterval(() => {}, 1000)"]
+  }, {
+    signal: ctrl.signal,
+    timeoutMs: 30_000
+  });
+
+  setTimeout(() => ctrl.abort(), 100);
+  await assert.rejects(execPromise, /cancelled/i);
+});
