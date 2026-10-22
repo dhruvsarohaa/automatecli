@@ -31,6 +31,29 @@ export function localRequestAllowed(req: Pick<IncomingMessage, "headers" | "meth
   if (req.method === "GET") return !req.headers.origin || req.headers.origin === origin;
   return req.headers.origin === origin && Boolean(req.headers["content-type"]?.startsWith("application/json"));
 }
+
+export function lightweightState(data: StoreData): StoreData {
+  return {
+    settings: data.settings,
+    projects: data.projects,
+    runs: data.runs.map(run => ({
+      ...run,
+      diff: run.diff ? `[diff: ${run.changedFiles?.length || 0} file(s), ${run.diff.length} bytes]` : "",
+      baseline: run.baseline ? {
+        ...run.baseline,
+        checks: run.baseline.checks.map(c => ({
+          ...c,
+          output: c.output ? c.output.slice(-200) : "",
+        })),
+      } : undefined,
+      checks: run.checks.map(c => ({
+        ...c,
+        output: c.output ? c.output.slice(-200) : "",
+      })),
+    })),
+    tombstones: data.tombstones,
+  };
+}
 export class Api {
   workflow: Workflow;
   repositories: RepositoryConnector;
@@ -55,7 +78,16 @@ export class Api {
     try {
       if (!localRequestAllowed(req, this.origin)) return json(res, 403, { error: "Only requests from the local AutomateCLI application are allowed." });
       const url = new URL(req.url || "/", this.origin); const route = url.pathname;
-      if (req.method === "GET" && route === "/api/state") return json(res, 200, this.store.data);
+      if (req.method === "GET" && (route === "/api/state" || route === "/api/state/lightweight")) {
+        const lightweight = route === "/api/state/lightweight" || url.searchParams.get("lightweight") === "true";
+        return json(res, 200, lightweight ? lightweightState(this.store.data) : this.store.data);
+      }
+      const singleRunRoute = route.match(/^\/api\/runs\/([\w-]+)$/);
+      if (req.method === "GET" && singleRunRoute) {
+        const run = this.store.data.runs.find(r => r.id === singleRunRoute[1]);
+        if (!run) return json(res, 404, { error: "Run not found." });
+        return json(res, 200, run);
+      }
       if (req.method === "POST" && route === "/api/health") return json(res, 200, { engines: await this.health() });
       if (req.method === "POST" && route === "/api/settings") {
         this.store.data.settings = settingsSchema.parse(await body(req)); await this.store.save(); return json(res, 200, { ok: true });

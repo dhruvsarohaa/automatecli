@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,9 +16,10 @@ import { git, execute } from "../../patchrecall/server/process";
 import { inspectProject, detectToolchain } from "../../patchrecall/server/projects";
 import { parseReview } from "../../patchrecall/server/review";
 import { checkReadiness } from "../../patchrecall/server/readiness";
+import { Api, lightweightState } from "../../patchrecall/server/api";
 import { aiderEnvironment, greptileEnvironment, memoryEnvironment, gitEnvironment } from "../../patchrecall/server/env";
 import { memoryContext, type MemoryEngine } from "../../patchrecall/server/memory";
-import type { Run } from "../../patchrecall/server/types";
+import type { Run, StoreData } from "../../patchrecall/server/types";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const adapter = path.resolve(__dirname, "audit_fixture_engine.mjs");
@@ -880,6 +882,122 @@ test("F14: memory delete creates durable tombstone preventing fact resurrection 
   assert.equal(searchResults.length, 1);
   assert.equal(searchResults[0].uuid, "f1");
   assert.ok((requestedQueryPayload as { tombstones: string[] }).tombstones.includes("f2-tombstoned"));
+
+  await rm(f.folder, { recursive: true, force: true }).catch(() => {});
+});
+
+test("F16: lightweightState compacts large diff and output strings for efficient polling", () => {
+  const fullData: StoreData = {
+    settings: defaults(),
+    projects: [],
+    runs: [
+      {
+        id: "run-big-1",
+        projectId: "p1",
+        projectName: "Project 1",
+        task: "Fix a bug",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: "completed",
+        phases: [],
+        attempt: 1,
+        branch: "candidate-1",
+        worktree: "/tmp/worktree",
+        baseSha: "base123",
+        candidateSha: "cand123",
+        reviewedSha: "cand123",
+        settings: defaults(),
+        facts: [],
+        findings: [],
+        changedFiles: ["file1.ts", "file2.ts"],
+        diff: "diff --git a/file1.ts b/file1.ts\n".repeat(5000),
+        checks: [
+          {
+            command: { command: "npm", args: ["test"] },
+            code: 0,
+            output: "test output line\n".repeat(2000),
+            at: new Date().toISOString(),
+          },
+        ],
+        baseline: {
+          startedAt: new Date().toISOString(),
+          checks: [
+            {
+              command: { command: "npm", args: ["test"] },
+              code: 0,
+              output: "baseline output line\n".repeat(2000),
+              at: new Date().toISOString(),
+            },
+          ],
+          plan: [],
+        },
+        events: [],
+      },
+    ],
+  };
+
+  const compact = lightweightState(fullData);
+  assert.equal(compact.runs.length, 1);
+  const run = compact.runs[0];
+  assert.ok(run.diff.includes("[diff: 2 file(s)"), "Diff should be summarized");
+  assert.ok(run.diff.length < 100, "Diff string in lightweight state should be small");
+  assert.ok((run.checks[0].output || "").length <= 200, "Checks output should be truncated");
+  assert.ok((run.baseline?.checks[0].output || "").length <= 200, "Baseline checks output should be truncated");
+});
+
+test("F16: /api/state supports ?lightweight=true and /api/runs/:id returns full payload", async () => {
+  const f = await fixture("clean", false);
+  const run = await f.workflow.create(f.project, "Task for lightweight polling test");
+  run.diff = "diff --git a/big.ts b/big.ts\n+added content\n".repeat(500);
+  run.checks = [
+    {
+      command: { command: "test", args: [] },
+      code: 0,
+      output: "long verbose log line\n".repeat(500),
+      at: new Date().toISOString(),
+    },
+  ];
+  await f.store.save();
+
+  const api = new Api(f.store, "http://127.0.0.1:3000", f.workflow);
+
+  // Poll with lightweight=true
+  let jsonResult: unknown = null;
+  const mockRes = {
+    writeHead: () => {},
+    end: (data: string) => {
+      jsonResult = JSON.parse(data);
+    },
+  } as unknown as ServerResponse;
+
+  await api.handle(
+    {
+      method: "GET",
+      url: "/api/state?lightweight=true",
+      headers: { host: "127.0.0.1:3000" },
+    } as IncomingMessage,
+    mockRes
+  );
+
+  const stateLight = jsonResult as StoreData;
+  const pollRun = stateLight.runs.find(r => r.id === run.id);
+  assert.ok(pollRun?.diff.includes("[diff:"));
+  assert.ok((pollRun?.checks[0].output.length || 0) <= 200);
+
+  // Fetch full run via /api/runs/:id
+  await api.handle(
+    {
+      method: "GET",
+      url: `/api/runs/${run.id}`,
+      headers: { host: "127.0.0.1:3000" },
+    } as IncomingMessage,
+    mockRes
+  );
+
+  const fullRun = jsonResult as Run;
+  assert.equal(fullRun.id, run.id);
+  assert.ok(fullRun.diff.includes("+added content"));
+  assert.ok(fullRun.checks[0].output.length > 5000);
 
   await rm(f.folder, { recursive: true, force: true }).catch(() => {});
 });
