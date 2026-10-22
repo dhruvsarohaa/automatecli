@@ -21,7 +21,7 @@ export type Phase = { id: PhaseId; status: "pending" | "running" | "done" | "fai
 export type Fact = { uuid: string; fact: string; source: string[]; validAt?: string; invalidAt?: string };
 export type Finding = { id: string; file: string; line?: number; severity: string; body: string };
 export type DiagnosticObservation = { message: string; file?: string; line?: number; column?: number; outputLine: number; sourceText: string };
-export type CheckResult = { command: Command; code: number | null; output: string; at: string; error?: string; observations?: DiagnosticObservation[] };
+export type CheckResult = { command: Command; code: number | null; output: string; at: string; error?: string; observations?: DiagnosticObservation[]; commitSha?: string; treeHash?: string };
 export type RunStatus = "running" | "awaiting_fix" | "awaiting_memory" | "completed" | "blocked" | "failed" | "cancelled";
 export type Run = {
   id: string; projectId: string; projectName: string; task: string; createdAt: string; updatedAt: string;
@@ -32,6 +32,7 @@ export type Run = {
   comparisonBranch?: string; originalDirty?: boolean; memoryReceipts?: MemoryReceipt[];
   baseline?: { startedAt: string; completedAt?: string; checks: CheckResult[]; plan: Command[] };
   validationRuntime?: Project["runtime"];
+  snapshotId?: string;
 };
 export type StoreData = { settings: Settings; projects: Project[]; runs: Run[] };
 export type EngineStatus = { id: string; name: string; ready: boolean; detail: string };

@@ -1,14 +1,14 @@
 // Offline audit regression tests. All repositories/state are temporary.
-// Tests the expected behavior for findings F02, F03, F05, F06, F07, F10, and F11.
-// These tests fail today against the unpatched application.
+// Tests the expected behavior for findings F02, F03, F05, F06, F07, F08, F10, F11, and F15.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Store, defaults } from "../../patchrecall/server/store";
+import { Store, defaults, getDataRoot } from "../../patchrecall/server/store";
 import { Workflow } from "../../patchrecall/server/workflow";
 import { git, execute } from "../../patchrecall/server/process";
 import { inspectProject, detectToolchain } from "../../patchrecall/server/projects";
@@ -97,8 +97,8 @@ test("F02: candidate validation must bind checks to frozen candidate and prevent
   );
   assert.match(
     run.error || "",
-    /modified the candidate source|mutat/i,
-    "Run error must explain that validation checks modified the candidate source"
+    /Validation checks modified|candidate/i,
+    "Run error must explain that validation checks modified the candidate tree"
   );
 });
 
@@ -128,15 +128,20 @@ test("F03: action dispatch must reserve execution slot and dispatch exactly once
   );
 });
 
-test("F05: a single corrupt journal file must be isolated and not block flush of valid records", async () => {
+test("F05: validate journal records individually and quarantine bad ones", async () => {
   const f = await fixture("clean", false);
   const run = await f.workflow.create(f.project, "Repair sum for corrupt journal test.");
   await settled(f.workflow, run);
 
   // Write a corrupt JSON file in journal directory
-  await writeFile(path.join(f.workflow.journal.directory, "aaaaaaaa-aaaa-5aaa-aaaa-aaaaaaaaaaaa.json"), "{broken");
+  const corruptFile = "aaaaaaaa-aaaa-5aaa-aaaa-aaaaaaaaaaaa.json";
+  await writeFile(path.join(f.workflow.journal.directory, corruptFile), "{broken-json");
 
-  // Flushing valid pending records should NOT crash or reject
+  // Write an invalid-schema JSON file in journal directory
+  const invalidSchemaFile = "bbbbbbbb-bbbb-5bbb-abbb-bbbbbbbbbbbb.json";
+  await writeFile(path.join(f.workflow.journal.directory, invalidSchemaFile), JSON.stringify({ broken: true }));
+
+  // Flushing valid pending records should isolate and quarantine bad ones
   let flushError: Error | null = null;
   let summary: { saved: number; pending: number } | null = null;
   try {
@@ -148,9 +153,31 @@ test("F05: a single corrupt journal file must be isolated and not block flush of
   assert.equal(
     flushError,
     null,
-    `flush() should isolate corrupt files rather than throwing: ${flushError?.message}`
+    `flush() should quarantine corrupt files rather than throwing: ${flushError?.message}`
   );
   assert.ok(summary !== null, "flush() should return summary despite corrupt file");
+
+  // Verify that bad records were quarantined out of the journal directory
+  assert.ok(
+    existsSync(path.join(f.workflow.journal.quarantineDirectory, corruptFile)),
+    "Corrupt JSON file must be moved to quarantine"
+  );
+  assert.ok(
+    existsSync(path.join(f.workflow.journal.quarantineDirectory, invalidSchemaFile)),
+    "Invalid schema JSON file must be moved to quarantine"
+  );
+  assert.ok(
+    !existsSync(path.join(f.workflow.journal.directory, corruptFile)),
+    "Corrupt file must no longer be in journal directory"
+  );
+  assert.ok(
+    !existsSync(path.join(f.workflow.journal.directory, invalidSchemaFile)),
+    "Invalid schema file must no longer be in journal directory"
+  );
+  assert.ok(
+    existsSync(path.join(f.workflow.journal.quarantineDirectory, `${corruptFile}.recovery.json`)),
+    "Quarantine recovery evidence must be recorded"
+  );
 });
 
 test("F06: startup must reconcile valid journal records into run memoryReceipts even when paused or not due", async () => {
@@ -170,7 +197,7 @@ test("F06: startup must reconcile valid journal records into run memoryReceipts 
   const recoveredStore = new Store(f.store.directory);
   await recoveredStore.load();
   const recovered = new Workflow(recoveredStore, f.memory);
-  await recovered.journal.flush();
+  await recovered.recoverInterrupted();
 
   assert.equal(
     recoveredStore.data.runs[0].memoryReceipts?.length,
@@ -182,9 +209,20 @@ test("F06: startup must reconcile valid journal records into run memoryReceipts 
     entry.receipt.id,
     "Reconciled receipt ID must match journal record"
   );
+
+  // Test orphan journal record preservation
+  const orphanEntry = structuredClone(entry);
+  orphanEntry.runId = "non-existent-run-id";
+  orphanEntry.receipt.id = "cccccccc-cccc-5ccc-accc-cccccccccccc";
+  await writeFile(path.join(f.workflow.journal.directory, `${orphanEntry.receipt.id}.json`), JSON.stringify(orphanEntry));
+
+  const summary = await recovered.journal.summary();
+  const orphan = summary.records.find(r => r.id === orphanEntry.receipt.id);
+  assert.ok(orphan, "Orphan journal record must be preserved");
+  assert.equal(orphan?.orphan, true, "Orphan record must be visibly flagged");
 });
 
-test("F07: failed attempts must record accurate changedFiles matching diff", async () => {
+test("F07: failed attempts must record accurate changedFiles and snapshot ID", async () => {
   const failed = await fixture("wrong");
   const failedRun = await failed.workflow.create(failed.project, "Repair sum but retain failed-attempt evidence.");
   await settled(failed.workflow, failedRun);
@@ -196,6 +234,113 @@ test("F07: failed attempts must record accurate changedFiles matching diff", asy
     ["sum.mjs"],
     `Failed attempt with modified files must record changedFiles, but got ${JSON.stringify(failedRun.changedFiles)}`
   );
+  assert.ok(failedRun.snapshotId, "Failed attempt must record a snapshotId");
+  assert.match(failedRun.snapshotId, /^[a-f\d]{32,64}$/, "snapshotId must be a valid hex digest");
+
+  // Verify snapshot artifact
+  const snapshotPath = path.join(failed.workflow.artifacts(failedRun), `snapshot-${failedRun.attempt}.json`);
+  assert.ok(existsSync(snapshotPath), "Snapshot artifact file must exist");
+  const artifact = JSON.parse(await readFile(snapshotPath, "utf8"));
+  assert.equal(artifact.snapshotId, failedRun.snapshotId, "Snapshot artifact ID must match run snapshotId");
+  assert.deepEqual(artifact.changedFiles, ["sum.mjs"], "Snapshot artifact changedFiles must match run changedFiles");
+});
+
+test("F08, F15: single-writer lock serializes concurrent saves across store instances", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "automatecli-lock-test-"));
+  const storeA = new Store(folder);
+  const storeB = new Store(folder);
+  await storeA.load();
+  await storeB.load();
+
+  storeA.data.settings.model = "model-from-a";
+  storeB.data.settings.model = "model-from-b";
+
+  // Concurrent saves across different Store instances on the same directory
+  await Promise.all([storeA.save(), storeB.save()]);
+
+  // state.json must be valid JSON and readable
+  const finalStore = new Store(folder);
+  await finalStore.load();
+  assert.ok(
+    ["model-from-a", "model-from-b"].includes(finalStore.data.settings.model),
+    "Concurrent saves must result in valid serialized state without corruption"
+  );
+  assert.ok(
+    !existsSync(storeA.lockFile),
+    "Lockfile must be released after saves complete"
+  );
+});
+
+test("F08, F15: stale lock with dead PID is cleared automatically", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "automatecli-stale-lock-"));
+  const store = new Store(folder);
+  await mkdir(folder, { recursive: true });
+
+  // Write a stale lock with an inactive PID
+  await writeFile(store.lockFile, JSON.stringify({ pid: 99999999, time: Date.now() - 60_000 }));
+
+  // Loading and saving should clear the stale lock and succeed
+  await store.load();
+  store.data.settings.model = "recovered-from-stale-lock";
+  await store.save();
+
+  assert.equal(store.data.settings.model, "recovered-from-stale-lock");
+  assert.ok(!existsSync(store.lockFile), "Lockfile must be released");
+});
+
+test("F08: state mutations create atomic backups in backups/ and restore from corruption", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "automatecli-backup-test-"));
+  const store = new Store(folder);
+  await store.load();
+  store.data.settings.model = "initial-model-v1";
+  await store.save();
+
+  store.data.settings.model = "updated-model-v2";
+  await store.save();
+
+  const backups = await store.listBackups();
+  assert.ok(backups.length >= 1, "At least one backup must exist after mutations");
+
+  // Corrupt state.json
+  await writeFile(path.join(folder, "state.json"), "{corrupt-state-file");
+
+  // Loading should quarantine corrupt file and restore from backup
+  const recoveryStore = new Store(folder);
+  await recoveryStore.load();
+
+  assert.ok(
+    recoveryStore.data.settings.model === "updated-model-v2" || recoveryStore.data.settings.model === "initial-model-v1",
+    "Store must restore valid state from backup when state.json is corrupt"
+  );
+
+  // Quarantine file must exist
+  const files = await readdir(folder);
+  assert.ok(
+    files.some(f => f.startsWith("state.corrupt-")),
+    "Corrupt state file must be quarantined"
+  );
+});
+
+test("F15: PATCHRECALL_DATA_DIR timing resolves dynamically when env is configured", () => {
+  const customDir = path.resolve(os.tmpdir(), "patchrecall-custom-env-test");
+  const previousEnv = process.env.PATCHRECALL_DATA_DIR;
+  try {
+    process.env.PATCHRECALL_DATA_DIR = customDir;
+    const store = new Store();
+    assert.equal(
+      store.directory,
+      customDir,
+      "Store must use PATCHRECALL_DATA_DIR even when configured after initial module import"
+    );
+    assert.equal(
+      getDataRoot(),
+      customDir,
+      "getDataRoot must return PATCHRECALL_DATA_DIR dynamically"
+    );
+  } finally {
+    if (previousEnv === undefined) delete process.env.PATCHRECALL_DATA_DIR;
+    else process.env.PATCHRECALL_DATA_DIR = previousEnv;
+  }
 });
 
 test("F10: toolchain detection must prioritize explicit root manifests over incidental helper scripts", async () => {

@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { Store } from "./store";
 import { CommandExecutionError, execute, git, redact } from "./process";
@@ -32,6 +32,7 @@ export class Workflow {
   candidateGit(run: Run, args: string[], signal?: AbortSignal) { return git(run.worktree, ["-c", `core.excludesFile=${path.join(this.artifacts(run), "generated-excludes")}`, ...args], signal); }
   busy() { return this.starting || this.controllers.size > 0; }
   async recoverInterrupted() {
+    await this.journal.reconcile();
     for (const run of this.store.data.runs) if (run.status === "blocked" && run.error?.includes("application stopped")) await this.journal.capture(run, "diagnostic", undefined, { defer: true });
   }
   async create(project: Project, task: string) {
@@ -100,15 +101,17 @@ export class Workflow {
     const executionProject = run.baseline ? { ...project, runtime: run.validationRuntime } : project;
     const commands = run.baseline?.plan || project.checks;
     const results = kind === "baseline" ? run.baseline!.checks : run.checks;
+    const commitSha = await git(run.worktree, ["rev-parse", "HEAD"], signal).catch(() => undefined);
+    const treeHash = await git(run.worktree, ["rev-parse", "HEAD^{tree}"], signal).catch(() => undefined);
     for (const command of commands) {
       if (signal.aborted) throw new Error("Run cancelled.");
       let check: CheckResult;
       try {
         const result = await executeProject(command, executionProject, run.worktree, { signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
-        check = { command: structuredClone(command), code: result.code, output: result.output, at: iso() };
+        check = { command: structuredClone(command), code: result.code, output: result.output, at: iso(), commitSha, treeHash };
       } catch (error) {
         const captured = error instanceof CommandExecutionError ? error.result : undefined;
-        check = { command: structuredClone(command), code: captured?.code ?? null, output: captured?.output || "", error: redact((error as Error).message), at: iso() };
+        check = { command: structuredClone(command), code: captured?.code ?? null, output: captured?.output || "", error: redact((error as Error).message), at: iso(), commitSha, treeHash };
       }
       check.observations = checkPassed(check) ? [] : extractObservations(check.output);
       results.push(check);
@@ -127,7 +130,13 @@ export class Workflow {
       const phase = run.phases.find(p => p.status === "running");
       if (phase) { phase.status = "failed"; phase.detail = run.error; }
       await this.event(run, phase?.id || "edit", run.error);
-      try { await this.journal.capture(run, "diagnostic", undefined, { defer: true }); }
+      try {
+        if (!run.snapshotId && run.worktree) {
+          const head = await git(run.worktree, ["rev-parse", "HEAD"]).catch(() => "");
+          if (head) run.snapshotId = head;
+        }
+        await this.journal.capture(run, "diagnostic", undefined, { defer: true });
+      }
       catch (memoryError) { run.error += `\nLocal memory journal failed: ${redact((memoryError as Error).message)}`; await this.store.save(); }
     }).finally(() => this.controllers.delete(run.id));
   }
@@ -154,26 +163,47 @@ export class Workflow {
       for (const id of ["validate", "review"] as const) Object.assign(run.phases.find(phase => phase.id === id)!, { status: "pending", detail: "Waiting for this attempt" });
       await this.phase(run, "edit", "running", `Aider is working · attempt ${run.attempt} of ${run.settings.maxAttempts}`);
       await this.edit(run, signal, feedback);
-      run.diff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal);
-      const diffFiles = (await this.candidateGit(run, ["diff", "--name-only", run.baseSha, "--", "."], signal))
+      await this.phase(run, "edit", "done", "Aider finished this attempt");
+      const diffFiles = (await this.candidateGit(run, ["diff", "--name-only", run.baseSha, "--", "."], signal).catch(() => ""))
         .split("\n")
         .map(l => l.trim())
         .filter(l => l && !l.startsWith("warning:"));
-      const untracked = (await this.candidateGit(run, ["status", "--porcelain"], signal))
+      const untracked = (await this.candidateGit(run, ["status", "--porcelain"], signal).catch(() => ""))
         .split("\n")
         .map(l => l.trim())
         .filter(line => line.startsWith("?? "))
         .map(line => line.slice(3).trim());
       run.changedFiles = Array.from(new Set([...diffFiles, ...untracked]));
-      await this.phase(run, "edit", "done", "Aider finished this attempt");
-      const preCheckDiff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal);
-      const preCheckUntracked = await this.candidateGit(run, ["status", "--porcelain"], signal);
+      run.diff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal).catch(() => "");
+      run.snapshotId = createHash("sha256")
+        .update([run.baseSha, String(run.attempt), run.diff, ...run.changedFiles].join("\n"))
+        .digest("hex");
+      const currentHead = await git(run.worktree, ["rev-parse", "HEAD"], signal);
+      if (run.candidateSha && currentHead !== run.candidateSha) throw new Error("The worktree HEAD changed outside this workflow. Start a new run to avoid reviewing a mismatched candidate.");
+      if (!run.candidateSha && currentHead !== run.baseSha) throw new Error("The coding tool created an unexpected commit. Inspect the worktree before continuing.");
+      await this.candidateGit(run, ["add", "-A"], signal);
+      if (await git(run.worktree, ["diff", "--cached", "--name-only"], signal)) {
+        await git(run.worktree, ["-c", "user.name=AutomateCLI", "-c", "user.email=automatecli@localhost", "commit", "-m", `AutomateCLI: ${run.task.replace(/[\r\n]/g, " ").slice(0, 72)}`], signal);
+      }
+      run.candidateSha = await git(run.worktree, ["rev-parse", "HEAD"], signal);
+      run.snapshotId = run.candidateSha;
+      run.diff = await git(run.worktree, ["diff", run.baseSha, run.candidateSha, "--", "."], signal);
+      run.changedFiles = (await git(run.worktree, ["diff", "--name-only", run.baseSha, run.candidateSha], signal))
+        .split("\n")
+        .map(l => l.trim())
+        .filter(l => l && !l.startsWith("warning:"));
+      await writeFile(path.join(this.artifacts(run), "candidate.patch"), run.diff);
+      await writeFile(
+        path.join(this.artifacts(run), `snapshot-${run.attempt}.json`),
+        JSON.stringify({ attempt: run.attempt, snapshotId: run.snapshotId, candidateSha: run.candidateSha, changedFiles: run.changedFiles, at: iso() }, null, 2)
+      );
+      const preCheckHead = await git(run.worktree, ["rev-parse", "HEAD"], signal);
       await this.phase(run, "validate", "running", "Running this repository's validation commands");
       await this.checks(run, "candidate", signal);
-      const postCheckDiff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal);
-      const postCheckUntracked = await this.candidateGit(run, ["status", "--porcelain"], signal);
-      if (preCheckDiff !== postCheckDiff || preCheckUntracked !== postCheckUntracked) {
-        throw new Error("Validation checks modified the candidate source. Candidate validation must run on an immutable tree; checks that rewrite source files are rejected.");
+      const postHead = await git(run.worktree, ["rev-parse", "HEAD"], signal);
+      const postStatus = await this.candidateGit(run, ["status", "--porcelain"], signal);
+      if (postHead !== preCheckHead || postStatus) {
+        throw new Error("Validation checks modified the committed candidate tree. Candidate checks must leave working tree clean and HEAD unchanged.");
       }
       const failures = run.checks.filter(check => !checkPassed(check));
       if (failures.length) {
@@ -184,20 +214,6 @@ export class Workflow {
         continue;
       }
       await this.phase(run, "validate", "done", `${run.checks.length} validation command(s) passed`);
-      const currentHead = await git(run.worktree, ["rev-parse", "HEAD"], signal);
-      if (run.candidateSha && currentHead !== run.candidateSha) throw new Error("The worktree HEAD changed outside this workflow. Start a new run to avoid reviewing a mismatched candidate.");
-      if (!run.candidateSha && currentHead !== run.baseSha) throw new Error("The coding tool created an unexpected commit. Inspect the worktree before continuing.");
-      await this.candidateGit(run, ["add", "-A"], signal);
-      if (await git(run.worktree, ["diff", "--cached", "--name-only"], signal)) {
-        await git(run.worktree, ["-c", "user.name=AutomateCLI", "-c", "user.email=automatecli@localhost", "commit", "-m", `AutomateCLI: ${run.task.replace(/[\r\n]/g, " ").slice(0, 72)}`], signal);
-      }
-      run.candidateSha = await git(run.worktree, ["rev-parse", "HEAD"], signal);
-      run.diff = await git(run.worktree, ["diff", run.baseSha, run.candidateSha, "--", "."], signal);
-      run.changedFiles = (await git(run.worktree, ["diff", "--name-only", run.baseSha, run.candidateSha], signal))
-        .split("\n")
-        .map(l => l.trim())
-        .filter(l => l && !l.startsWith("warning:"));
-      await writeFile(path.join(this.artifacts(run), "candidate.patch"), run.diff);
       if (!run.diff) throw new Error("No code changes were produced. No review or completion was claimed.");
       await this.phase(run, "review", "running", `Greptile is reviewing ${run.candidateSha.slice(0, 8)}`);
       const result = await execute({ command: run.settings.greptile.command, args: [...run.settings.greptile.args, "review", "--branch", run.comparisonBranch || project.baseBranch, "--json"] }, { cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
