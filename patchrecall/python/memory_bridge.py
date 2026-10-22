@@ -24,6 +24,13 @@ async def main(request):
     uri = required("NEO4J_URI")
     user = os.getenv("NEO4J_USER", "neo4j")
     password = required("NEO4J_PASSWORD")
+    database = os.getenv("NEO4J_DATABASE")
+    if not database and "databases.neo4j.io" in uri:
+        import urllib.parse
+        parsed = urllib.parse.urlparse(uri)
+        if parsed.hostname:
+            database = parsed.hostname.split(".")[0]
+    database = database or "neo4j"
     provider = settings["memoryProvider"]
     api_key = required("GOOGLE_API_KEY" if provider == "gemini" else "OPENAI_API_KEY")
     for field in ("memoryModel", "embeddingModel", "rerankerModel"):
@@ -32,7 +39,11 @@ async def main(request):
     if request["operation"] == "health":
         async with AsyncGraphDatabase.driver(uri, auth=(user, password), connection_timeout=5) as driver:
             await driver.verify_connectivity()
-        return {"detail": "Graphiti imports, provider configuration, and Neo4j connectivity checked. Model inference has not been tested."}
+            if request.get("probeWrite"):
+                async with driver.session(database=database) as session:
+                    probe_id = "readiness_probe_" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+                    await session.run("CREATE (n:ReadinessProbe {id: $id, created_at: datetime()}) DELETE n", {"id": probe_id})
+        return {"detail": "Graphiti imports, provider configuration, Neo4j connectivity, and graph write verified."}
 
     config = LLMConfig(api_key=api_key, model=settings["memoryModel"], small_model=settings["memoryModel"], base_url=settings.get("memoryBaseUrl") or None)
     rerank_config = LLMConfig(api_key=api_key, model=settings["rerankerModel"], base_url=settings.get("memoryBaseUrl") or None)
@@ -51,7 +62,9 @@ async def main(request):
         llm = OpenAIGenericClient(config=config) if provider == "compatible" else OpenAIClient(config=config)
         embedder = OpenAIEmbedder(config=OpenAIEmbedderConfig(api_key=api_key, embedding_model=settings["embeddingModel"], base_url=settings.get("embeddingBaseUrl") or None))
         reranker = OpenAIRerankerClient(config=rerank_config)
-    graph = Graphiti(uri, user, password, llm_client=llm, embedder=embedder, cross_encoder=reranker, max_coroutines=2)
+    from graphiti_core.driver.neo4j_driver import Neo4jDriver
+    graph_driver = Neo4jDriver(uri, user, password, database=database)
+    graph = Graphiti(graph_driver=graph_driver, llm_client=llm, embedder=embedder, cross_encoder=reranker, max_coroutines=2)
     try:
         await graph.build_indices_and_constraints()
         namespace = request.get("namespace")

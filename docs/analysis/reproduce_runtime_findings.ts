@@ -14,6 +14,7 @@ import { Workflow } from "../../patchrecall/server/workflow";
 import { git, execute } from "../../patchrecall/server/process";
 import { inspectProject, detectToolchain } from "../../patchrecall/server/projects";
 import { parseReview } from "../../patchrecall/server/review";
+import { checkReadiness } from "../../patchrecall/server/readiness";
 import type { MemoryEngine } from "../../patchrecall/server/memory";
 import type { Run } from "../../patchrecall/server/types";
 
@@ -636,4 +637,86 @@ process.on("message", msg => {
 
   // Clean up
   await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+});
+
+test("F12: checkReadiness propagates cancellation signal and stops promptly", async () => {
+  const f = await fixture("clean", false);
+  const ctrl = new AbortController();
+  ctrl.abort(); // already aborted signal
+  await assert.rejects(
+    () => checkReadiness(f.project, f.store.data.settings, f.workflow.memory, { signal: ctrl.signal }),
+    /aborted/i
+  );
+  await rm(f.folder, { recursive: true, force: true }).catch(() => {});
+});
+
+test("F12: checkReadiness verifies real graph write when probeGraphWrite is enabled", async () => {
+  const f = await fixture("clean", false);
+  let capturedPayload: unknown = null;
+  const mockMemory = {
+    request: async (operation: string, payload: unknown) => {
+      capturedPayload = payload;
+      return { detail: "mock memory write verified" };
+    }
+  } as unknown as MemoryEngine;
+
+  const report = await checkReadiness(f.project, f.store.data.settings, mockMemory, { probeGraphWrite: true });
+  assert.equal((capturedPayload as { probeWrite?: boolean })?.probeWrite, true);
+  const memItem = report.items.find(i => i.id === "memory");
+  assert.match(memItem?.detail || "", /graph write verification succeeded/i);
+  await rm(f.folder, { recursive: true, force: true }).catch(() => {});
+});
+
+test("F12: checkReadiness models check rejects HTTP 200 responses with empty/invalid text candidate", async () => {
+  const f = await fixture("clean", false);
+  const originalFetch = globalThis.fetch;
+  const originalGoogleKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = "mock-key";
+
+  // Configure settings for Gemini model route
+  f.store.data.settings.model = "gemini/gemini-2.0-flash";
+  f.store.data.settings.memoryProvider = "gemini";
+  f.store.data.settings.memoryModel = "gemini-2.0-flash";
+  f.store.data.settings.embeddingModel = "text-embedding-004";
+  f.store.data.settings.rerankerModel = "semantic-ranker-512";
+
+  try {
+    // Mock fetch to return HTTP 200 with empty candidate text for generateContent
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = String(input);
+      if (urlStr.includes("models/")) {
+        if (urlStr.includes(":generateContent")) {
+          return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "" }] } }] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        if (urlStr.includes(":embedContent")) {
+          return new Response(JSON.stringify({ embedding: { values: new Array(768).fill(0.1) } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        return new Response(JSON.stringify({ name: "mock-model" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const mockMemory = {
+      request: async () => ({ detail: "mock" })
+    } as unknown as MemoryEngine;
+
+    const report = await checkReadiness(f.project, f.store.data.settings, mockMemory, { probeModel: true });
+    const modelItem = report.items.find(i => i.id === "models");
+    assert.equal(modelItem?.status, "action_required");
+    assert.match(modelItem?.detail || "", /usable text output/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalGoogleKey === undefined) delete process.env.GOOGLE_API_KEY;
+    else process.env.GOOGLE_API_KEY = originalGoogleKey;
+    await rm(f.folder, { recursive: true, force: true }).catch(() => {});
+  }
 });

@@ -81,9 +81,9 @@ export class Api {
         const project = this.store.data.projects.find(project => project.id === prepareRoute[1]);
         if (!project) return json(res, 404, { error: "Repository not found." });
         if (this.workflow.busy()) throw new Error("Wait for the running task before changing its setup.");
-        const input = z.object({ redetect: z.boolean().optional(), probeModel: z.boolean().optional() }).parse(await body(req));
+        const input = z.object({ redetect: z.boolean().optional(), probeModel: z.boolean().optional(), probeGraphWrite: z.boolean().optional() }).parse(await body(req));
         if (input.redetect) await autoConfigure(project);
-        project.readiness = await checkReadiness(project, this.store.data.settings, this.workflow.memory, { probeModel: input.probeModel });
+        project.readiness = await checkReadiness(project, this.store.data.settings, this.workflow.memory, { probeModel: input.probeModel, probeGraphWrite: input.probeGraphWrite });
         await this.store.save(); return json(res, 200, project.readiness);
       }
       const projectRoute = route.match(/^\/api\/projects\/([\w-]+)$/);

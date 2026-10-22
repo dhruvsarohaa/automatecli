@@ -103,7 +103,7 @@ export class Workflow {
       const failures = run.baseline!.checks.filter(check => !checkPassed(check));
       await this.phase(run, "diagnose", "done", failures.length ? `${failures.length} of ${run.baseline!.checks.length} baseline command(s) did not pass. Observed output retained; no cause inferred.` : `All ${run.baseline!.checks.length} baseline command(s) passed. No failing baseline observed; continuing with your task.`);
       await this.phase(run, "recall", "running", "Checking engine access, then retrieving memory relevant to the task and observed baseline");
-      project.readiness = await checkReadiness(project, run.settings, this.memory, { probeModel: true }); await this.store.save();
+      project.readiness = await checkReadiness(project, run.settings, this.memory, { probeModel: true, probeGraphWrite: true, signal }); await this.store.save();
       if (!project.readiness.ready) throw new Error(project.readiness.items.filter(item => item.status === "action_required").map(item => `${item.name}: ${item.detail}`).join("\n"));
       const observed = failures.map(check => `${check.command.command} ${check.command.args.join(" ")}\n${check.output.slice(-2000)}`).join("\n");
       run.facts = await this.memory.request<Fact[]>("search", project, run.settings, { query: `${task.slice(0, 8000)}${observed ? `\nObserved baseline failures:\n${observed.slice(0, 4000)}` : ""}` }, signal);
