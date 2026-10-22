@@ -66,16 +66,24 @@ async def main(request):
                 from graphiti_core.nodes import EpisodeType, EpisodicNode
                 from graphiti_core.errors import NodeNotFoundError
                 episode_id = request.get("episodeId")
-                reprocess_uuid = None
                 if episode_id:
                     try:
-                        existing = await EpisodicNode.get_by_uuid(graph.driver, episode_id)
-                        reprocess_uuid = existing.uuid
+                        await EpisodicNode.get_by_uuid(graph.driver, episode_id)
                     except NodeNotFoundError:
-                        reprocess_uuid = None
+                        initial_node = EpisodicNode(
+                            uuid=episode_id,
+                            name=request["name"],
+                            group_id=namespace,
+                            labels=[],
+                            source=EpisodeType.json,
+                            content=json.dumps(request["episode"]),
+                            source_description=request["source"],
+                            valid_at=datetime.now(timezone.utc),
+                        )
+                        await initial_node.save(graph.driver)
                 result = await graph.add_episode(name=request["name"], episode_body=json.dumps(request["episode"]), source=EpisodeType.json,
                     source_description=request["source"], reference_time=datetime.now(timezone.utc), group_id=namespace,
-                    uuid=reprocess_uuid,
+                    uuid=episode_id,
                     custom_extraction_instructions="Preserve the exact observed outcome, verification status, acceptance status, commit, and provenance. Baseline checks occurred before coding; candidate checks occurred after coding. Keep their results and commits distinct. Extracted output locations are observations, not a proven root cause. A passing baseline is not an error and does not establish that a later feature works. Only explicit acceptedKnowledge expresses an approved convention. A checked candidate is not necessarily merged. Diagnostic failures and review suggestions are not verified solutions. Never generalize beyond the stated checks and repository.")
                 return {"episodeId": result.episode.uuid, "facts": len(result.edges)}
             case "delete":
