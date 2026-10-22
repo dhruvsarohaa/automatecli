@@ -8,13 +8,20 @@ import { RepositoryConnector, autoConfigure } from "./projects";
 import { checkReadiness } from "./readiness";
 import { Workflow } from "./workflow";
 import { greptileAccountReady } from "./review";
-import type { EngineStatus, Project } from "./types";
+import { getDefaultRegistry } from "./engines";
+import type { EngineStatus, Project, Run, StoreData } from "./types";
 
 const command = z.object({ command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(60) });
+const engineRegistrySchema = z.object({
+  repair: z.string().max(100).optional(),
+  review: z.string().max(100).optional(),
+  memory: z.string().max(100).optional(),
+}).optional();
 const settingsSchema = z.object({ aider: command, greptile: command, python: command, model: z.string().max(200),
   memoryProvider: z.enum(["gemini", "openai", "compatible"]), memoryModel: z.string().max(200), embeddingModel: z.string().max(200), rerankerModel: z.string().max(200),
   memoryBaseUrl: z.string().max(1000), embeddingBaseUrl: z.string().max(1000),
-  maxAttempts: z.number().int().min(1).max(5), timeoutSeconds: z.number().int().min(30).max(1800) });
+  maxAttempts: z.number().int().min(1).max(5), timeoutSeconds: z.number().int().min(30).max(1800),
+  engineRegistry: engineRegistrySchema });
 const projectSchema = z.object({ name: z.string().trim().min(1).max(100), baseBranch: z.string().min(1).max(300), setup: z.array(command).max(8), checks: z.array(command).max(8),
   runtime: z.object({ mode: z.enum(["host", "container"]), image: z.string().max(200).optional() }).optional() });
 
@@ -62,16 +69,21 @@ export class Api {
     const settings = this.store.data.settings;
     const checks = await Promise.allSettled([
       execute({ command: "git", args: ["--version"] }, { timeoutMs: 10_000 }),
-      execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: 20_000 }),
+      this.workflow.repairEngine.checkReadiness
+        ? this.workflow.repairEngine.checkReadiness(settings)
+        : execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: 20_000 }),
       execute({ command: settings.greptile.command, args: [...settings.greptile.args, "whoami"] }, { timeoutMs: 20_000 }),
-      this.workflow.memory.request<{ detail: string }>("health", null, settings),
+      this.workflow.memory.checkReadiness
+        ? this.workflow.memory.checkReadiness(settings)
+        : this.workflow.memory.request<{ detail: string }>("health", null, settings),
     ]);
     return checks.map((result, index) => {
       const item = { id: ["git", "aider", "greptile", "graphiti"][index], name: ["Git", "Aider", "Greptile", "Graphiti"][index] };
       if (result.status === "rejected") return { ...item, ready: false, detail: redact(result.reason.message) };
       const data = result.value;
+      if ("ready" in data) return { ...item, ready: data.ready, detail: data.detail };
       if ("code" in data) return { ...item, ready: index === 2 ? greptileAccountReady(data.code, data.stdout) : data.code === 0, detail: data.output.trim().slice(-1500) || `Exit code ${data.code}` };
-      return { ...item, ready: true, detail: data.detail };
+      return { ...item, ready: true, detail: (data as { detail: string }).detail };
     });
   }
   async handle(req: IncomingMessage, res: ServerResponse) {
@@ -81,6 +93,18 @@ export class Api {
       if (req.method === "GET" && (route === "/api/state" || route === "/api/state/lightweight")) {
         const lightweight = route === "/api/state/lightweight" || url.searchParams.get("lightweight") === "true";
         return json(res, 200, lightweight ? lightweightState(this.store.data) : this.store.data);
+      }
+      if (req.method === "GET" && (route === "/api/engines" || route === "/api/engines/attribution")) {
+        return json(res, 200, {
+          registered: getDefaultRegistry().listRegistered(),
+          attributions: getDefaultRegistry().getAttributions(),
+          notices: getDefaultRegistry().getThirdPartyNotices(),
+          current: this.store.data.settings.engineRegistry || {
+            repair: "aider",
+            review: "greptile",
+            memory: "graphiti",
+          },
+        });
       }
       const singleRunRoute = route.match(/^\/api\/runs\/([\w-]+)$/);
       if (req.method === "GET" && singleRunRoute) {

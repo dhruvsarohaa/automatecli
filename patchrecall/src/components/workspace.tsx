@@ -67,7 +67,7 @@ export function Workspace() {
       <a className="brand" href="/" aria-label="AutomateCLI home"><span className="brand-mark"><Stack size={24} weight="duotone" /></span><span>AutomateCLI<span className="brand-caption">Repair. Review. Remember.</span></span></a>
       <div className="workspace-label"><span className="local-indicator" />Local workspace</div>
       <nav aria-label="Main navigation">{([
-        ["workspace", Code, "Workbench"], ["memory", Brain, "Project memory"], ["history", ClockCounterClockwise, "Run history"], ["engines", Cpu, "Engines"],
+        ["workspace", Code, "Workbench"], ["memory", Brain, "Project memory"], ["history", ClockCounterClockwise, "Run history"], ["engines", Cpu, "Engines & attribution"],
       ] as const).map(([id, Icon, label]) => <button key={id} className={cn("nav-item", view === id && "active")} onClick={() => setView(id)}><Icon size={19} /><span>{label}</span>{id === "engines" && <span className="nav-count">{engines.length ? `${engineCount}/3` : "—"}</span>}</button>)}</nav>
       <div className="repository-label"><span>Repositories</span><button className="rail-icon" onClick={() => setConnectOpen(true)} aria-label="Connect repository"><Plus size={17} /></button></div>
       <div className="repository-list">{state?.projects.map(repository => <button key={repository.id} onClick={() => { selectProject(repository.id); setView("workspace"); }} className={cn("repository-item", repository.id === projectId && "selected")}><FolderSimple size={17} /><span>{repository.name}</span></button>)}{state && !state.projects.length && <p className="rail-empty">Clone from GitHub or connect a local repository.</p>}</div>
@@ -75,7 +75,7 @@ export function Workspace() {
     </aside>
 
     <main className="main-shell">
-      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><span className="slash">/</span><strong>{{ workspace: "Workbench", memory: "Project memory", history: "Run history", engines: "Engines" }[view]}</strong></div><div className="topbar-right"><span className="local-badge"><span />On your machine</span><button className="icon-button" aria-label="Open engine settings" onClick={() => setView("engines")}><GearSix size={19} /></button></div></header>
+      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><span className="slash">/</span><strong>{{ workspace: "Workbench", memory: "Project memory", history: "Run history", engines: "Engines & attribution" }[view]}</strong></div><div className="topbar-right"><span className="local-badge"><span />On your machine</span><button className="icon-button" aria-label="Open engine settings" onClick={() => setView("engines")}><GearSix size={19} /></button></div></header>
       {error && <div className="global-error"><ErrorMessage message={error} close={() => setError("")} /></div>}
       {!state ? <div className="loading-page"><div className="loading-line" /><p>Opening your local workspace…</p></div> : <AnimatePresence mode="wait" initial={false}><motion.div className="page-content" key={view} initial={reducedMotion ? false : { opacity: .6, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: .5 }} transition={{ duration: .16 }}>
         {view === "workspace" && <>
@@ -243,18 +243,59 @@ function MemoryView({ project, onConnect, onError }: { project?: Project; onConn
   </>;
 }
 
+interface EngineAttributionData {
+  registered: { repair: string[]; review: string[]; memory: string[] };
+  attributions: {
+    id: string;
+    role: "repair" | "review" | "memory";
+    name: string;
+    adapter: string;
+    authors: string;
+    license: string;
+    url: string;
+    description: string;
+    notice: string;
+  }[];
+  notices: {
+    name: string;
+    license: string;
+    authors: string;
+    url: string;
+    note: string;
+  }[];
+  current: {
+    repair?: string;
+    review?: string;
+    memory?: string;
+  };
+}
+
 function EnginesView({ settings, engines, checking, onCheck, onSave, onError }: { settings: Settings; engines: EngineStatus[]; checking: boolean; onCheck: () => void; onSave: (settings: Settings) => Promise<void>; onError: (error: string) => void }) {
   const [form, setForm] = useState(settings); const [saving, setSaving] = useState(false); const [saved, setSaved] = useState(false);
   const [commands, setCommands] = useState(JSON.stringify({ aider: settings.aider, greptile: settings.greptile, python: settings.python }, null, 2));
   const [environment, setEnvironment] = useState<{ envFile: string; keys: { name: string; present: boolean }[] } | null>(null);
-  useEffect(() => { void api<typeof environment>("environment").then(setEnvironment).catch(error => onError(error.message)); }, [onError]);
+  const [attributionData, setAttributionData] = useState<EngineAttributionData | null>(null);
+
+  useEffect(() => {
+    void api<{ envFile: string; keys: { name: string; present: boolean }[] }>("environment").then(setEnvironment).catch(error => onError(error.message));
+    void api<EngineAttributionData>("engines").then(setAttributionData).catch(error => onError(error.message));
+  }, [onError]);
+
   function update<K extends keyof Settings>(key: K, value: Settings[K]) { setForm(current => ({ ...current, [key]: value })); setSaved(false); }
-  return <><div className="page-title"><div><h1>Three engines. One workflow.</h1><p>Your existing tools do the work. AutomateCLI keeps the handoffs together.</p></div><Button variant="secondary" onClick={onCheck} disabled={checking}><ArrowClockwise className={checking ? "rotating" : ""} size={17} />{checking ? "Checking…" : "Check connections"}</Button></div>
+
+  return <><div className="page-title"><div><h1>Three engines. One workflow.</h1><p>Your existing tools do the work. AutomateCLI coordinates handoffs and tracks evidence.</p></div><Button variant="secondary" onClick={onCheck} disabled={checking}><ArrowClockwise className={checking ? "rotating" : ""} size={17} />{checking ? "Checking…" : "Check connections"}</Button></div>
     <div className="engine-status-list">{[ { id: "aider", name: "Aider", role: "Code editing & repair", icon: Code }, { id: "greptile", name: "Greptile", role: "Hosted code review", icon: ListChecks }, { id: "graphiti", name: "Graphiti", role: "Persistent project memory", icon: Brain } ].map(item => {
       const status = engines.find(engine => engine.id === item.id); const Icon = item.icon;
       return <div className="engine-status-row" key={item.id}><div className="engine-symbol"><Icon size={23} /></div><div><strong>{item.name}</strong><span>{item.role}</span></div><Status status={status?.ready ? "completed" : status ? "blocked" : "pending"}>{status?.ready ? "Available" : status ? "Needs attention" : "Not checked"}</Status>{status && <p>{status.detail}</p>}</div>;
     })}</div>
     <div className="settings-grid"><form className="settings-form" onSubmit={async event => { event.preventDefault(); setSaving(true); setSaved(false); try { const parsed = JSON.parse(commands); await onSave({ ...form, aider: parsed.aider, greptile: parsed.greptile, python: parsed.python }); setSaved(true); } catch (error) { onError((error as Error).message); } finally { setSaving(false); } }}>
+      <section><h2>Engine adapters & registry</h2><p>Select which registered engine adapter coordinates each workflow phase.</p>
+        <div className="form-grid">
+          <Field label="Repair adapter" hint="Executes repair and code edits"><select value={form.engineRegistry?.repair || "aider"} onChange={e => update("engineRegistry", { ...form.engineRegistry, repair: e.target.value })}>{(attributionData?.registered.repair || ["aider"]).map(id => <option key={id} value={id}>{id}</option>)}</select></Field>
+          <Field label="Review adapter" hint="Performs structured code review"><select value={form.engineRegistry?.review || "greptile"} onChange={e => update("engineRegistry", { ...form.engineRegistry, review: e.target.value })}>{(attributionData?.registered.review || ["greptile"]).map(id => <option key={id} value={id}>{id}</option>)}</select></Field>
+        </div>
+        <Field label="Memory adapter" hint="Episodic and graph knowledge storage"><select value={form.engineRegistry?.memory || "graphiti"} onChange={e => update("engineRegistry", { ...form.engineRegistry, memory: e.target.value })}>{(attributionData?.registered.memory || ["graphiti"]).map(id => <option key={id} value={id}>{id}</option>)}</select></Field>
+      </section>
       <section><h2>Coding model</h2><p>Use the provider/model identifier accepted by your installed Aider version.</p><Field label="Aider model" hint="Model access and quota come from your own provider account."><input value={form.model} onChange={event => update("model", event.target.value)} placeholder="provider/model-name" /></Field></section>
       <section><h2>Memory models</h2><p>Configure extraction, embeddings, and reranking explicitly.</p><Field label="Provider"><select value={form.memoryProvider} onChange={event => update("memoryProvider", event.target.value as Settings["memoryProvider"])}><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible endpoint</option></select></Field><div className="form-grid"><Field label="Extraction model"><input value={form.memoryModel} onChange={event => update("memoryModel", event.target.value)} placeholder="Your available model" /></Field><Field label="Embedding model"><input value={form.embeddingModel} onChange={event => update("embeddingModel", event.target.value)} placeholder="Your embedding model" /></Field></div><Field label="Reranking model"><input value={form.rerankerModel} onChange={event => update("rerankerModel", event.target.value)} placeholder="Your reranking model" /></Field>
       {form.memoryProvider === "compatible" && <div className="inline-note"><WarningCircle size={18} /><p>This endpoint must support structured extraction, embeddings, and log-probability reranking. An available chat endpoint alone is insufficient.</p></div>}
@@ -266,5 +307,41 @@ function EnginesView({ settings, engines, checking, onCheck, onSave, onError }: 
       {environment && <div className="environment-status"><h3>Credential presence</h3>{environment.keys.map(key => <div key={key.name}><code>{key.name}</code><span>{key.present ? "Set" : "Missing"}</span></div>)}<small>Values never leave the local service. Restart after editing your environment file.</small></div>}
       <a className="text-link" href="https://www.greptile.com/pricing" target="_blank" rel="noreferrer">Check Greptile access & limits<ArrowUpRight size={15} /></a>
     </aside></div>
+    <section className="attribution-section" aria-label="Engines & attribution">
+      <h2>Upstream engines & third-party notices</h2>
+      <p className="attribution-disclaimer">AutomateCLI integrates these independently distributed projects. It does not claim authorship of their engines or training of their models. Engine source was not copied into this application; their distributions retain their own licenses. Node and Python dependency packages retain the licenses shipped with their distributions.</p>
+      <div className="attribution-cards">
+        {(attributionData?.attributions || [
+          { id: "aider", role: "repair" as const, name: "Aider", adapter: "AiderRepairEngine", authors: "Paul Gauthier and contributors", license: "Apache License 2.0", url: "https://github.com/Aider-AI/aider", description: "Edits code using the task, baseline failures, and recalled context in an isolated worktree.", notice: "Copyright Paul Gauthier and contributors. Licensed under Apache 2.0." },
+          { id: "greptile", role: "review" as const, name: "Greptile", adapter: "GreptileReviewEngine", authors: "Greptile AI", license: "Proprietary CLI / MIT workflows", url: "https://www.greptile.com", description: "Hosted repository-aware code review service comparing candidate changes against merge base.", notice: "The CLI and hosted review service remain subject to their distributed terms. Public workflows: MIT License." },
+          { id: "graphiti", role: "memory" as const, name: "Graphiti", adapter: "GraphitiMemoryEngine", authors: "Zep Software, Inc. and contributors", license: "Apache License 2.0", url: "https://github.com/getzep/graphiti", description: "Dynamic knowledge graph memory backed by Neo4j, providing episodic extraction and semantic search.", notice: "Copyright Zep Software, Inc. and contributors. Licensed under Apache 2.0." },
+        ]).map(item => (
+          <article key={item.id} className="attribution-card">
+            <div className="attribution-header">
+              <div><strong>{item.name}</strong><span className="attribution-role">{item.role} · adapter: <code>{item.adapter}</code></span></div>
+              <span className="license-badge">{item.license}</span>
+            </div>
+            <p className="attribution-desc">{item.description}</p>
+            <p className="attribution-authors"><small>Authors: {item.authors}</small></p>
+            <p className="attribution-notice"><small>{item.notice}</small></p>
+            <a className="text-link" href={item.url} target="_blank" rel="noreferrer">Upstream project<ArrowUpRight size={13} /></a>
+          </article>
+        ))}
+      </div>
+      <div className="third-party-notices">
+        <h3>Additional third-party components & assets</h3>
+        <ul>
+          {(attributionData?.notices || [
+            { name: "shadcn/ui composition pattern", license: "MIT License", authors: "shadcn", url: "https://github.com/shadcn-ui/ui", note: "Follows the common composition pattern using Radix Slot and class-variance-authority." },
+            { name: "IBM Plex Fonts", license: "SIL Open Font License", authors: "IBM", url: "https://github.com/IBM/plex", note: "IBM Plex Sans and IBM Plex Mono distributed by Fontsource under the SIL Open Font License." },
+          ]).map(notice => (
+            <li key={notice.name}>
+              <strong>{notice.name}</strong> ({notice.license}, {notice.authors}) — {notice.note}{" "}
+              <a className="text-link" href={notice.url} target="_blank" rel="noreferrer">Source<ArrowUpRight size={12} /></a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
   </>;
 }

@@ -1,10 +1,16 @@
 export type Command = { command: string; args: string[] };
+export type EngineRegistrySettings = {
+  repair?: string;
+  review?: string;
+  memory?: string;
+};
 export type Settings = {
   aider: Command; greptile: Command; python: Command;
   model: string; memoryProvider: "gemini" | "openai" | "compatible";
   memoryModel: string; embeddingModel: string; rerankerModel: string;
   memoryBaseUrl: string; embeddingBaseUrl: string;
   maxAttempts: number; timeoutSeconds: number;
+  engineRegistry?: EngineRegistrySettings;
 };
 export type Project = {
   id: string; name: string; path: string; namespace: string;

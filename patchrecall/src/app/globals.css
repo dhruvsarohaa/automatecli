@@ -282,6 +282,22 @@ input::placeholder,textarea::placeholder { color:#6d7872; opacity:1; }
 .environment-status code { font-size:8px; }
 .environment-status>div>span { font-size:10px; color:#52694f; }
 .environment-status small { display:block; font-size:10px; line-height:1.8; color:#52694f; margin-top:14px; }
+.attribution-section { margin-top:40px; padding-top:30px; border-top:1px solid var(--line); }
+.attribution-section h2 { font-size:19px; }
+.attribution-disclaimer { font-size:12px; color:var(--muted); line-height:1.8; margin:10px 0 24px; max-width:800px; }
+.attribution-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px; margin-bottom:24px; }
+.attribution-card { border:1px solid var(--line); border-radius:var(--radius); background:white; padding:18px; display:flex; flex-direction:column; gap:8px; }
+.attribution-header { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
+.attribution-header strong { font-size:15px; display:block; }
+.attribution-role { display:block; font-size:11px; color:var(--muted); margin-top:2px; }
+.attribution-role code { font-size:10px; background:#f0f4ee; padding:1px 4px; border-radius:3px; }
+.license-badge { display:inline-block; font-size:10px; font-weight:500; background:#eaf0e4; color:#2e4d2b; padding:2px 7px; border-radius:12px; }
+.attribution-desc { font-size:12px; color:var(--foreground); line-height:1.6; margin:4px 0; }
+.attribution-authors { font-size:11px; color:var(--muted); line-height:1.5; margin:0; }
+.attribution-notice { font-size:11px; color:var(--muted); line-height:1.5; margin:0; }
+.third-party-notices { margin-top:20px; padding:16px 20px; background:#f8faf6; border-radius:var(--radius); border:1px solid var(--line); }
+.third-party-notices h3 { font-size:13px; font-weight:500; margin-bottom:8px; }
+.third-party-notices ul { list-style:disc; padding-left:20px; font-size:11px; line-height:1.8; color:var(--muted); margin:0; }
 .loading-page { display:flex; min-height:70dvh; flex-direction:column; justify-content:center; align-items:center; color:var(--muted); gap:19px; font-size:12px; }
 .loading-line { width:160px; height:3px; border-radius:2px; background:#dbe6d5; position:relative; overflow:hidden; }
 .loading-line::after { content:""; position:absolute; inset:0 55% 0 0; background:#5b8062; animation:loading 1.2s ease-in-out infinite alternate; }

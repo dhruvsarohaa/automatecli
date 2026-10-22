@@ -39,6 +39,11 @@ export function defaults(): Settings {
     embeddingBaseUrl: "",
     maxAttempts: 3,
     timeoutSeconds: 600,
+    engineRegistry: {
+      repair: "aider",
+      review: "greptile",
+      memory: "graphiti",
+    },
     ...overrides,
   };
 }

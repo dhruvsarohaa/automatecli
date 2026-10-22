@@ -2,10 +2,10 @@ import { readFile, realpath, stat, mkdir, rename, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { execute, git } from "./process";
+import { execute, git, findExecutable } from "./process";
 import type { Command, Project } from "./types";
 
-export { findExecutable } from "./process";
+export { findExecutable };
 
 export function githubUrl(input: string): { url: string; owner: string; repository: string } {
   let value = input.trim();

@@ -2,6 +2,7 @@ import { execute, git, redact } from "./process";
 import { findExecutable } from "./projects";
 import { greptileAccountReady } from "./review";
 import type { MemoryEngine } from "./memory";
+import { getDefaultRegistry } from "./engines";
 import type { Project, ReadinessItem, ReadinessReport, Settings } from "./types";
 
 export interface CheckReadinessOptions {
@@ -104,20 +105,32 @@ export async function checkReadiness(project: Project, settings: Settings, memor
     }),
     safe("validation", "Validation commands", async () => ({ id: "validation", name: "Validation commands", status: project.checks.length ? "ready" : "action_required", detail: project.checks.length ? `${project.checks.length} command(s) configured. The app records actual exit codes; detection alone is not a passing test.` : "No reliable check was detected. Add validation commands in Repository settings.", action: project.checks.length ? undefined : "Repository settings" })),
     safe("aider", "Coding engine", async () => {
-      const result = await execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: 20_000, signal: options.signal });
-      return { id: "aider", name: "Coding engine", status: result.code === 0 ? "ready" : "action_required", detail: result.output.trim().slice(-700) || "The coding executable did not report a version.", action: result.code === 0 ? undefined : "Configure engines" };
+      const engine = getDefaultRegistry().getRepair(settings.engineRegistry?.repair);
+      if (engine.checkReadiness) {
+        const res = await engine.checkReadiness(settings, options.signal);
+        return {
+          id: "aider",
+          name: "Coding engine",
+          status: res.ready ? "ready" : "action_required",
+          detail: res.detail,
+          action: res.ready ? undefined : "Configure engines",
+        };
+      }
+      return { id: "aider", name: "Coding engine", status: "ready", detail: `${engine.name} ready.` };
     }),
     safe("greptile", "Review account & repository", async () => {
-      const account = await execute({ command: settings.greptile.command, args: [...settings.greptile.args, "whoami"] }, { cwd: project.path, timeoutMs: 20_000, signal: options.signal });
-      if (!greptileAccountReady(account.code, account.stdout)) return { id: "greptile", name: "Review account & repository", status: "action_required", detail: "Greptile authentication failed. Sign in using the configured CLI or an organization API key.", action: "Open Greptile", url: "https://app.greptile.com/" };
-      const remotes = await git(project.path, ["remote"], options.signal);
-      if (!remotes) return { id: "greptile", name: "Review account & repository", status: "action_required", detail: "This local repository has no remote. Connect a GitHub/GitLab remote and enable it in your Greptile organization for hosted review.", action: "Open Greptile", url: "https://app.greptile.com/" };
-      const config = await execute({ command: settings.greptile.command, args: [...settings.greptile.args, "config", "--json"] }, { cwd: project.path, timeoutMs: 20_000, signal: options.signal });
-      if (config.code !== 0) return { id: "greptile", name: "Review account & repository", status: "action_required", detail: `Signed in, but repository configuration could not be loaded. Enable repository access in the Greptile dashboard. ${config.output.slice(-700)}`, action: "Enable repository", url: "https://app.greptile.com/" };
-      return { id: "greptile", name: "Review account & repository", status: "warning", detail: "Account and repository configuration are reachable. Review credits and final review entitlement are verified only when Greptile accepts an actual review; API-key login cannot grant repository permissions." };
+      const engine = getDefaultRegistry().getReview(settings.engineRegistry?.review);
+      if (engine.checkReadiness) {
+        return await engine.checkReadiness(project, settings, options.signal);
+      }
+      return { id: "greptile", name: "Review account & repository", status: "ready", detail: `${engine.name} ready.` };
     }),
     safe("memory", "Persistent project memory", async () => {
-      await memory.request("health", { probeWrite: Boolean(options.probeGraphWrite) }, settings, { signal: options.signal });
+      if (typeof memory.checkReadiness === "function") {
+        const res = await memory.checkReadiness(settings, { probeWrite: Boolean(options.probeGraphWrite), signal: options.signal });
+        return { id: "memory", name: "Persistent project memory", status: res.ready ? "ready" : "action_required", detail: res.detail };
+      }
+      await (memory.request as any)("health", { probeWrite: Boolean(options.probeGraphWrite) }, settings, { signal: options.signal });
       return { id: "memory", name: "Persistent project memory", status: "ready", detail: options.probeGraphWrite ? "Graphiti configuration, database connectivity, and graph write verification succeeded." : "Graphiti configuration and database connectivity are available. Important run outcomes also enter a durable local journal with retryable graph synchronization." };
     }),
     safe("models", "Models & request access", () => googleAccess(settings, Boolean(options.probeModel), options.signal)),

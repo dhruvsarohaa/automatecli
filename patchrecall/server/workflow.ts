@@ -2,16 +2,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { Store } from "./store";
-import { CommandExecutionError, execute, git, redact } from "./process";
-import { GraphitiMemory, memoryContext, type MemoryEngine } from "./memory";
-import { parseReview } from "./review";
+import { CommandExecutionError, git, redact } from "./process";
+import { GraphitiMemory, type MemoryEngine } from "./memory";
+import { type RepairEngine, type ReviewEngine, getDefaultRegistry } from "./engines";
 import { autoConfigure } from "./projects";
 import { checkReadiness } from "./readiness";
 import { executeProject } from "./project-execution";
 import { MemoryJournal } from "./memory-journal";
-import { aiderEnvironment, greptileEnvironment } from "./env";
-import { baselineContext, checkPassed, extractObservations } from "./diagnostics";
-import type { CheckResult, Fact, PhaseId, Project, Run } from "./types";
+import { checkPassed, extractObservations } from "./diagnostics";
+import type { CheckResult, Fact, PhaseId, Project, Run, Settings } from "./types";
 
 const iso = () => new Date().toISOString();
 export class Workflow {
@@ -20,7 +19,39 @@ export class Workflow {
   private starting = false;
   private stopping = false;
   journal: MemoryJournal;
-  constructor(public store: Store, public memory: MemoryEngine = new GraphitiMemory()) { this.journal = new MemoryJournal(store, () => this.memory); }
+  customRepairEngine?: RepairEngine;
+  customReviewEngine?: ReviewEngine;
+
+  constructor(
+    public store: Store,
+    public memory: MemoryEngine = new GraphitiMemory(),
+    repairEngine?: RepairEngine,
+    reviewEngine?: ReviewEngine,
+  ) {
+    this.customRepairEngine = repairEngine;
+    this.customReviewEngine = reviewEngine;
+    this.journal = new MemoryJournal(store, () => this.memory);
+  }
+
+  getRepairEngine(settings?: Settings): RepairEngine {
+    if (this.customRepairEngine) return this.customRepairEngine;
+    const engineId = settings?.engineRegistry?.repair || this.store.data.settings?.engineRegistry?.repair;
+    return getDefaultRegistry().getRepair(engineId);
+  }
+
+  getReviewEngine(settings?: Settings): ReviewEngine {
+    if (this.customReviewEngine) return this.customReviewEngine;
+    const engineId = settings?.engineRegistry?.review || this.store.data.settings?.engineRegistry?.review;
+    return getDefaultRegistry().getReview(engineId);
+  }
+
+  get repairEngine(): RepairEngine {
+    return this.getRepairEngine();
+  }
+
+  get reviewEngine(): ReviewEngine {
+    return this.getReviewEngine();
+  }
   async event(run: Run, phase: PhaseId, message: string) {
     run.updatedAt = iso(); run.events.push({ at: iso(), phase, message: redact(message).slice(-16_000) });
     if (run.events.length > 600) run.events.splice(0, run.events.length - 600);
@@ -191,23 +222,13 @@ export class Workflow {
     this.activeTasks.set(run.id, promise);
   }
   async edit(run: Run, signal: AbortSignal, feedback?: string) {
-    const folder = this.artifacts(run);
-    const contextFile = path.join(folder, "context.md"); const taskFile = path.join(folder, "task.md");
-    const emptyConfig = path.join(folder, "empty.aider.conf.yml");
-    await writeFile(emptyConfig, "# isolated automatecli configuration\n");
-    await writeFile(contextFile, memoryContext(run.facts));
-    await writeFile(taskFile, [run.task, baselineContext(run), feedback ? `\nFeedback for this attempt:\n${feedback}` : "", "\nWork only on this task. Preserve unrelated code. Do not commit, push, or modify credentials."].join("\n"));
-    const result = await execute({ command: run.settings.aider.command, args: [...run.settings.aider.args,
-      "--config", emptyConfig, "--no-lint", "--no-test",
-      "--model", run.settings.model, "--message-file", taskFile, "--read", contextFile,
-      "--chat-history-file", path.join(folder, "aider-history.md"), "--input-history-file", path.join(folder, "aider-input-history"),
-      "--yes-always", "--no-auto-commits", "--no-dirty-commits", "--no-gitignore", "--no-check-update", "--no-suggest-shell-commands", "--no-pretty", "--no-stream", "--analytics-disable"] }, {
-      cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000,
-      inheritEnv: false, env: aiderEnvironment(run.settings.model),
+    const engine = this.getRepairEngine(run.settings);
+    return await engine.repair(run, this.project(run), {
+      signal,
+      feedback,
+      artifactsFolder: this.artifacts(run),
       onOutput: text => { void this.event(run, "edit", text); },
     });
-    await writeFile(path.join(folder, `aider-${run.attempt}.log`), result.output);
-    if (result.code !== 0) throw new Error(`Aider exited with code ${result.code}. ${result.output.slice(-1200)}`);
   }
   async cycle(run: Run, signal: AbortSignal, feedback?: string) {
     const project = this.project(run);
@@ -215,9 +236,10 @@ export class Workflow {
       run.attempt += 1; run.findings = []; run.checks = [];
       run.reviewedSha = "";
       for (const id of ["validate", "review"] as const) Object.assign(run.phases.find(phase => phase.id === id)!, { status: "pending", detail: "Waiting for this attempt" });
-      await this.phase(run, "edit", "running", `Aider is working · attempt ${run.attempt} of ${run.settings.maxAttempts}`);
+      const repairEngine = this.getRepairEngine(run.settings);
+      await this.phase(run, "edit", "running", `${repairEngine.name} is working · attempt ${run.attempt} of ${run.settings.maxAttempts}`);
       await this.edit(run, signal, feedback);
-      await this.phase(run, "edit", "done", "Aider finished this attempt");
+      await this.phase(run, "edit", "done", `${repairEngine.name} finished this attempt`);
       const diffFiles = (await this.candidateGit(run, ["diff", "--name-only", run.baseSha, "--", "."], signal).catch(() => ""))
         .split("\n")
         .map(l => l.trim())
@@ -269,17 +291,14 @@ export class Workflow {
       }
       await this.phase(run, "validate", "done", `${run.checks.length} validation command(s) passed`);
       if (!run.diff) throw new Error("No code changes were produced. No review or completion was claimed.");
-      await this.phase(run, "review", "running", `Greptile is reviewing ${run.candidateSha.slice(0, 8)}`);
-      const result = await execute({ command: run.settings.greptile.command, args: [...run.settings.greptile.args, "review", "--branch", run.comparisonBranch || project.baseBranch, "--json"] }, {
-        cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000,
-        inheritEnv: false, env: greptileEnvironment(),
+      const reviewEngine = this.getReviewEngine(run.settings);
+      await this.phase(run, "review", "running", `${reviewEngine.name} is reviewing ${run.candidateSha.slice(0, 8)}`);
+      const reviewResult = await reviewEngine.review(run, project, {
+        signal,
+        artifactsFolder: this.artifacts(run),
       });
-      await writeFile(path.join(this.artifacts(run), `greptile-${run.attempt}.json`), result.stdout);
-      await writeFile(path.join(this.artifacts(run), `greptile-${run.attempt}.log`), result.output);
-      if (result.code !== 0) throw new Error(`Greptile review failed (${result.code}): ${result.output.slice(-1200)}`);
-      if (await git(project.path, ["rev-parse", `${run.comparisonBranch || project.baseBranch}^{commit}`], signal) !== run.baseSha) throw new Error("The comparison branch moved during review. Start a new run with the updated base.");
-      if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("Code changed during review. The review cannot be attached to this candidate.");
-      run.findings = parseReview(result.stdout, { expectedSha: run.candidateSha }).findings; run.reviewedSha = run.candidateSha;
+      run.findings = reviewResult.findings;
+      run.reviewedSha = reviewResult.reviewedSha;
       await this.phase(run, "review", "done", `${run.findings.length} review finding(s) · ${run.reviewedSha.slice(0, 8)}`);
       await this.event(run, "remember", "Automatically saving the observed outcome and its verification evidence.");
       await this.journal.capture(run, run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
