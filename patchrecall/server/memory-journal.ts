@@ -84,9 +84,23 @@ export class MemoryJournal {
       try { await this.write(entry); await this.publish(entry); } finally { this.active.delete(entry.receipt.id); }
     }
   }
-  async entries() {
+  async entries(): Promise<Entry[]> {
     const names = await readdir(this.directory).catch(error => { if (error.code === "ENOENT") return []; throw error; });
-    return Promise.all(names.filter(name => /^[a-f\d-]{36}\.json$/.test(name)).map(async name => JSON.parse(await readFile(path.join(this.directory, name), "utf8")) as Entry));
+    const records = await Promise.all(names.filter(name => /^[a-f\d-]{36}\.json$/.test(name)).map(async name => {
+      try {
+        const text = await readFile(path.join(this.directory, name), "utf8");
+        const entry = JSON.parse(text) as Entry;
+        if (!entry || typeof entry !== "object" || !entry.receipt || typeof entry.receipt !== "object") {
+          console.error(`Invalid journal schema in ${name}`);
+          return null;
+        }
+        return entry;
+      } catch (error) {
+        console.error(`Corrupt journal record ${name}:`, redact((error as Error).message));
+        return null;
+      }
+    }));
+    return records.filter((entry): entry is Entry => entry !== null);
   }
   async summary() {
     const entries = await this.entries();
