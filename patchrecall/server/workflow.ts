@@ -9,6 +9,7 @@ import { autoConfigure } from "./projects";
 import { checkReadiness } from "./readiness";
 import { executeProject } from "./project-execution";
 import { MemoryJournal } from "./memory-journal";
+import { aiderEnvironment, greptileEnvironment } from "./env";
 import { baselineContext, checkPassed, extractObservations } from "./diagnostics";
 import type { CheckResult, Fact, PhaseId, Project, Run } from "./types";
 
@@ -188,13 +189,17 @@ export class Workflow {
   async edit(run: Run, signal: AbortSignal, feedback?: string) {
     const folder = this.artifacts(run);
     const contextFile = path.join(folder, "context.md"); const taskFile = path.join(folder, "task.md");
+    const emptyConfig = path.join(folder, "empty.aider.conf.yml");
+    await writeFile(emptyConfig, "# isolated automatecli configuration\n");
     await writeFile(contextFile, memoryContext(run.facts));
     await writeFile(taskFile, [run.task, baselineContext(run), feedback ? `\nFeedback for this attempt:\n${feedback}` : "", "\nWork only on this task. Preserve unrelated code. Do not commit, push, or modify credentials."].join("\n"));
     const result = await execute({ command: run.settings.aider.command, args: [...run.settings.aider.args,
+      "--config", emptyConfig, "--no-lint", "--no-test",
       "--model", run.settings.model, "--message-file", taskFile, "--read", contextFile,
       "--chat-history-file", path.join(folder, "aider-history.md"), "--input-history-file", path.join(folder, "aider-input-history"),
       "--yes-always", "--no-auto-commits", "--no-dirty-commits", "--no-gitignore", "--no-check-update", "--no-suggest-shell-commands", "--no-pretty", "--no-stream", "--analytics-disable"] }, {
       cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000,
+      inheritEnv: false, env: aiderEnvironment(run.settings.model),
       onOutput: text => { void this.event(run, "edit", text); },
     });
     await writeFile(path.join(folder, `aider-${run.attempt}.log`), result.output);
@@ -261,7 +266,10 @@ export class Workflow {
       await this.phase(run, "validate", "done", `${run.checks.length} validation command(s) passed`);
       if (!run.diff) throw new Error("No code changes were produced. No review or completion was claimed.");
       await this.phase(run, "review", "running", `Greptile is reviewing ${run.candidateSha.slice(0, 8)}`);
-      const result = await execute({ command: run.settings.greptile.command, args: [...run.settings.greptile.args, "review", "--branch", run.comparisonBranch || project.baseBranch, "--json"] }, { cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
+      const result = await execute({ command: run.settings.greptile.command, args: [...run.settings.greptile.args, "review", "--branch", run.comparisonBranch || project.baseBranch, "--json"] }, {
+        cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000,
+        inheritEnv: false, env: greptileEnvironment(),
+      });
       await writeFile(path.join(this.artifacts(run), `greptile-${run.attempt}.json`), result.stdout);
       await writeFile(path.join(this.artifacts(run), `greptile-${run.attempt}.log`), result.output);
       if (result.code !== 0) throw new Error(`Greptile review failed (${result.code}): ${result.output.slice(-1200)}`);

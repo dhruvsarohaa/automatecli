@@ -15,6 +15,7 @@ import { git, execute } from "../../patchrecall/server/process";
 import { inspectProject, detectToolchain } from "../../patchrecall/server/projects";
 import { parseReview } from "../../patchrecall/server/review";
 import { checkReadiness } from "../../patchrecall/server/readiness";
+import { aiderEnvironment, greptileEnvironment, memoryEnvironment, gitEnvironment } from "../../patchrecall/server/env";
 import type { MemoryEngine } from "../../patchrecall/server/memory";
 import type { Run } from "../../patchrecall/server/types";
 
@@ -718,5 +719,55 @@ test("F12: checkReadiness models check rejects HTTP 200 responses with empty/inv
     if (originalGoogleKey === undefined) delete process.env.GOOGLE_API_KEY;
     else process.env.GOOGLE_API_KEY = originalGoogleKey;
     await rm(f.folder, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("F09: engines receive minimal scoped environments without leaking cross-engine credentials", () => {
+  const oldGoogle = process.env.GOOGLE_API_KEY;
+  const oldOpenAI = process.env.OPENAI_API_KEY;
+  const oldGreptile = process.env.GREPTILE_API_KEY;
+  const oldNeo4j = process.env.NEO4J_PASSWORD;
+  const oldSecret = process.env.UNTRUSTED_SECRET_TOKEN;
+
+  try {
+    process.env.GOOGLE_API_KEY = "mock-google-key";
+    process.env.OPENAI_API_KEY = "mock-openai-key";
+    process.env.GREPTILE_API_KEY = "mock-greptile-key";
+    process.env.NEO4J_PASSWORD = "mock-neo4j-password";
+    process.env.UNTRUSTED_SECRET_TOKEN = "super-secret";
+
+    // Aider env
+    const aiderEnv = aiderEnvironment("gemini/gemini-2.0-flash");
+    assert.equal(aiderEnv.GOOGLE_API_KEY, "mock-google-key");
+    assert.equal(aiderEnv.GREPTILE_API_KEY, undefined, "Aider must not inherit GREPTILE_API_KEY");
+    assert.equal(aiderEnv.NEO4J_PASSWORD, undefined, "Aider must not inherit NEO4J_PASSWORD");
+    assert.equal(aiderEnv.UNTRUSTED_SECRET_TOKEN, undefined, "Aider must not inherit arbitrary secrets");
+
+    // Greptile env
+    const greptileEnv = greptileEnvironment();
+    assert.equal(greptileEnv.GREPTILE_API_KEY, "mock-greptile-key");
+    assert.equal(greptileEnv.GOOGLE_API_KEY, undefined, "Greptile must not inherit GOOGLE_API_KEY");
+    assert.equal(greptileEnv.NEO4J_PASSWORD, undefined, "Greptile must not inherit NEO4J_PASSWORD");
+    assert.equal(greptileEnv.UNTRUSTED_SECRET_TOKEN, undefined, "Greptile must not inherit arbitrary secrets");
+
+    // Memory env
+    const memEnv = memoryEnvironment({ memoryProvider: "gemini" });
+    assert.equal(memEnv.NEO4J_PASSWORD, "mock-neo4j-password");
+    assert.equal(memEnv.GOOGLE_API_KEY, "mock-google-key");
+    assert.equal(memEnv.GREPTILE_API_KEY, undefined, "Memory must not inherit GREPTILE_API_KEY");
+    assert.equal(memEnv.UNTRUSTED_SECRET_TOKEN, undefined, "Memory must not inherit arbitrary secrets");
+
+    // Git env
+    const gitEnv = gitEnvironment();
+    assert.equal(gitEnv.GIT_TERMINAL_PROMPT, "0");
+    assert.equal(gitEnv.GOOGLE_API_KEY, undefined, "Git must not inherit GOOGLE_API_KEY");
+    assert.equal(gitEnv.NEO4J_PASSWORD, undefined, "Git must not inherit NEO4J_PASSWORD");
+    assert.equal(gitEnv.UNTRUSTED_SECRET_TOKEN, undefined, "Git must not inherit arbitrary secrets");
+  } finally {
+    if (oldGoogle === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldGoogle;
+    if (oldOpenAI === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldOpenAI;
+    if (oldGreptile === undefined) delete process.env.GREPTILE_API_KEY; else process.env.GREPTILE_API_KEY = oldGreptile;
+    if (oldNeo4j === undefined) delete process.env.NEO4J_PASSWORD; else process.env.NEO4J_PASSWORD = oldNeo4j;
+    if (oldSecret === undefined) delete process.env.UNTRUSTED_SECRET_TOKEN; else process.env.UNTRUSTED_SECRET_TOKEN = oldSecret;
   }
 });

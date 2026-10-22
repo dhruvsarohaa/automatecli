@@ -1,5 +1,6 @@
 import path from "node:path";
 import { execute } from "./process";
+import { memoryEnvironment } from "./env";
 import { root } from "./store";
 import type { Fact, Project, Settings } from "./types";
 
@@ -11,6 +12,7 @@ export class GraphitiMemory implements MemoryEngine {
     const result = await execute({ command: settings.python.command, args: [...settings.python.args, path.join(root, "python", "memory_bridge.py")] }, {
       cwd: root, input: JSON.stringify({ operation, namespace: project?.namespace, settings, ...payload }),
       timeoutMs: operation === "health" ? 20_000 : settings.timeoutSeconds * 1000, signal,
+      inheritEnv: false, env: memoryEnvironment(settings),
     });
     const line = result.output.split(/\r?\n/).findLast(line => line.startsWith("PATCHRECALL_RESULT="));
     if (!line) throw new Error(`Graphiti bridge failed: ${result.output.slice(-1800) || "no response"}`);

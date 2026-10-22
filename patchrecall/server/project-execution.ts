@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { execute } from "./process";
+import { projectEnvironment } from "./env";
 import type { Command, Project } from "./types";
 
-export function projectEnvironment(): Record<string, string> {
-  const allowed = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|COMMONPROGRAMFILES|LANG|LC_ALL|JAVA_HOME|JDK_HOME|CARGO_HOME|RUSTUP_HOME|GOPATH|GOROOT|UV_CACHE_DIR|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
-  return Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => allowed.test(entry[0]) && entry[1] !== undefined));
-}
+export { projectEnvironment };
 
 export async function executeProject(command: Command, project: Project, worktree: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}) {
   const container = project.runtime?.mode === "container";

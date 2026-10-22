@@ -16,6 +16,8 @@ export function findExecutable(name: string): string | undefined {
   }
 }
 
+import { gitEnvironment } from "./env";
+
 export class CommandExecutionError extends Error {
   constructor(message: string, public result: { code: number | null; output: string; stdout: string }) { super(message); this.name = "CommandExecutionError"; }
 }
@@ -80,7 +82,7 @@ export async function execute(spec: Command, options: { cwd?: string; input?: st
   });
 }
 export async function git(cwd: string, args: string[], signal?: AbortSignal) {
-  const result = await execute({ command: "git", args }, { cwd, signal, timeoutMs: 30_000 });
+  const result = await execute({ command: "git", args }, { cwd, signal, timeoutMs: 30_000, inheritEnv: false, env: gitEnvironment() });
   if (result.code !== 0) throw new Error(result.output.trim() || `Git failed: ${args[0]}`);
   return result.output.trim();
 }
