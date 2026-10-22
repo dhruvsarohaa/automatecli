@@ -155,6 +155,16 @@ export class Workflow {
       await this.phase(run, "edit", "running", `Aider is working · attempt ${run.attempt} of ${run.settings.maxAttempts}`);
       await this.edit(run, signal, feedback);
       run.diff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal);
+      const diffFiles = (await this.candidateGit(run, ["diff", "--name-only", run.baseSha, "--", "."], signal))
+        .split("\n")
+        .map(l => l.trim())
+        .filter(l => l && !l.startsWith("warning:"));
+      const untracked = (await this.candidateGit(run, ["status", "--porcelain"], signal))
+        .split("\n")
+        .map(l => l.trim())
+        .filter(line => line.startsWith("?? "))
+        .map(line => line.slice(3).trim());
+      run.changedFiles = Array.from(new Set([...diffFiles, ...untracked]));
       await this.phase(run, "edit", "done", "Aider finished this attempt");
       await this.phase(run, "validate", "running", "Running this repository's validation commands");
       await this.checks(run, "candidate", signal);
@@ -176,7 +186,10 @@ export class Workflow {
       }
       run.candidateSha = await git(run.worktree, ["rev-parse", "HEAD"], signal);
       run.diff = await git(run.worktree, ["diff", run.baseSha, run.candidateSha, "--", "."], signal);
-      run.changedFiles = (await git(run.worktree, ["diff", "--name-only", run.baseSha, run.candidateSha], signal)).split("\n").filter(Boolean);
+      run.changedFiles = (await git(run.worktree, ["diff", "--name-only", run.baseSha, run.candidateSha], signal))
+        .split("\n")
+        .map(l => l.trim())
+        .filter(l => l && !l.startsWith("warning:"));
       await writeFile(path.join(this.artifacts(run), "candidate.patch"), run.diff);
       if (!run.diff) throw new Error("No code changes were produced. No review or completion was claimed.");
       await this.phase(run, "review", "running", `Greptile is reviewing ${run.candidateSha.slice(0, 8)}`);
