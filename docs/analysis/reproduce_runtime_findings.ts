@@ -82,19 +82,23 @@ test("F02: candidate validation must bind checks to frozen candidate and prevent
   const run = await f.workflow.create(f.project, "Repair the sum regression for this offline audit.");
   await settled(f.workflow, run);
 
-  // The test mutated sum.mjs after validating addition.
-  // The system must ensure the committed candidate passes its validation check,
-  // or reject the candidate if mutated during validation.
-  const retest = await execute(f.project.checks[0], { cwd: run.worktree });
-  assert.equal(
-    retest.code,
-    0,
-    `Committed candidate in worktree must pass validation check, but failed with code ${retest.code}`
-  );
+  // The check mutated sum.mjs after validating addition.
+  // The workflow must detect that candidate source was mutated during checks,
+  // reject the candidate, and block the run from reaching awaiting_memory.
   assert.notEqual(
     run.status,
     "awaiting_memory",
-    "Run must not reach awaiting_memory if the committed candidate fails checks"
+    "Run must not reach awaiting_memory if checks mutated the candidate"
+  );
+  assert.equal(
+    run.status,
+    "blocked",
+    "Run must be blocked when checks mutate candidate source"
+  );
+  assert.match(
+    run.error || "",
+    /modified the candidate source|mutat/i,
+    "Run error must explain that validation checks modified the candidate source"
   );
 });
 

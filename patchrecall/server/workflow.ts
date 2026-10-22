@@ -166,8 +166,15 @@ export class Workflow {
         .map(line => line.slice(3).trim());
       run.changedFiles = Array.from(new Set([...diffFiles, ...untracked]));
       await this.phase(run, "edit", "done", "Aider finished this attempt");
+      const preCheckDiff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal);
+      const preCheckUntracked = await this.candidateGit(run, ["status", "--porcelain"], signal);
       await this.phase(run, "validate", "running", "Running this repository's validation commands");
       await this.checks(run, "candidate", signal);
+      const postCheckDiff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal);
+      const postCheckUntracked = await this.candidateGit(run, ["status", "--porcelain"], signal);
+      if (preCheckDiff !== postCheckDiff || preCheckUntracked !== postCheckUntracked) {
+        throw new Error("Validation checks modified the candidate source. Candidate validation must run on an immutable tree; checks that rewrite source files are rejected.");
+      }
       const failures = run.checks.filter(check => !checkPassed(check));
       if (failures.length) {
         await this.phase(run, "validate", "failed", `${failures.length} validation command(s) failed`);
