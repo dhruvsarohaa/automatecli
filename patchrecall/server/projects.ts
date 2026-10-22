@@ -116,7 +116,18 @@ export async function detectToolchain(folder: string, files: string[]): Promise<
   } else if (has("go.mod")) {
     language = "Go"; toolchain = "Go"; image = "golang:1"; const go = findExecutable("go"); container = !go;
     requirements = [go || "docker"]; setup = [{ command: go || "go", args: ["mod", "download"] }]; checks = [{ command: go || "go", args: ["test", "./..."] }];
-  } else if (has("pyproject.toml") || files.some(f => f.endsWith(".py"))) {
+  } else if (has("CMakeLists.txt")) {
+    language = "C/C++"; toolchain = "CMake / CTest"; requirements = ["cmake", "ctest"];
+    setup = [{ command: "cmake", args: ["-S", ".", "-B", "build"] }];
+    checks = [{ command: "cmake", args: ["--build", "build"] }, { command: "ctest", args: ["--test-dir", "build", "--output-on-failure", "--no-tests=error"] }];
+    notes.push("A compiler and any project-specific native dependencies must be available to CMake.");
+  } else if (files.some(f => /\.(csproj|fsproj)$/.test(f))) {
+    language = "C# / F#"; toolchain = ".NET"; const dotnet = findExecutable("dotnet"); container = !dotnet;
+    let version = "8.0";
+    if (has("global.json")) { const sdk = JSON.parse(await text("global.json")).sdk?.version; if (/^\d+\.\d+/.test(sdk || "")) version = sdk.match(/^\d+\.\d+/)[0]; }
+    image = `mcr.microsoft.com/dotnet/sdk:${version}`; requirements = [dotnet || "docker"];
+    setup = [{ command: dotnet || "dotnet", args: ["restore"] }]; checks = [{ command: dotnet || "dotnet", args: ["test", "--no-restore"] }];
+  } else if (has("pyproject.toml") || has("setup.py") || has("requirements.txt") || files.some(f => f.endsWith(".py"))) {
     language = "Python"; toolchain = "Python / pytest"; const uv = findExecutable("uv"); container = !uv; image = "python:3.12-slim";
     requirements = [uv || "docker"];
     const python = container ? "/workspace/.venv/bin/python" : `{worktree}/.venv/${process.platform === "win32" ? "Scripts/python.exe" : "bin/python"}`;
@@ -132,17 +143,6 @@ export async function detectToolchain(folder: string, files: string[]): Promise<
     checks = [{ command: python, args: ["-m", "pytest"] }];
     notes.push("Python dependencies are isolated in the run's .venv. pytest reports no-tests and missing optional dependencies as explicit failures.");
     if (!uv && has("uv.lock")) notes.push("This fallback installs the pyproject dependencies with pip. Configure a uv-enabled image if exact uv.lock resolution is required.");
-  } else if (files.some(f => /\.(csproj|fsproj)$/.test(f))) {
-    language = "C# / F#"; toolchain = ".NET"; const dotnet = findExecutable("dotnet"); container = !dotnet;
-    let version = "8.0";
-    if (has("global.json")) { const sdk = JSON.parse(await text("global.json")).sdk?.version; if (/^\d+\.\d+/.test(sdk || "")) version = sdk.match(/^\d+\.\d+/)[0]; }
-    image = `mcr.microsoft.com/dotnet/sdk:${version}`; requirements = [dotnet || "docker"];
-    setup = [{ command: dotnet || "dotnet", args: ["restore"] }]; checks = [{ command: dotnet || "dotnet", args: ["test", "--no-restore"] }];
-  } else if (has("CMakeLists.txt")) {
-    language = "C/C++"; toolchain = "CMake / CTest"; requirements = ["cmake", "ctest"];
-    setup = [{ command: "cmake", args: ["-S", ".", "-B", "build"] }];
-    checks = [{ command: "cmake", args: ["--build", "build"] }, { command: "ctest", args: ["--test-dir", "build", "--output-on-failure", "--no-tests=error"] }];
-    notes.push("A compiler and any project-specific native dependencies must be available to CMake.");
   }
   if (!checks.length) notes.push("No reliable validation command could be inferred. Add an executable validation command in Repository settings before running.");
   if (container) notes.push("A container supplies the missing toolchain. Docker must be installed and running; the selected image is pulled automatically on first use.");
