@@ -1,0 +1,6 @@
+{
+  "id": "fixture-11-retry-predicate",
+  "title": "Async retry with shouldRetry predicate",
+  "task": "Fix retryWithPredicate in src/index.mjs so it checks shouldRetry(error) before retrying; if shouldRetry returns false, abort immediately without retrying.",
+  "memory": "Resilience convention: In retryWithPredicate(fn, { maxRetries, shouldRetry }), catch error. If attempt < maxRetries AND (shouldRetry ? shouldRetry(error) : true), retry. Otherwise throw error immediately."
+}

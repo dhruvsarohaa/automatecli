@@ -1,0 +1,362 @@
+[
+  {
+    "fixtureId": "fixture-01-off-by-one",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 13.6,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-01-off-by-one",
+    "condition": "automatecli_no_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 11.9,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-01-off-by-one",
+    "condition": "automatecli_with_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 11.9,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-02-iso-timestamp-z",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 10.8,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-02-iso-timestamp-z",
+    "condition": "automatecli_no_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 11.7,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-02-iso-timestamp-z",
+    "condition": "automatecli_with_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 11,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-03-deep-clone",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 12.9,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-03-deep-clone",
+    "condition": "automatecli_no_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 13.7,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-03-deep-clone",
+    "condition": "automatecli_with_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 16.8,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-04-backoff-jitter",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 1425.6,
+    "testWeakened": false,
+    "failureReason": "visible_test_failed"
+  },
+  {
+    "fixtureId": "fixture-04-backoff-jitter",
+    "condition": "automatecli_no_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 15.7,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-04-backoff-jitter",
+    "condition": "automatecli_with_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 14.1,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-05-url-sanitizer",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 24.4,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-05-url-sanitizer",
+    "condition": "automatecli_no_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 25.7,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-05-url-sanitizer",
+    "condition": "automatecli_with_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 29.3,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-06-lru-cache",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 13.3,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-06-lru-cache",
+    "condition": "automatecli_no_memory",
+    "attempts": 1,
+    "visiblePassed": true,
+    "hiddenPassed": true,
+    "durationSec": 14.7,
+    "testWeakened": false,
+    "failureReason": "none"
+  },
+  {
+    "fixtureId": "fixture-06-lru-cache",
+    "condition": "automatecli_with_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 180.8,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-07-semver-comparator",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 60.3,
+    "testWeakened": false,
+    "failureReason": "visible_test_failed"
+  },
+  {
+    "fixtureId": "fixture-07-semver-comparator",
+    "condition": "automatecli_no_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 131.2,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-07-semver-comparator",
+    "condition": "automatecli_with_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 130.3,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-08-token-bucket",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 60.3,
+    "testWeakened": false,
+    "failureReason": "visible_test_failed"
+  },
+  {
+    "fixtureId": "fixture-08-token-bucket",
+    "condition": "automatecli_no_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 180.8,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-08-token-bucket",
+    "condition": "automatecli_with_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 180.8,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-09-query-string",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 60.3,
+    "testWeakened": false,
+    "failureReason": "visible_test_failed"
+  },
+  {
+    "fixtureId": "fixture-09-query-string",
+    "condition": "automatecli_no_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 135.9,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-09-query-string",
+    "condition": "automatecli_with_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 181,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-10-csv-parser",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 60.3,
+    "testWeakened": false,
+    "failureReason": "visible_test_failed"
+  },
+  {
+    "fixtureId": "fixture-10-csv-parser",
+    "condition": "automatecli_no_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 180.9,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-10-csv-parser",
+    "condition": "automatecli_with_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": false,
+    "durationSec": 181,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-11-retry-predicate",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": false,
+    "hiddenPassed": true,
+    "durationSec": 60.3,
+    "testWeakened": false,
+    "failureReason": "visible_test_failed"
+  },
+  {
+    "fixtureId": "fixture-11-retry-predicate",
+    "condition": "automatecli_no_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": true,
+    "durationSec": 180.8,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-11-retry-predicate",
+    "condition": "automatecli_with_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": true,
+    "durationSec": 180.8,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-12-event-emitter",
+    "condition": "aider_alone",
+    "attempts": 1,
+    "visiblePassed": false,
+    "hiddenPassed": true,
+    "durationSec": 11.3,
+    "testWeakened": false,
+    "failureReason": "visible_test_failed"
+  },
+  {
+    "fixtureId": "fixture-12-event-emitter",
+    "condition": "automatecli_no_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": true,
+    "durationSec": 180.8,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  },
+  {
+    "fixtureId": "fixture-12-event-emitter",
+    "condition": "automatecli_with_memory",
+    "attempts": 3,
+    "visiblePassed": false,
+    "hiddenPassed": true,
+    "durationSec": 180.8,
+    "testWeakened": false,
+    "failureReason": "max_attempts_exhausted"
+  }
+]

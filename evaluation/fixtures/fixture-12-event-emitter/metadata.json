@@ -1,0 +1,6 @@
+{
+  "id": "fixture-12-event-emitter",
+  "title": "Safe event emitter listener removal",
+  "task": "Fix EventEmitter in src/index.mjs so that calling off() from inside a listener callback does not cause subsequent listeners in the same emit() cycle to be skipped.",
+  "memory": "Event emitter convention: In emit(event, ...args), copy/slice the listeners array before iterating (e.g. const list = [...(this.events[event] || [])]). This prevents index mutations during iteration."
+}

@@ -1,0 +1,6 @@
+{
+  "id": "fixture-01-off-by-one",
+  "title": "Array pagination slicing",
+  "task": "Fix paginateArray in src/index.mjs so it slices correctly for 1-based page numbers and returns empty array on out-of-bounds or invalid inputs.",
+  "memory": "Pagination convention: Pages are 1-indexed. Slicing formula is startIndex = (page - 1) * pageSize, endIndex = startIndex + pageSize. If page < 1 or pageSize < 1, return []. If startIndex >= array.length, return []."
+}

@@ -1,0 +1,6 @@
+{
+  "id": "fixture-06-lru-cache",
+  "title": "LRU cache recency refresh",
+  "task": "Fix LruCache in src/index.mjs so that get(key) refreshes recency, preventing frequently read items from being evicted on subsequent set() calls.",
+  "memory": "Cache convention: In LRU cache, get(key) must mark the accessed key as most recently used. When capacity is exceeded in set(key, value), the least recently used key must be evicted."
+}
