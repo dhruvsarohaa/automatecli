@@ -12,13 +12,18 @@ export function parseReview(output: string): { findings: Finding[]; raw: unknown
   const obj = raw as Record<string, unknown> | null;
   const data = obj && typeof obj === "object" ? (obj.data as Record<string, unknown> | undefined) : undefined;
   const review = obj && typeof obj === "object" ? (obj.review as Record<string, unknown> | undefined) : undefined;
-  const status = String(obj?.status ?? review?.status ?? data?.status ?? "").toLowerCase();
-  if (["pending", "queued", "running", "processing", "in_progress", "failed", "error", "cancelled", "canceled"].includes(status)) {
-    throw new Error(`Greptile returned review status ${status}; it is not a completed review.`);
+  const statuses = [obj?.status, review?.status, data?.status]
+    .filter((s): s is string => typeof s === "string")
+    .map(s => s.toLowerCase());
+  const notCompleted = ["pending", "queued", "running", "processing", "in_progress", "failed", "error", "cancelled", "canceled"];
+  for (const s of statuses) {
+    if (notCompleted.includes(s)) {
+      throw new Error(`Greptile returned review status ${s}; it is not a completed review.`);
+    }
   }
-  const candidates = [Array.isArray(raw) ? raw : undefined, obj?.findings, obj?.comments, review?.findings, review?.comments, data?.findings, data?.comments];
-  const entries = candidates.find(Array.isArray) as unknown[] | undefined;
-  if (!entries) throw new Error("Unrecognized Greptile JSON: no findings/comments array. No clean-review claim was made. Inspect the preserved response and adjust the adapter.");
+  const candidateArrays = [Array.isArray(raw) ? raw : undefined, obj?.findings, obj?.comments, review?.findings, review?.comments, data?.findings, data?.comments].filter(Array.isArray) as unknown[][];
+  if (!candidateArrays.length) throw new Error("Unrecognized Greptile JSON: no findings/comments array. No clean-review claim was made. Inspect the preserved response and adjust the adapter.");
+  const entries = candidateArrays.find(arr => arr.length > 0) ?? candidateArrays[0];
   const findings = entries.map((entry, index) => {
     if (!entry || typeof entry !== "object") throw new Error(`Invalid finding ${index + 1}.`);
     const item = entry as Record<string, unknown>;
