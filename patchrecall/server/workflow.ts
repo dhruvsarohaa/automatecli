@@ -218,31 +218,36 @@ export class Workflow {
     }
     if (this.busy()) throw new Error("Wait for the current operation to finish.");
     if (!["awaiting_fix", "awaiting_memory"].includes(run.status)) throw new Error("This run is not waiting for an action.");
-    if (await git(run.worktree, ["rev-parse", "HEAD"]) !== run.reviewedSha || await this.candidateGit(run, ["status", "--porcelain"])) throw new Error("The reviewed worktree changed. Start a fresh run before accepting or repairing it.");
-    if (action === "fix") {
-      if (run.status !== "awaiting_fix") throw new Error("There are no review findings to repair.");
-      if (run.attempt >= run.settings.maxAttempts) throw new Error("Attempt limit reached. Inspect the candidate or finish this run.");
-      const feedback = run.findings.map(f => `${f.file}${f.line ? `:${f.line}` : ""} [${f.severity}] ${f.body}`).join("\n\n");
-      run.status = "running"; await this.store.save();
-      this.launch(run, signal => this.cycle(run, signal, feedback)); return;
-    }
-    if (action === "finish") {
+    this.starting = true;
+    try {
+      if (await git(run.worktree, ["rev-parse", "HEAD"]) !== run.reviewedSha || await this.candidateGit(run, ["status", "--porcelain"])) throw new Error("The reviewed worktree changed. Start a fresh run before accepting or repairing it.");
+      if (action === "fix") {
+        if (run.status !== "awaiting_fix") throw new Error("There are no review findings to repair.");
+        if (run.attempt >= run.settings.maxAttempts) throw new Error("Attempt limit reached. Inspect the candidate or finish this run.");
+        const feedback = run.findings.map(f => `${f.file}${f.line ? `:${f.line}` : ""} [${f.severity}] ${f.body}`).join("\n\n");
+        run.status = "running"; await this.store.save();
+        this.launch(run, signal => this.cycle(run, signal, feedback)); return;
+      }
+      if (action === "finish") {
+        run.status = "running"; await this.store.save();
+        this.launch(run, async signal => {
+          await this.journal.capture(run, run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
+          if (signal.aborted) throw new Error("Run cancelled.");
+          run.status = "completed"; await this.store.save();
+        }); return;
+      }
+      if (run.status !== "awaiting_memory") throw new Error("Resolve review findings before recording an accepted outcome.");
+      if (!note?.trim()) throw new Error("Write the project convention to accept. Run outcomes are already saved automatically; use Finish run to finish without an extra convention.");
       run.status = "running"; await this.store.save();
       this.launch(run, async signal => {
-        await this.journal.capture(run, run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
+        await this.phase(run, "remember", "running", "Saving your accepted convention with its verification evidence");
+        run.memoryNote = note;
+        await this.journal.capture(run, "accepted", note, { signal });
         if (signal.aborted) throw new Error("Run cancelled.");
         run.status = "completed"; await this.store.save();
-      }); return;
+      });
+    } finally {
+      this.starting = false;
     }
-    if (run.status !== "awaiting_memory") throw new Error("Resolve review findings before recording an accepted outcome.");
-    if (!note?.trim()) throw new Error("Write the project convention to accept. Run outcomes are already saved automatically; use Finish run to finish without an extra convention.");
-    run.status = "running"; await this.store.save();
-    this.launch(run, async signal => {
-      await this.phase(run, "remember", "running", "Saving your accepted convention with its verification evidence");
-      run.memoryNote = note;
-      await this.journal.capture(run, "accepted", note, { signal });
-      if (signal.aborted) throw new Error("Run cancelled.");
-      run.status = "completed"; await this.store.save();
-    });
   }
 }
