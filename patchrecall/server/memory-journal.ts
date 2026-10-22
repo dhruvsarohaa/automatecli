@@ -108,7 +108,11 @@ export class MemoryJournal {
       records: entries.map(entry => ({ ...entry.receipt, runId: entry.runId, projectId: entry.project.id })).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
   }
   async flush(force = false) {
-    for (const entry of await this.entries()) {
+    const entries = await this.entries();
+    for (const entry of entries) {
+      await this.publish(entry);
+    }
+    for (const entry of entries) {
       if (entry.receipt.status !== "pending") continue;
       // Automatic work is bounded. Durable pending records remain available for manual retry.
       if (!force && (entry.receipt.attempts >= 8 || (entry.receipt.nextRetryAt && entry.receipt.nextRetryAt > now()))) continue;
