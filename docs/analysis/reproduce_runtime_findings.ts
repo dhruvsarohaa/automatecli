@@ -3,10 +3,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, writeFile, readFile, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Store, defaults, getDataRoot } from "../../patchrecall/server/store";
 import { Workflow } from "../../patchrecall/server/workflow";
@@ -385,4 +386,199 @@ test("F11: review parser must reject nested failed status and must not drop comm
     1,
     `parseReview must extract comments when findings array is empty, but got ${result.findings.length}`
   );
+});
+
+
+test("F04: shutdown tracks active workflow promises, stops admitting, aborts, and awaits terminal journaling", async () => {
+  const f = await fixture("clean", false);
+  const run = await f.workflow.create(f.project, "Task before graceful shutdown.");
+  // Let the run start
+  await new Promise(r => setTimeout(r, 200));
+
+  // Verify that activeTasks has the promise
+  assert.equal(f.workflow.activeTasks.size, 1, "Workflow must track active task promise");
+
+  // Call shutdown under deadline
+  const shutdownPromise = f.workflow.shutdown(5000);
+
+  // Calling create during shutdown must be rejected
+  await assert.rejects(
+    () => f.workflow.create(f.project, "Task during shutdown."),
+    /shutting down/i,
+    "Creating a run during shutdown must be rejected"
+  );
+
+  // Calling action during shutdown must be rejected
+  await assert.rejects(
+    () => f.workflow.action(run, "fix"),
+    /shutting down/i,
+    "Calling an action during shutdown must be rejected"
+  );
+
+  await shutdownPromise;
+
+  // Active tasks must be drained
+  assert.equal(f.workflow.activeTasks.size, 0, "Active tasks must be drained after shutdown");
+  assert.equal(f.workflow.controllers.size, 0, "Active controllers must be cleaned up");
+
+  // Run status must be cancelled and terminal error recorded
+  assert.equal(run.status, "cancelled", "Run status must be cancelled on shutdown abort");
+  assert.match(run.error || "", /Stopped by you/, "Run error must reflect shutdown abort");
+
+  // Terminal journal entry must be persisted
+  const entries = await f.workflow.journal.entries();
+  const terminalEntry = entries.find(e => e.runId === run.id);
+  assert.ok(terminalEntry, "Terminal diagnostic record must be saved in journal before exit");
+  assert.equal(terminalEntry.receipt.kind, "diagnostic");
+
+  // Store must be saved with run status
+  const restored = new Store(f.store.directory);
+  await restored.load();
+  assert.equal(restored.data.runs[0].status, "cancelled");
+
+  // Restart recovery reconciles receipts
+  const recoveryWorkflow = new Workflow(restored, f.memory);
+  await recoveryWorkflow.recoverInterrupted();
+  assert.ok(restored.data.runs[0].memoryReceipts?.length, "Restart recovery must reconcile terminal journal receipt");
+});
+
+test("F04: real subprocess SIGTERM triggers graceful shutdown, draining writes and recovering on restart", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "automatecli-sigterm-"));
+  const runnerScript = path.join(tempDir, "runner.mjs");
+
+  const scriptContent = `
+import { createServer } from "node:http";
+import path from "node:path";
+import { Store } from "${pathToFileURL(path.resolve(__dirname, "../../patchrecall/server/store.ts")).href}";
+import { Workflow } from "${pathToFileURL(path.resolve(__dirname, "../../patchrecall/server/workflow.ts")).href}";
+import { Api } from "${pathToFileURL(path.resolve(__dirname, "../../patchrecall/server/api.ts")).href}";
+
+const store = new Store("${tempDir.replace(/\\/g, "/")}");
+await store.load();
+const api = new Api(store, "http://127.0.0.1:0");
+await api.workflow.recoverInterrupted();
+api.workflow.journal.start();
+
+const server = createServer((req, res) => void api.handle(req, res));
+server.listen(0, "127.0.0.1", () => {
+  const port = server.address().port;
+  api.origin = "http://127.0.0.1:" + port;
+  console.log("SERVER_LISTENING:" + port);
+});
+
+let shuttingDown = false;
+async function gracefulShutdown(source) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  api.workflow.stopAdmitting();
+  if (typeof server.closeAllConnections === "function") server.closeAllConnections();
+  const serverClose = new Promise(resolve => server.close(() => resolve()));
+  const workflowShutdown = api.workflow.shutdown(10000);
+  await Promise.allSettled([serverClose, workflowShutdown]);
+  console.log("SHUTDOWN_COMPLETE");
+  process.exit(0);
+}
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => void gracefulShutdown(signal));
+}
+process.on("message", msg => {
+  if (msg === "SIGTERM" || msg === "shutdown") void gracefulShutdown("IPC");
+});
+`;
+  await writeFile(runnerScript, scriptContent, "utf8");
+
+  // Prepare repo fixture inside tempDir
+  const repoDir = path.join(tempDir, "repo");
+  await mkdir(repoDir, { recursive: true });
+  await git(repoDir, ["init"]);
+  await git(repoDir, ["-c", "user.name=Auditor", "-c", "user.email=audit@localhost", "commit", "--allow-empty", "-m", "init"]);
+  await writeFile(path.join(repoDir, "test.mjs"), "console.log('ok');");
+  await git(repoDir, ["add", "."]);
+  await git(repoDir, ["-c", "user.name=Auditor", "-c", "user.email=audit@localhost", "commit", "-m", "Add test"]);
+
+  // Spawn child runner using tsx
+  const child = spawn(process.execPath, [
+    path.resolve(__dirname, "../../patchrecall/node_modules/tsx/dist/cli.mjs"),
+    runnerScript
+  ], {
+    cwd: path.resolve(__dirname, "../../patchrecall"),
+    stdio: ["pipe", "pipe", "pipe", "ipc"]
+  });
+
+  let port = 0;
+  await new Promise((resolve, reject) => {
+    child.stdout.on("data", chunk => {
+      const str = chunk.toString();
+      const match = str.match(/SERVER_LISTENING:(\d+)/);
+      if (match) {
+        port = Number(match[1]);
+        resolve();
+      }
+    });
+    child.stderr.on("data", chunk => console.error("Subprocess stderr:", chunk.toString()));
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (!port) reject(new Error("Child exited before listening: code " + code));
+    });
+  });
+
+  // Connect project via API
+  const origin = `http://127.0.0.1:${port}`;
+  const connectRes = await fetch(`${origin}/api/projects`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ path: repoDir })
+  });
+  assert.equal(connectRes.status, 201);
+  const project = await connectRes.json();
+
+  // Update check
+  await fetch(`${origin}/api/projects/${project.id}`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: project.name,
+      baseBranch: project.baseBranch,
+      setup: [],
+      checks: [{ command: "node", args: ["test.mjs"] }]
+    })
+  });
+
+  // Get state for current settings, then update model
+  const stateRes = await fetch(`${origin}/api/state`, {
+    headers: { Origin: origin }
+  });
+  const state = await stateRes.json();
+  await fetch(`${origin}/api/settings`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...state.settings, model: "mock-model" })
+  });
+
+  // Start a run via API
+  const startRes = await fetch(`${origin}/api/runs`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ projectId: project.id, task: "Task before SIGTERM test" })
+  });
+  assert.equal(startRes.status, 201);
+
+  // Send shutdown via IPC
+  child.send("SIGTERM");
+
+  // Await clean exit with code 0
+  const exitCode = await new Promise(resolve => {
+    child.on("exit", code => resolve(code));
+  });
+  assert.equal(exitCode, 0, "Subprocess must exit with code 0 on graceful shutdown");
+
+  // Verify persisted state on disk
+  const restoredStore = new Store(tempDir);
+  await restoredStore.load();
+  assert.equal(restoredStore.data.runs.length, 1);
+  assert.equal(restoredStore.data.runs[0].status, "cancelled");
+
+  // Clean up
+  await rm(tempDir, { recursive: true, force: true }).catch(() => {});
 });

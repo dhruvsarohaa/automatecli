@@ -15,7 +15,9 @@ import type { CheckResult, Fact, PhaseId, Project, Run } from "./types";
 const iso = () => new Date().toISOString();
 export class Workflow {
   controllers = new Map<string, AbortController>();
+  activeTasks = new Map<string, Promise<void>>();
   private starting = false;
+  private stopping = false;
   journal: MemoryJournal;
   constructor(public store: Store, public memory: MemoryEngine = new GraphitiMemory()) { this.journal = new MemoryJournal(store, () => this.memory); }
   async event(run: Run, phase: PhaseId, message: string) {
@@ -30,12 +32,36 @@ export class Workflow {
   project(run: Run) { const project = this.store.data.projects.find(p => p.id === run.projectId); if (!project) throw new Error("Repository is no longer registered."); return project; }
   artifacts(run: Run) { return path.join(this.store.directory, "runs", run.id); }
   candidateGit(run: Run, args: string[], signal?: AbortSignal) { return git(run.worktree, ["-c", `core.excludesFile=${path.join(this.artifacts(run), "generated-excludes")}`, ...args], signal); }
-  busy() { return this.starting || this.controllers.size > 0; }
+  busy() { return this.stopping || this.starting || this.controllers.size > 0; }
+  stopAdmitting() { this.stopping = true; }
+  async shutdown(deadlineMs = 10_000) {
+    this.stopAdmitting();
+    this.journal.stop();
+    for (const controller of this.controllers.values()) {
+      controller.abort();
+    }
+    const pending = Array.from(this.activeTasks.values());
+    const cleanup = Promise.all(pending);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Workflow shutdown deadline exceeded")), deadlineMs);
+      timer.unref();
+    });
+    try {
+      await Promise.race([cleanup, timeout]);
+    } catch (err) {
+      console.error("Workflow shutdown cleanup / timeout:", redact((err as Error).message));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    await this.store.save();
+  }
   async recoverInterrupted() {
     await this.journal.reconcile();
     for (const run of this.store.data.runs) if (run.status === "blocked" && run.error?.includes("application stopped")) await this.journal.capture(run, "diagnostic", undefined, { defer: true });
   }
   async create(project: Project, task: string) {
+    if (this.stopping) throw new Error("Application is shutting down. No new runs can be admitted.");
     if (this.busy()) throw new Error("Another run is executing. Wait for it or stop it first.");
     this.starting = true;
     try {
@@ -123,22 +149,41 @@ export class Workflow {
     }
   }
   launch(run: Run, task: (signal: AbortSignal) => Promise<void>) {
-    const controller = new AbortController(); this.controllers.set(run.id, controller);
-    void task(controller.signal).catch(async error => {
-      if (controller.signal.aborted) { run.status = "cancelled"; run.error = "Stopped by you. Generated changes remain in the worktree."; }
-      else { run.status = "blocked"; run.error = redact((error as Error).message); }
-      const phase = run.phases.find(p => p.status === "running");
-      if (phase) { phase.status = "failed"; phase.detail = run.error; }
-      await this.event(run, phase?.id || "edit", run.error);
+    const controller = new AbortController();
+    this.controllers.set(run.id, controller);
+    const promise = (async () => {
       try {
-        if (!run.snapshotId && run.worktree) {
-          const head = await git(run.worktree, ["rev-parse", "HEAD"]).catch(() => "");
-          if (head) run.snapshotId = head;
+        await task(controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) {
+          run.status = "cancelled";
+          run.error = "Stopped by you. Generated changes remain in the worktree.";
+        } else {
+          run.status = "blocked";
+          run.error = redact((error as Error).message);
         }
-        await this.journal.capture(run, "diagnostic", undefined, { defer: true });
+        const phase = run.phases.find(p => p.status === "running");
+        if (phase) {
+          phase.status = "failed";
+          phase.detail = run.error;
+        }
+        await this.event(run, phase?.id || "edit", run.error);
+        try {
+          if (!run.snapshotId && run.worktree) {
+            const head = await git(run.worktree, ["rev-parse", "HEAD"]).catch(() => "");
+            if (head) run.snapshotId = head;
+          }
+          await this.journal.capture(run, "diagnostic", undefined, { defer: true });
+        } catch (memoryError) {
+          run.error += `\nLocal memory journal failed: ${redact((memoryError as Error).message)}`;
+          await this.store.save();
+        }
+      } finally {
+        this.controllers.delete(run.id);
+        this.activeTasks.delete(run.id);
       }
-      catch (memoryError) { run.error += `\nLocal memory journal failed: ${redact((memoryError as Error).message)}`; await this.store.save(); }
-    }).finally(() => this.controllers.delete(run.id));
+    })();
+    this.activeTasks.set(run.id, promise);
   }
   async edit(run: Run, signal: AbortSignal, feedback?: string) {
     const folder = this.artifacts(run);
@@ -241,6 +286,9 @@ export class Workflow {
     }
     if (action === "finish" && run.status === "completed") {
       return;
+    }
+    if (this.stopping) {
+      throw new Error("Application is shutting down. No new operations can be admitted.");
     }
     if (this.busy()) throw new Error("Wait for the current operation to finish.");
     this.starting = true;

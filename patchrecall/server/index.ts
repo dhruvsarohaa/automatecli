@@ -1,12 +1,9 @@
+import "./env";
 import { createServer } from "node:http";
-import { loadEnvFile } from "node:process";
-import { existsSync } from "node:fs";
 import next from "next";
 import { Store } from "./store";
 import { Api } from "./api";
 
-for (const file of [".env", ".env.local"]) if (existsSync(file)) loadEnvFile(file);
-if (!process.env.GEMINI_API_KEY && process.env.GOOGLE_API_KEY) process.env.GEMINI_API_KEY = process.env.GOOGLE_API_KEY;
 const port = Number(process.env.PORT || 3000);
 const hostname = "127.0.0.1";
 const origin = `http://${hostname}:${port}`;
