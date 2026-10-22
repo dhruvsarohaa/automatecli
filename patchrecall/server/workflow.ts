@@ -239,10 +239,13 @@ export class Workflow {
       if (!this.controllers.has(run.id)) await this.journal.capture(run, "diagnostic");
       return;
     }
+    if (action === "finish" && run.status === "completed") {
+      return;
+    }
     if (this.busy()) throw new Error("Wait for the current operation to finish.");
-    if (!["awaiting_fix", "awaiting_memory"].includes(run.status)) throw new Error("This run is not waiting for an action.");
     this.starting = true;
     try {
+      if (!["awaiting_fix", "awaiting_memory"].includes(run.status)) throw new Error("This run is not waiting for an action.");
       if (await git(run.worktree, ["rev-parse", "HEAD"]) !== run.reviewedSha || await this.candidateGit(run, ["status", "--porcelain"])) throw new Error("The reviewed worktree changed. Start a fresh run before accepting or repairing it.");
       if (action === "fix") {
         if (run.status !== "awaiting_fix") throw new Error("There are no review findings to repair.");

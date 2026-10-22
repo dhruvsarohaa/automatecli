@@ -128,6 +128,22 @@ test("F03: action dispatch must reserve execution slot and dispatch exactly once
   );
 });
 
+test("F03: repeated finish calls must be idempotent and not throw", async () => {
+  const f = await fixture("clean", false);
+  const run = await f.workflow.create(f.project, "Repair sum for idempotent finish test.");
+  await settled(f.workflow, run);
+
+  await f.workflow.action(run, "finish");
+  await settled(f.workflow, run);
+  assert.equal(run.status, "completed");
+
+  // Calling finish again on a completed run must not throw and must leave run completed
+  await assert.doesNotReject(async () => {
+    await f.workflow.action(run, "finish");
+  });
+  assert.equal(run.status, "completed");
+});
+
 test("F05: validate journal records individually and quarantine bad ones", async () => {
   const f = await fixture("clean", false);
   const run = await f.workflow.create(f.project, "Repair sum for corrupt journal test.");
