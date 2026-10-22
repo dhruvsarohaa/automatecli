@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReview, greptileAccountReady } from "../server/review";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseReview, greptileAccountReady, GREPTILE_CONTRACT_VERSION } from "../server/review";
 import { execute, redact } from "../server/process";
 import { localRequestAllowed } from "../server/api";
 
@@ -12,6 +14,27 @@ test("review parsing recognizes explicit findings and never infers clean from st
   assert.throws(() => parseReview("plain text"), /valid JSON/);
   assert.throws(() => parseReview('{"status":"running","findings":[]}'), /not a completed review/);
   assert.throws(() => parseReview('{"review":{"status":"failed","comments":[]}}'), /not a completed review/);
+  assert.throws(() => parseReview('{"status":"unknown_status","findings":[]}'), /not a completed review/);
+  assert.throws(() => parseReview('{"status":"completed","review":{"status":"failed","findings":[]}}'), /not a completed review/);
+
+  // Sanitized real Greptile 3.6.2 response
+  const fixturePath = fileURLToPath(new URL("./fixtures/greptile-sanitized-3.6.2.json", import.meta.url));
+  const realFixture = readFileSync(fixturePath, "utf8");
+  const parsed = parseReview(realFixture);
+  assert.equal(parsed.contractVersion, GREPTILE_CONTRACT_VERSION);
+  assert.equal(parsed.findings.length, 1);
+  assert.equal(parsed.findings[0].file, "src/math.ts");
+  assert.equal(parsed.findings[0].line, 14);
+  assert.equal(parsed.findings[0].severity, "P1");
+
+  // Commit SHA matching
+  assert.throws(
+    () => parseReview('{"status":"completed","headSha":"abc1111","findings":[]}', { expectedSha: "def2222" }),
+    /does not match expected|expected/
+  );
+  assert.doesNotThrow(
+    () => parseReview('{"status":"completed","headSha":"abc111122223333","findings":[]}', { expectedSha: "abc1111" })
+  );
 });
 test("the local API rejects cross-origin commands and DNS-rebinding hosts", () => {
   const origin = "http://127.0.0.1:3000";

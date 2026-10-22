@@ -267,7 +267,7 @@ export class Workflow {
       if (result.code !== 0) throw new Error(`Greptile review failed (${result.code}): ${result.output.slice(-1200)}`);
       if (await git(project.path, ["rev-parse", `${run.comparisonBranch || project.baseBranch}^{commit}`], signal) !== run.baseSha) throw new Error("The comparison branch moved during review. Start a new run with the updated base.");
       if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("Code changed during review. The review cannot be attached to this candidate.");
-      run.findings = parseReview(result.stdout).findings; run.reviewedSha = run.candidateSha;
+      run.findings = parseReview(result.stdout, { expectedSha: run.candidateSha }).findings; run.reviewedSha = run.candidateSha;
       await this.phase(run, "review", "done", `${run.findings.length} review finding(s) · ${run.reviewedSha.slice(0, 8)}`);
       await this.event(run, "remember", "Automatically saving the observed outcome and its verification evidence.");
       await this.journal.capture(run, run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
