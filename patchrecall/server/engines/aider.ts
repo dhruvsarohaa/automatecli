@@ -20,7 +20,7 @@ export class AiderRepairEngine implements RepairEngine {
     const taskFile = path.join(folder, "task.md");
     const emptyConfig = path.join(folder, "empty.aider.conf.yml");
 
-    await writeFile(emptyConfig, "# isolated automatecli configuration\n");
+    await writeFile(emptyConfig, "{}\n");
     await writeFile(contextFile, memoryContext(run.facts));
     await writeFile(taskFile, [
       run.task,
@@ -35,8 +35,8 @@ export class AiderRepairEngine implements RepairEngine {
     const flags = [
       ...aiderArgs,
       "--config", emptyConfig,
-      "--no-lint",
-      "--no-test",
+      "--no-auto-lint",
+      "--no-auto-test",
       "--model", run.settings.model,
       "--message-file", taskFile,
       "--read", contextFile,
@@ -51,6 +51,7 @@ export class AiderRepairEngine implements RepairEngine {
       "--no-pretty",
       "--no-stream",
       "--analytics-disable",
+      "--exit",
     ];
 
     const result = await execute({

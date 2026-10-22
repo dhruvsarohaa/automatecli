@@ -1,14 +1,24 @@
 import { existsSync } from "node:fs";
 import { loadEnvFile } from "node:process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-for (const file of [".env", ".env.local"]) {
-  const full = path.resolve(process.cwd(), file);
-  if (existsSync(full)) {
-    try {
-      loadEnvFile(full);
-    } catch {
-      // ignore parse errors in optional local env files
+const serverDir = path.dirname(fileURLToPath(import.meta.url));
+const searchDirs = [
+  process.cwd(),
+  path.join(process.cwd(), "patchrecall"),
+  path.resolve(serverDir, ".."),
+];
+
+for (const dir of searchDirs) {
+  for (const file of [".env", ".env.local"]) {
+    const full = path.resolve(dir, file);
+    if (existsSync(full)) {
+      try {
+        loadEnvFile(full);
+      } catch {
+        // ignore parse errors in optional local env files
+      }
     }
   }
 }
@@ -38,10 +48,12 @@ export function aiderEnvironment(model?: string): Record<string, string> {
     CI: "true",
     GIT_TERMINAL_PROMPT: "0",
   };
-  const key = process.env.GOOGLE_API_KEY;
-  const codingKey = process.env.GEMINI_API_KEY || key;
-  if (codingKey) env.GEMINI_API_KEY = codingKey;
-  if (codingKey) env.GOOGLE_API_KEY = codingKey;
+  const googleKey = process.env.GOOGLE_API_KEY;
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (geminiKey) env.GEMINI_API_KEY = geminiKey;
+  if (googleKey) env.GOOGLE_API_KEY = googleKey;
+  if (!env.GEMINI_API_KEY && googleKey) env.GEMINI_API_KEY = googleKey;
+  if (!env.GOOGLE_API_KEY && geminiKey) env.GOOGLE_API_KEY = geminiKey;
   if (process.env.OPENAI_API_KEY) env.OPENAI_API_KEY = process.env.OPENAI_API_KEY;
   if (process.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
   return env;

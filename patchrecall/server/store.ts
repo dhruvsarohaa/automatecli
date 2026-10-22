@@ -4,7 +4,14 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Settings, StoreData } from "./types";
 
-export const root = process.cwd();
+import { fileURLToPath } from "node:url";
+
+const serverDir = path.dirname(fileURLToPath(import.meta.url));
+export const root = existsSync(path.join(process.cwd(), "python", "memory_bridge.py"))
+  ? process.cwd()
+  : existsSync(path.join(process.cwd(), "patchrecall", "python", "memory_bridge.py"))
+  ? path.join(process.cwd(), "patchrecall")
+  : path.resolve(serverDir, "..");
 
 export function getDataRoot(): string {
   return path.resolve(process.env.PATCHRECALL_DATA_DIR || path.join(root, ".patchrecall"));
