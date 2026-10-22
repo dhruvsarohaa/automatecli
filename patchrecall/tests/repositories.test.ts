@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile, readdir, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { githubUrl, RepositoryConnector, detectToolchain } from "../server/projects";
+import { execute, git } from "../server/process";
+import { executeProject } from "../server/project-execution";
+
+test("GitHub URL input accepts canonical repository URLs and rejects credential/transport injection", () => {
+  assert.equal(githubUrl("https://github.com/example/tool/").url, "https://github.com/example/tool.git");
+  assert.equal(githubUrl("git@github.com:example/tool.git").url, "https://github.com/example/tool.git");
+  for (const value of ["file:///tmp/repo", "http://github.com/a/b", "https://github.com.evil.test/a/b", "https://key@github.com/a/b", "https://github.com/a/b/tree/main", "https://github.com/a/b?token=secret", "--upload-pack=bad", "https://github.com:444/a/b"]) assert.throws(() => githubUrl(value));
+});
+
+test("the GitHub connector creates a real reusable clone and serializes duplicate requests", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-clone-"));
+  const source = path.join(directory, "source"); await mkdir(source);
+  await git(source, ["init", "-b", "main"]); await writeFile(path.join(source, "README.md"), "Clone fixture\n");
+  await git(source, ["add", "."]); await git(source, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "Initial"]);
+  let calls = 0;
+  const connector = new RepositoryConnector(path.join(directory, "data"), async (spec, options) => {
+    calls += 1; const destination = spec.args.at(-1)!;
+    const result = await execute({ command: "git", args: ["clone", "--", source, destination] }, options);
+    if (!result.code) await git(destination, ["remote", "set-url", "origin", "https://github.com/example/clone-fixture.git"]);
+    return result;
+  });
+  const [first, second] = await Promise.all([connector.connect({ url: "https://github.com/example/clone-fixture" }), connector.connect({ url: "https://github.com/example/clone-fixture.git" })]);
+  assert.equal(calls, 1); assert.equal(first.path, second.path); assert.equal(first.managed, true);
+  assert.equal(await git(first.path, ["rev-parse", "HEAD"]), await git(source, ["rev-parse", "HEAD"]));
+  const again = await connector.connect({ url: "https://github.com/example/clone-fixture" }); assert.equal(again.namespace, first.namespace); assert.equal(calls, 1);
+  await assert.rejects(connector.connect({ path: source, url: "https://github.com/a/b" }), /either/);
+});
+
+test("failed clones remove only their newly allocated staging checkout", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-clone-fail-"));
+  const connector = new RepositoryConnector(directory, async (spec) => {
+    await mkdir(spec.args.at(-1)!, { recursive: true });
+    return { code: 128, stdout: "", output: "Repository not found" };
+  });
+  await assert.rejects(connector.connect({ url: "https://github.com/example/missing" }), /clone failed/);
+  assert.deepEqual(await readdir(path.join(directory, "repositories")), []);
+});
+
+test("cancelling a connection terminates its clone process and leaves no partial checkout", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-clone-cancel-"));
+  const connector = new RepositoryConnector(directory, (_spec, options) => execute({ command: process.execPath, args: ["-e", "setTimeout(()=>{},30000)"] }, options));
+  const controller = new AbortController();
+  const operation = connector.connect({ url: "https://github.com/example/cancelled" }, controller.signal);
+  setTimeout(() => controller.abort(), 100);
+  await assert.rejects(operation, /cancelled/i);
+  assert.deepEqual(await readdir(path.join(directory, "repositories")), []);
+});
+
+test("toolchain detection chooses declared package manager, setup and terminating validation", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-detect-"));
+  await writeFile(path.join(directory, "package.json"), JSON.stringify({ packageManager: "pnpm@10.0.0", scripts: { test: "vitest", build: "tsc", lint: "eslint ." } }));
+  const result = await detectToolchain(directory, ["package.json", "pnpm-lock.yaml", "src/main.ts"]);
+  assert.equal(result.language, "TypeScript"); assert.equal(result.setup.length, 1);
+  assert.ok(result.setup[0].args.includes("--package=pnpm@10.0.0"));
+  assert.ok(result.setup[0].args.includes("--frozen-lockfile"));
+  assert.equal(result.checks.length, 3); assert.ok(result.checks[0].args.includes("--run"));
+  await writeFile(path.join(directory, "package.json"), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1', dev: "vite dev" } }));
+  assert.equal((await detectToolchain(directory, ["package.json"])).checks.length, 0);
+});
+
+test("repository checks run without inheriting provider credentials", async () => {
+  const old = process.env.AUTOMATECLI_TEST_SECRET; process.env.AUTOMATECLI_TEST_SECRET = "must-not-reach-the-check";
+  try {
+    const result = await executeProject({ command: process.execPath, args: ["-e", "console.log(Boolean(process.env.AUTOMATECLI_TEST_SECRET)); console.log(Boolean(process.env.PATH || process.env.Path))"] }, { runtime: { mode: "host", toolchain: "Node", requirements: [], notes: [] } } as never, process.cwd());
+    assert.equal(result.code, 0); assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["false", "true"]);
+  } finally { if (old === undefined) delete process.env.AUTOMATECLI_TEST_SECRET; else process.env.AUTOMATECLI_TEST_SECRET = old; }
+});

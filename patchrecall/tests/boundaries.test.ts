@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseReview, greptileAccountReady } from "../server/review";
+import { execute, redact } from "../server/process";
+import { localRequestAllowed } from "../server/api";
+
+test("review parsing recognizes explicit findings and never infers clean from status", () => {
+  assert.deepEqual(parseReview('{"findings":[]}').findings, []);
+  assert.equal(parseReview('{"data":{"comments":[{"path":"src/Main.java","body":"Validate the input.","line":8}]}}').findings[0].file, "src/Main.java");
+  assert.throws(() => parseReview('{"status":"completed"}'), /Unrecognized/);
+  assert.throws(() => parseReview('{"comments":[{}]}'), /readable text/);
+  assert.throws(() => parseReview("plain text"), /valid JSON/);
+  assert.throws(() => parseReview('{"status":"running","findings":[]}'), /not a completed review/);
+  assert.throws(() => parseReview('{"review":{"status":"failed","comments":[]}}'), /not a completed review/);
+});
+test("the local API rejects cross-origin commands and DNS-rebinding hosts", () => {
+  const origin = "http://127.0.0.1:3000";
+  assert.equal(localRequestAllowed({ method: "POST", headers: { host: "127.0.0.1:3000", origin, "content-type": "application/json" } }, origin), true);
+  assert.equal(localRequestAllowed({ method: "POST", headers: { host: "127.0.0.1:3000", origin: "https://other.example", "content-type": "application/json" } }, origin), false);
+  assert.equal(localRequestAllowed({ method: "GET", headers: { host: "other.example:3000" } }, origin), false);
+});
+test("Greptile's zero exit status does not make a signed-out account ready", () => {
+  assert.equal(greptileAccountReady(0, "Not signed in. Run greptile login."), false);
+  assert.equal(greptileAccountReady(0, ""), false);
+  assert.equal(greptileAccountReady(0, "developer@example.test\norg_test Example"), true);
+});
+test("credentials are removed from saved logs", () => {
+  const original = process.env.PATCHRECALL_TEST_TOKEN; process.env.PATCHRECALL_TEST_TOKEN = "example-test-secret-value";
+  try { assert.equal(redact("token example-test-secret-value"), "token [redacted]"); } finally { if (original === undefined) delete process.env.PATCHRECALL_TEST_TOKEN; else process.env.PATCHRECALL_TEST_TOKEN = original; }
+});
+test("commands are terminated at the configured timeout", async () => {
+  await assert.rejects(execute({ command: process.execPath, args: ["-e", "setTimeout(()=>{},30000)"] }, { timeoutMs: 100 }), /timed out/);
+});

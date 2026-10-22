@@ -1,0 +1,91 @@
+"""Small stdin/stdout adapter to Graphiti. All memory extraction and retrieval is upstream."""
+import asyncio
+import json
+import os
+import sys
+from datetime import datetime, timezone
+
+os.environ["GRAPHITI_TELEMETRY_ENABLED"] = "false"
+
+
+def required(name):
+    value = os.getenv(name)
+    if not value:
+        raise ValueError(f"Set {name} in .env.local and restart PatchRecall.")
+    return value
+
+
+async def main(request):
+    from graphiti_core import Graphiti
+    from graphiti_core.llm_client.config import LLMConfig
+    from neo4j import AsyncGraphDatabase
+
+    settings = request["settings"]
+    uri = required("NEO4J_URI")
+    user = os.getenv("NEO4J_USER", "neo4j")
+    password = required("NEO4J_PASSWORD")
+    provider = settings["memoryProvider"]
+    api_key = required("GOOGLE_API_KEY" if provider == "gemini" else "OPENAI_API_KEY")
+    for field in ("memoryModel", "embeddingModel", "rerankerModel"):
+        if not settings.get(field):
+            raise ValueError(f"Configure {field} in Engines before using memory.")
+    if request["operation"] == "health":
+        async with AsyncGraphDatabase.driver(uri, auth=(user, password), connection_timeout=5) as driver:
+            await driver.verify_connectivity()
+        return {"detail": "Graphiti imports, provider configuration, and Neo4j connectivity checked. Model inference has not been tested."}
+
+    config = LLMConfig(api_key=api_key, model=settings["memoryModel"], small_model=settings["memoryModel"], base_url=settings.get("memoryBaseUrl") or None)
+    rerank_config = LLMConfig(api_key=api_key, model=settings["rerankerModel"], base_url=settings.get("memoryBaseUrl") or None)
+    if provider == "gemini":
+        from graphiti_core.llm_client.gemini_client import GeminiClient
+        from graphiti_core.embedder.gemini import GeminiEmbedder, GeminiEmbedderConfig
+        from graphiti_core.cross_encoder.gemini_reranker_client import GeminiRerankerClient
+        llm = GeminiClient(config=config)
+        embedder = GeminiEmbedder(config=GeminiEmbedderConfig(api_key=api_key, embedding_model=settings["embeddingModel"], embedding_dim=768))
+        reranker = GeminiRerankerClient(config=rerank_config)
+    else:
+        from graphiti_core.llm_client.openai_client import OpenAIClient
+        from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+        from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
+        from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
+        llm = OpenAIGenericClient(config=config) if provider == "compatible" else OpenAIClient(config=config)
+        embedder = OpenAIEmbedder(config=OpenAIEmbedderConfig(api_key=api_key, embedding_model=settings["embeddingModel"], base_url=settings.get("embeddingBaseUrl") or None))
+        reranker = OpenAIRerankerClient(config=rerank_config)
+    graph = Graphiti(uri, user, password, llm_client=llm, embedder=embedder, cross_encoder=reranker, max_coroutines=2)
+    try:
+        await graph.build_indices_and_constraints()
+        namespace = request.get("namespace")
+        if not namespace:
+            raise ValueError("A repository namespace is required.")
+        match request["operation"]:
+            case "search":
+                scope = namespace + "__diagnostics" if request.get("scope") == "diagnostics" else namespace
+                facts = await graph.search(request["query"], group_ids=[scope], num_results=8)
+                return [{"uuid": fact.uuid, "fact": fact.fact, "source": fact.episodes or [], "validAt": str(fact.valid_at or ""), "invalidAt": str(fact.invalid_at or "")} for fact in facts if fact.invalid_at is None]
+            case "remember":
+                from graphiti_core.nodes import EpisodeType
+                result = await graph.add_episode(name=request["name"], episode_body=json.dumps(request["episode"]), source=EpisodeType.json,
+                    source_description=request["source"], reference_time=datetime.now(timezone.utc), group_id=namespace,
+                    uuid=request.get("episodeId"),
+                    custom_extraction_instructions="Preserve the exact observed outcome, verification status, acceptance status, commit, and provenance. Baseline checks occurred before coding; candidate checks occurred after coding. Keep their results and commits distinct. Extracted output locations are observations, not a proven root cause. A passing baseline is not an error and does not establish that a later feature works. Only explicit acceptedKnowledge expresses an approved convention. A checked candidate is not necessarily merged. Diagnostic failures and review suggestions are not verified solutions. Never generalize beyond the stated checks and repository.")
+                return {"episodeId": result.episode.uuid, "facts": len(result.edges)}
+            case "delete":
+                from graphiti_core.edges import EntityEdge
+                edge = await EntityEdge.get_by_uuid(graph.driver, request["uuid"])
+                if edge.group_id not in (namespace, namespace + "__diagnostics"):
+                    raise ValueError("That fact belongs to another repository.")
+                await edge.delete(graph.driver)
+                return {"deleted": request["uuid"]}
+            case _:
+                raise ValueError("Unknown memory operation.")
+    finally:
+        await graph.close()
+
+
+if __name__ == "__main__":
+    try:
+        result = asyncio.run(main(json.load(sys.stdin)))
+        print("PATCHRECALL_RESULT=" + json.dumps({"ok": True, "data": result}))
+    except Exception as error:
+        print("PATCHRECALL_RESULT=" + json.dumps({"ok": False, "error": str(error)}))
+        sys.exit(1)

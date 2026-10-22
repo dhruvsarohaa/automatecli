@@ -1,0 +1,235 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { Store } from "./store";
+import { CommandExecutionError, execute, git, redact } from "./process";
+import { GraphitiMemory, memoryContext, type MemoryEngine } from "./memory";
+import { parseReview } from "./review";
+import { autoConfigure } from "./projects";
+import { checkReadiness } from "./readiness";
+import { executeProject } from "./project-execution";
+import { MemoryJournal } from "./memory-journal";
+import { baselineContext, checkPassed, extractObservations } from "./diagnostics";
+import type { CheckResult, Fact, PhaseId, Project, Run } from "./types";
+
+const iso = () => new Date().toISOString();
+export class Workflow {
+  controllers = new Map<string, AbortController>();
+  private starting = false;
+  journal: MemoryJournal;
+  constructor(public store: Store, public memory: MemoryEngine = new GraphitiMemory()) { this.journal = new MemoryJournal(store, () => this.memory); }
+  async event(run: Run, phase: PhaseId, message: string) {
+    run.updatedAt = iso(); run.events.push({ at: iso(), phase, message: redact(message).slice(-16_000) });
+    if (run.events.length > 600) run.events.splice(0, run.events.length - 600);
+    await this.store.save();
+  }
+  async phase(run: Run, id: PhaseId, status: Run["phases"][number]["status"], detail: string) {
+    Object.assign(run.phases.find(phase => phase.id === id)!, { status, detail });
+    await this.event(run, id, detail);
+  }
+  project(run: Run) { const project = this.store.data.projects.find(p => p.id === run.projectId); if (!project) throw new Error("Repository is no longer registered."); return project; }
+  artifacts(run: Run) { return path.join(this.store.directory, "runs", run.id); }
+  candidateGit(run: Run, args: string[], signal?: AbortSignal) { return git(run.worktree, ["-c", `core.excludesFile=${path.join(this.artifacts(run), "generated-excludes")}`, ...args], signal); }
+  busy() { return this.starting || this.controllers.size > 0; }
+  async recoverInterrupted() {
+    for (const run of this.store.data.runs) if (run.status === "blocked" && run.error?.includes("application stopped")) await this.journal.capture(run, "diagnostic", undefined, { defer: true });
+  }
+  async create(project: Project, task: string) {
+    if (this.busy()) throw new Error("Another run is executing. Wait for it or stop it first.");
+    this.starting = true;
+    try {
+    if (project.autoConfigure) await autoConfigure(project);
+    if (!project.checks.length) throw new Error("No validation command could be detected. Configure a check in Repository settings; no passing-test claim can be made without one.");
+    if (!this.store.data.settings.model) throw new Error("Choose an Aider model in Engines first.");
+    const dirty = await git(project.path, ["status", "--porcelain"]);
+    const baseSha = await git(project.path, ["rev-parse", "--verify", "HEAD^{commit}"]).catch(() => { throw new Error("This repository has no committed source yet. Add an initial commit before starting; AutomateCLI never commits your existing files or credentials automatically."); });
+    const head = baseSha;
+    const id = randomUUID();
+    const comparisonBranch = `patchrecall/base-${id.slice(0, 8)}`;
+    await git(project.path, ["branch", comparisonBranch, head]);
+    const run: Run = { id, projectId: project.id, projectName: project.name, task, createdAt: iso(), updatedAt: iso(), status: "running",
+      phases: (["prepare", "diagnose", "recall", "edit", "validate", "review", "remember"] as PhaseId[]).map(id => ({ id, status: "pending", detail: "Waiting" })),
+      attempt: 0, branch: `patchrecall/${id.slice(0, 8)}`, worktree: path.join(this.store.directory, "worktrees", id), baseSha,
+      candidateSha: "", reviewedSha: "", comparisonBranch, originalDirty: Boolean(dirty), memoryReceipts: [], settings: structuredClone(this.store.data.settings), facts: [], findings: [], checks: [], diff: "", changedFiles: [], events: [],
+      baseline: { startedAt: iso(), plan: structuredClone(project.checks), checks: [] }, validationRuntime: structuredClone(project.runtime) };
+    this.store.data.runs.unshift(run); await this.store.save();
+    this.launch(run, async signal => {
+      await this.phase(run, "prepare", "running", "Creating a clean worktree and installing configured dependencies");
+      if (dirty) await this.event(run, "prepare", "Your local edits are preserved. This candidate uses committed HEAD and excludes uncommitted changes.");
+      await mkdir(path.dirname(run.worktree), { recursive: true });
+      await mkdir(this.artifacts(run), { recursive: true });
+      await writeFile(path.join(this.artifacts(run), "generated-excludes"), [".aider*", "node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", "target/", "build/", "dist/", ".env", ".env.local"].join("\n") + "\n");
+      await git(project.path, ["worktree", "add", "-b", run.branch, run.worktree, head], signal);
+      for (const command of project.setup) {
+        await this.event(run, "prepare", `Preparing worktree: ${command.command} ${command.args.join(" ")}`);
+        const result = await executeProject(command, project, run.worktree, { signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
+        await this.event(run, "prepare", result.output);
+        if (result.code !== 0) throw new Error("Worktree setup failed. Inspect the activity log and repository setup commands.");
+      }
+      await this.assertBaselineSource(run, signal);
+      await this.phase(run, "prepare", "done", "Worktree prepared from committed HEAD; original checkout preserved");
+      await this.phase(run, "diagnose", "running", "Running configured checks before Aider changes code");
+      run.baseline!.startedAt = iso();
+      await this.checks(run, "baseline", signal);
+      await this.assertBaselineSource(run, signal);
+      run.baseline!.completedAt = iso(); await this.saveChecks(run, "baseline");
+      const failures = run.baseline!.checks.filter(check => !checkPassed(check));
+      await this.phase(run, "diagnose", "done", failures.length ? `${failures.length} of ${run.baseline!.checks.length} baseline command(s) did not pass. Observed output retained; no cause inferred.` : `All ${run.baseline!.checks.length} baseline command(s) passed. No failing baseline observed; continuing with your task.`);
+      await this.phase(run, "recall", "running", "Checking engine access, then retrieving memory relevant to the task and observed baseline");
+      project.readiness = await checkReadiness(project, run.settings, this.memory, { probeModel: true }); await this.store.save();
+      if (!project.readiness.ready) throw new Error(project.readiness.items.filter(item => item.status === "action_required").map(item => `${item.name}: ${item.detail}`).join("\n"));
+      const observed = failures.map(check => `${check.command.command} ${check.command.args.join(" ")}\n${check.output.slice(-2000)}`).join("\n");
+      run.facts = await this.memory.request<Fact[]>("search", project, run.settings, { query: `${task.slice(0, 8000)}${observed ? `\nObserved baseline failures:\n${observed.slice(0, 4000)}` : ""}` }, signal);
+      await this.phase(run, "recall", "done", `${run.facts.length} relevant facts retrieved`);
+      await this.cycle(run, signal);
+    });
+    return run;
+    } finally { this.starting = false; }
+  }
+  private async assertBaselineSource(run: Run, signal: AbortSignal) {
+    if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.baseSha || await git(run.worktree, ["diff", "HEAD", "--name-only"], signal)) throw new Error("Setup or baseline checks modified committed source. Baseline evidence is preserved, but coding is blocked to avoid comparing against a changed baseline. Configure checks that do not rewrite tracked files.");
+  }
+  private async saveChecks(run: Run, kind: "baseline" | "candidate") {
+    const checks = kind === "baseline" ? run.baseline!.checks : run.checks;
+    const name = kind === "baseline" ? "baseline" : `candidate-checks-${run.attempt}`;
+    await writeFile(path.join(this.artifacts(run), `${name}.json`), JSON.stringify(kind === "baseline" ? { baseSha: run.baseSha, runtime: run.validationRuntime || { mode: "host" }, ...run.baseline } : { attempt: run.attempt, baseSha: run.baseSha, checks }, null, 2));
+    await this.store.save();
+  }
+  private async checks(run: Run, kind: "baseline" | "candidate", signal: AbortSignal) {
+    const project = this.project(run);
+    const executionProject = run.baseline ? { ...project, runtime: run.validationRuntime } : project;
+    const commands = run.baseline?.plan || project.checks;
+    const results = kind === "baseline" ? run.baseline!.checks : run.checks;
+    for (const command of commands) {
+      if (signal.aborted) throw new Error("Run cancelled.");
+      let check: CheckResult;
+      try {
+        const result = await executeProject(command, executionProject, run.worktree, { signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
+        check = { command: structuredClone(command), code: result.code, output: result.output, at: iso() };
+      } catch (error) {
+        const captured = error instanceof CommandExecutionError ? error.result : undefined;
+        check = { command: structuredClone(command), code: captured?.code ?? null, output: captured?.output || "", error: redact((error as Error).message), at: iso() };
+      }
+      check.observations = checkPassed(check) ? [] : extractObservations(check.output);
+      results.push(check);
+      const prefix = kind === "baseline" ? "baseline" : `candidate-${run.attempt}`;
+      await writeFile(path.join(this.artifacts(run), `${prefix}-check-${results.length}.log`), check.output);
+      await this.saveChecks(run, kind);
+      await this.event(run, kind === "baseline" ? "diagnose" : "validate", `${kind === "baseline" ? "Baseline" : "Candidate"} check ${results.length}: ${command.command} ${command.args.join(" ")}\n${check.error || `exit ${check.code}`}\nCaptured output saved in ${prefix}-check-${results.length}.log`);
+      if (check.error) throw new Error(`${kind === "baseline" ? "Baseline" : "Candidate"} check could not complete: ${check.error}. Captured output is preserved; no check pass is claimed.`);
+    }
+  }
+  launch(run: Run, task: (signal: AbortSignal) => Promise<void>) {
+    const controller = new AbortController(); this.controllers.set(run.id, controller);
+    void task(controller.signal).catch(async error => {
+      if (controller.signal.aborted) { run.status = "cancelled"; run.error = "Stopped by you. Generated changes remain in the worktree."; }
+      else { run.status = "blocked"; run.error = redact((error as Error).message); }
+      const phase = run.phases.find(p => p.status === "running");
+      if (phase) { phase.status = "failed"; phase.detail = run.error; }
+      await this.event(run, phase?.id || "edit", run.error);
+      try { await this.journal.capture(run, "diagnostic", undefined, { defer: true }); }
+      catch (memoryError) { run.error += `\nLocal memory journal failed: ${redact((memoryError as Error).message)}`; await this.store.save(); }
+    }).finally(() => this.controllers.delete(run.id));
+  }
+  async edit(run: Run, signal: AbortSignal, feedback?: string) {
+    const folder = this.artifacts(run);
+    const contextFile = path.join(folder, "context.md"); const taskFile = path.join(folder, "task.md");
+    await writeFile(contextFile, memoryContext(run.facts));
+    await writeFile(taskFile, [run.task, baselineContext(run), feedback ? `\nFeedback for this attempt:\n${feedback}` : "", "\nWork only on this task. Preserve unrelated code. Do not commit, push, or modify credentials."].join("\n"));
+    const result = await execute({ command: run.settings.aider.command, args: [...run.settings.aider.args,
+      "--model", run.settings.model, "--message-file", taskFile, "--read", contextFile,
+      "--chat-history-file", path.join(folder, "aider-history.md"), "--input-history-file", path.join(folder, "aider-input-history"),
+      "--yes-always", "--no-auto-commits", "--no-dirty-commits", "--no-gitignore", "--no-check-update", "--no-suggest-shell-commands", "--no-pretty", "--no-stream", "--analytics-disable"] }, {
+      cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000,
+      onOutput: text => { void this.event(run, "edit", text); },
+    });
+    await writeFile(path.join(folder, `aider-${run.attempt}.log`), result.output);
+    if (result.code !== 0) throw new Error(`Aider exited with code ${result.code}. ${result.output.slice(-1200)}`);
+  }
+  async cycle(run: Run, signal: AbortSignal, feedback?: string) {
+    const project = this.project(run);
+    while (run.attempt < run.settings.maxAttempts) {
+      run.attempt += 1; run.findings = []; run.checks = [];
+      run.reviewedSha = "";
+      for (const id of ["validate", "review"] as const) Object.assign(run.phases.find(phase => phase.id === id)!, { status: "pending", detail: "Waiting for this attempt" });
+      await this.phase(run, "edit", "running", `Aider is working · attempt ${run.attempt} of ${run.settings.maxAttempts}`);
+      await this.edit(run, signal, feedback);
+      run.diff = await this.candidateGit(run, ["diff", run.baseSha, "--", "."], signal);
+      await this.phase(run, "edit", "done", "Aider finished this attempt");
+      await this.phase(run, "validate", "running", "Running this repository's validation commands");
+      await this.checks(run, "candidate", signal);
+      const failures = run.checks.filter(check => !checkPassed(check));
+      if (failures.length) {
+        await this.phase(run, "validate", "failed", `${failures.length} validation command(s) failed`);
+        await this.journal.capture(run, "diagnostic", undefined, { signal });
+        if (run.attempt >= run.settings.maxAttempts) throw new Error("Validation still fails at the attempt limit. Inspect the checks and preserved worktree.");
+        feedback = failures.map(check => `${check.command.command} ${check.command.args.join(" ")}\n${check.output.slice(-12_000)}`).join("\n\n");
+        continue;
+      }
+      await this.phase(run, "validate", "done", `${run.checks.length} validation command(s) passed`);
+      const currentHead = await git(run.worktree, ["rev-parse", "HEAD"], signal);
+      if (run.candidateSha && currentHead !== run.candidateSha) throw new Error("The worktree HEAD changed outside this workflow. Start a new run to avoid reviewing a mismatched candidate.");
+      if (!run.candidateSha && currentHead !== run.baseSha) throw new Error("The coding tool created an unexpected commit. Inspect the worktree before continuing.");
+      await this.candidateGit(run, ["add", "-A"], signal);
+      if (await git(run.worktree, ["diff", "--cached", "--name-only"], signal)) {
+        await git(run.worktree, ["-c", "user.name=AutomateCLI", "-c", "user.email=automatecli@localhost", "commit", "-m", `AutomateCLI: ${run.task.replace(/[\r\n]/g, " ").slice(0, 72)}`], signal);
+      }
+      run.candidateSha = await git(run.worktree, ["rev-parse", "HEAD"], signal);
+      run.diff = await git(run.worktree, ["diff", run.baseSha, run.candidateSha, "--", "."], signal);
+      run.changedFiles = (await git(run.worktree, ["diff", "--name-only", run.baseSha, run.candidateSha], signal)).split("\n").filter(Boolean);
+      await writeFile(path.join(this.artifacts(run), "candidate.patch"), run.diff);
+      if (!run.diff) throw new Error("No code changes were produced. No review or completion was claimed.");
+      await this.phase(run, "review", "running", `Greptile is reviewing ${run.candidateSha.slice(0, 8)}`);
+      const result = await execute({ command: run.settings.greptile.command, args: [...run.settings.greptile.args, "review", "--branch", run.comparisonBranch || project.baseBranch, "--json"] }, { cwd: run.worktree, signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
+      await writeFile(path.join(this.artifacts(run), `greptile-${run.attempt}.json`), result.stdout);
+      await writeFile(path.join(this.artifacts(run), `greptile-${run.attempt}.log`), result.output);
+      if (result.code !== 0) throw new Error(`Greptile review failed (${result.code}): ${result.output.slice(-1200)}`);
+      if (await git(project.path, ["rev-parse", `${run.comparisonBranch || project.baseBranch}^{commit}`], signal) !== run.baseSha) throw new Error("The comparison branch moved during review. Start a new run with the updated base.");
+      if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("Code changed during review. The review cannot be attached to this candidate.");
+      run.findings = parseReview(result.stdout).findings; run.reviewedSha = run.candidateSha;
+      await this.phase(run, "review", "done", `${run.findings.length} review finding(s) · ${run.reviewedSha.slice(0, 8)}`);
+      await this.event(run, "remember", "Automatically saving the observed outcome and its verification evidence.");
+      await this.journal.capture(run, run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
+      if (signal.aborted) throw new Error("Run cancelled.");
+      run.status = run.findings.length ? "awaiting_fix" : "awaiting_memory";
+      await this.event(run, "remember", run.findings.length ? "Review available. Findings were retained as diagnostic history, not verified solutions." : "Candidate ready. Run details are saved automatically. You may add an accepted convention before finishing.");
+      return;
+    }
+  }
+  async action(run: Run, action: "fix" | "remember" | "finish" | "cancel", note?: string) {
+    if (action === "cancel") {
+      this.controllers.get(run.id)?.abort(); run.status = "cancelled";
+      await this.event(run, "edit", "Stopped by you. The worktree is preserved.");
+      if (!this.controllers.has(run.id)) await this.journal.capture(run, "diagnostic");
+      return;
+    }
+    if (this.busy()) throw new Error("Wait for the current operation to finish.");
+    if (!["awaiting_fix", "awaiting_memory"].includes(run.status)) throw new Error("This run is not waiting for an action.");
+    if (await git(run.worktree, ["rev-parse", "HEAD"]) !== run.reviewedSha || await this.candidateGit(run, ["status", "--porcelain"])) throw new Error("The reviewed worktree changed. Start a fresh run before accepting or repairing it.");
+    if (action === "fix") {
+      if (run.status !== "awaiting_fix") throw new Error("There are no review findings to repair.");
+      if (run.attempt >= run.settings.maxAttempts) throw new Error("Attempt limit reached. Inspect the candidate or finish this run.");
+      const feedback = run.findings.map(f => `${f.file}${f.line ? `:${f.line}` : ""} [${f.severity}] ${f.body}`).join("\n\n");
+      run.status = "running"; await this.store.save();
+      this.launch(run, signal => this.cycle(run, signal, feedback)); return;
+    }
+    if (action === "finish") {
+      run.status = "running"; await this.store.save();
+      this.launch(run, async signal => {
+        await this.journal.capture(run, run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
+        if (signal.aborted) throw new Error("Run cancelled.");
+        run.status = "completed"; await this.store.save();
+      }); return;
+    }
+    if (run.status !== "awaiting_memory") throw new Error("Resolve review findings before recording an accepted outcome.");
+    if (!note?.trim()) throw new Error("Write the project convention to accept. Run outcomes are already saved automatically; use Finish run to finish without an extra convention.");
+    run.status = "running"; await this.store.save();
+    this.launch(run, async signal => {
+      await this.phase(run, "remember", "running", "Saving your accepted convention with its verification evidence");
+      run.memoryNote = note;
+      await this.journal.capture(run, "accepted", note, { signal });
+      if (signal.aborted) throw new Error("Run cancelled.");
+      run.status = "completed"; await this.store.save();
+    });
+  }
+}

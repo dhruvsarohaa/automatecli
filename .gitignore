@@ -1,0 +1,34 @@
+# Credentials and secrets (CRITICAL)
+.env
+.env.local
+patchrecall/.env
+patchrecall/.env.local
+*.key
+*.token
+
+# Dependencies and isolated engines
+node_modules/
+patchrecall/node_modules/
+.engines/
+patchrecall/.engines/
+venv/
+.venv/
+
+# Build outputs & caches
+.next/
+patchrecall/.next/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+patchrecall/*.tsbuildinfo
+
+# Data directories & test artifacts
+.patchrecall/
+patchrecall/.patchrecall/
+.playwright-mcp/
+test-results/
+patchrecall/test-results/
+work/repo-audit/
+
+# Binary archives
+outputs/*.zip

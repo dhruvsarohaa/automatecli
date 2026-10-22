@@ -1,0 +1,43 @@
+{
+  "external_requests": 0,
+  "real_application_state_modified": false,
+  "candidate_validation_identity": {
+    "recordedStatus": "awaiting_memory",
+    "recordedCheckExit": 0,
+    "sameCommandAgainstCommittedCandidateExit": 1,
+    "findingReproduced": true
+  },
+  "concurrent_finish_dispatch": {
+    "fulfilled": 2,
+    "launches": 2,
+    "findingReproduced": true
+  },
+  "failed_attempt_file_provenance": {
+    "patchChangesSum": true,
+    "recordedChangedFiles": [],
+    "findingReproduced": true
+  },
+  "paused_journal_reconciliation": {
+    "pendingJournalRecords": 1,
+    "restoredRunReceipts": 0,
+    "findingReproduced": true
+  },
+  "corrupt_journal_file": {
+    "oneInvalidRecordBlocksFlush": true,
+    "findingReproduced": true
+  },
+  "toolchain_precedence": {
+    "trackedFiles": [
+      "CMakeLists.txt",
+      "tools/helper.py"
+    ],
+    "detectedLanguage": "Python",
+    "findingReproduced": true
+  },
+  "review_parser_contract": {
+    "incompleteNestedStatusAccepted": true,
+    "emptyPreferredArrayHidesOtherFindings": true,
+    "findingReproduced": true,
+    "note": "Synthetic protocol inputs; no claim that live Greptile emits these shapes."
+  }
+}
