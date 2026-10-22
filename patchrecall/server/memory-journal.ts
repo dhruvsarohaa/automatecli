@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, readdir, rename } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { MemoryEngine } from "./memory";
@@ -15,7 +15,41 @@ export class MemoryJournal {
   private timer?: ReturnType<typeof setInterval>;
   constructor(private store: Store, private engine: () => MemoryEngine) {}
   get directory() { return path.join(this.store.directory, "memory-journal"); }
+  get quarantineDirectory() { return path.join(this.directory, "quarantine"); }
   private file(id: string) { if (!/^[a-f\d-]{36}$/.test(id)) throw new Error("Invalid memory record identifier."); return path.join(this.directory, `${id}.json`); }
+
+  private isValidEntry(entry: unknown, name: string): entry is Entry {
+    if (!entry || typeof entry !== "object") return false;
+    const candidate = entry as Partial<Entry>;
+    if (!candidate.receipt || typeof candidate.receipt !== "object") return false;
+    const r = candidate.receipt;
+    if (typeof r.id !== "string" || !/^[a-f\d-]{36}$/.test(r.id)) return false;
+    if (name !== `${r.id}.json`) return false;
+    if (!["outcome", "accepted", "diagnostic"].includes(r.kind as string)) return false;
+    if (!["pending", "synced"].includes(r.status as string)) return false;
+    if (typeof r.createdAt !== "string") return false;
+    if (typeof r.attempts !== "number") return false;
+    if (typeof candidate.runId !== "string" || !candidate.runId) return false;
+    if (!candidate.project || typeof candidate.project !== "object" || typeof candidate.project.id !== "string") return false;
+    if (!candidate.settings || typeof candidate.settings !== "object") return false;
+    if (!candidate.payload || typeof candidate.payload !== "object") return false;
+    return true;
+  }
+
+  private async quarantine(name: string, reason: string) {
+    const source = path.join(this.directory, name);
+    await mkdir(this.quarantineDirectory, { recursive: true });
+    const target = path.join(this.quarantineDirectory, name);
+    await rename(source, target).catch(async () => {
+      await rename(source, path.join(this.quarantineDirectory, `${Date.now()}-${name}`)).catch(() => {});
+    });
+    console.error(`Quarantined journal record ${name}: ${reason}`);
+    await writeFile(
+      path.join(this.quarantineDirectory, `${name}.recovery.json`),
+      JSON.stringify({ quarantinedAt: now(), originalName: name, reason }, null, 2)
+    ).catch(() => {});
+  }
+
   private async write(entry: Entry) {
     await mkdir(this.directory, { recursive: true });
     const temporary = this.file(entry.receipt.id) + ".tmp";
@@ -23,9 +57,13 @@ export class MemoryJournal {
     try { await handle.writeFile(JSON.stringify(entry, null, 2)); await handle.sync(); } finally { await handle.close(); }
     await rename(temporary, this.file(entry.receipt.id));
   }
+
   private async publish(entry: Entry) {
     const run = this.store.data.runs.find(run => run.id === entry.runId);
-    if (!run) return;
+    if (!run) {
+      console.warn(`Orphan journal record ${entry.receipt.id} preserved for missing run ${entry.runId}`);
+      return;
+    }
     run.memoryReceipts ||= [];
     const index = run.memoryReceipts.findIndex(receipt => receipt.id === entry.receipt.id);
     if (index >= 0) run.memoryReceipts[index] = structuredClone(entry.receipt);
@@ -38,12 +76,20 @@ export class MemoryJournal {
     }
     await this.store.save();
   }
+
+  async reconcile() {
+    const entries = await this.entries();
+    for (const entry of entries) {
+      await this.publish(entry);
+    }
+  }
+
   async capture(run: Run, kind: MemoryReceipt["kind"], note?: string, options: { signal?: AbortSignal; defer?: boolean } = {}): Promise<MemoryReceipt> {
     const original = this.store.data.projects.find(project => project.id === run.projectId);
     if (!original) throw new Error("Cannot journal a run without its repository identity.");
     const verified = kind !== "diagnostic" && Boolean(run.reviewedSha) && run.checks.length > 0 && run.checks.every(checkPassed) && run.findings.length === 0;
     const classification = verified ? kind : "diagnostic";
-    const hash = createHash("sha256").update([run.id, run.attempt, run.reviewedSha, classification, classification === "diagnostic" ? `${run.status}:${run.error || ""}` : "", note || ""].join(":" )).digest("hex").slice(0, 32);
+    const hash = createHash("sha256").update([run.id, run.attempt, run.reviewedSha || run.snapshotId || "", classification, classification === "diagnostic" ? `${run.status}:${run.error || ""}` : "", note || ""].join(":" )).digest("hex").slice(0, 32);
     const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20)}`;
     try {
       const existing = JSON.parse(await readFile(this.file(id), "utf8")) as Entry;
@@ -57,7 +103,9 @@ export class MemoryJournal {
         episodeId: id,
         episode: { task: run.task, attempt: run.attempt, status: classification === "outcome" ? "checked_candidate" : classification === "accepted" ? "accepted_candidate" : run.status, verification: verified ? "configured_checks_passed_and_review_returned_no_findings" : "unverified_diagnostic_history",
           acceptedKnowledge: classification === "accepted" ? note : undefined, acceptance: classification === "accepted" ? "explicit_user_acceptance" : "not_recorded", merged: false,
-          commit: run.reviewedSha || run.candidateSha || null, base: run.baseSha, files: run.changedFiles,
+          commit: run.reviewedSha || run.candidateSha || null,
+          snapshotId: run.snapshotId || run.candidateSha || null,
+          base: run.baseSha, files: run.changedFiles,
           baseline: run.baseline ? { baseCommit: run.baseSha, startedAt: run.baseline.startedAt, completedAt: run.baseline.completedAt || null, configuredCommands: run.baseline.plan,
             checks: run.baseline.checks.map(check => ({ command: check.command, exitCode: check.code, executionError: check.error, observations: check.observations, outputExcerpt: check.output.slice(-4000) })) } : undefined,
           checks: run.checks.map(check => ({ command: check.command, exitCode: check.code, executionError: check.error, failureExcerpt: checkPassed(check) ? undefined : check.output.slice(-4000) })),
@@ -68,6 +116,7 @@ export class MemoryJournal {
     if (!options.defer) await this.sync(entry, options.signal);
     return entry.receipt;
   }
+
   private async sync(entry: Entry, signal?: AbortSignal) {
     if (entry.receipt.status === "synced" || this.active.has(entry.receipt.id)) return;
     this.active.add(entry.receipt.id);
@@ -84,34 +133,43 @@ export class MemoryJournal {
       try { await this.write(entry); await this.publish(entry); } finally { this.active.delete(entry.receipt.id); }
     }
   }
+
   async entries(): Promise<Entry[]> {
     const names = await readdir(this.directory).catch(error => { if (error.code === "ENOENT") return []; throw error; });
     const records = await Promise.all(names.filter(name => /^[a-f\d-]{36}\.json$/.test(name)).map(async name => {
       try {
         const text = await readFile(path.join(this.directory, name), "utf8");
-        const entry = JSON.parse(text) as Entry;
-        if (!entry || typeof entry !== "object" || !entry.receipt || typeof entry.receipt !== "object") {
-          console.error(`Invalid journal schema in ${name}`);
+        const entry = JSON.parse(text);
+        if (!this.isValidEntry(entry, name)) {
+          await this.quarantine(name, `Invalid journal record schema in ${name}`);
           return null;
         }
-        return entry;
+        return entry as Entry;
       } catch (error) {
-        console.error(`Corrupt journal record ${name}:`, redact((error as Error).message));
+        await this.quarantine(name, redact((error as Error).message));
         return null;
       }
     }));
     return records.filter((entry): entry is Entry => entry !== null);
   }
+
   async summary() {
     const entries = await this.entries();
-    return { saved: entries.length, pending: entries.filter(entry => entry.receipt.status === "pending").length,
-      records: entries.map(entry => ({ ...entry.receipt, runId: entry.runId, projectId: entry.project.id })).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
+    return {
+      saved: entries.length,
+      pending: entries.filter(entry => entry.receipt.status === "pending").length,
+      records: entries.map(entry => ({
+        ...entry.receipt,
+        runId: entry.runId,
+        projectId: entry.project.id,
+        orphan: !this.store.data.runs.some(run => run.id === entry.runId),
+      })).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    };
   }
+
   async flush(force = false) {
+    await this.reconcile();
     const entries = await this.entries();
-    for (const entry of entries) {
-      await this.publish(entry);
-    }
     for (const entry of entries) {
       if (entry.receipt.status !== "pending") continue;
       // Automatic work is bounded. Durable pending records remain available for manual retry.
@@ -121,11 +179,13 @@ export class MemoryJournal {
     }
     return this.summary();
   }
+
   start() {
     if (this.timer) return;
-    void this.flush().catch(error => console.error("Memory journal recovery:", redact((error as Error).message)));
+    void this.reconcile().then(() => this.flush()).catch(error => console.error("Memory journal recovery:", redact((error as Error).message)));
     this.timer = setInterval(() => { void this.flush().catch(error => console.error("Memory journal synchronization:", redact((error as Error).message))); }, 60_000);
     this.timer.unref();
   }
+
   stop() { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
 }
