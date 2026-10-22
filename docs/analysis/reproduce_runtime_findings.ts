@@ -371,6 +371,61 @@ test("F10: toolchain detection must prioritize explicit root manifests over inci
   );
 });
 
+test("F10: Maven and Gradle wrapper detection must use repository wrapper without requiring Docker", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "automatecli-wrapper-audit-"));
+  
+  // Maven with wrapper
+  const mavenFiles = ["pom.xml", process.platform === "win32" ? "mvnw.cmd" : "mvnw"];
+  const mavenDetection = await detectToolchain(folder, mavenFiles);
+  assert.equal(mavenDetection.language, "Java");
+  assert.equal(mavenDetection.runtime.mode, "host", "Maven wrapper should enable host execution");
+  assert.match(mavenDetection.checks[0].command, /mvnw(\.cmd)?$/, "Maven check must invoke wrapper");
+
+  // Gradle with wrapper
+  const gradleFiles = ["build.gradle", process.platform === "win32" ? "gradlew.bat" : "gradlew"];
+  const gradleDetection = await detectToolchain(folder, gradleFiles);
+  assert.equal(gradleDetection.language, "Java / Kotlin");
+  assert.equal(gradleDetection.runtime.mode, "host", "Gradle wrapper should enable host execution");
+  assert.match(gradleDetection.checks[0].command, /gradlew(\.bat)?$/, "Gradle check must invoke wrapper");
+});
+
+test("F10: execute handles Windows .cmd shims safely via cmd.exe", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "automatecli-cmd-test-"));
+  const tempCmd = path.join(tempDir, "shim-test.cmd");
+  await writeFile(tempCmd, "@echo off\r\necho SHIM_OUTPUT_OK\r\n");
+
+  const result = await execute({ command: tempCmd, args: [] });
+  assert.equal(result.code, 0);
+  assert.match(result.output, /SHIM_OUTPUT_OK/);
+
+  await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+});
+
+test("F10: autoConfigure detects from committed snapshot, ignoring dirty uncommitted files", async () => {
+  const f = await fixture("clean", false);
+  // Initially committed repo has sum.mjs and test.mjs (Node.js)
+  // Let's create a new committed repo with CMakeLists.txt
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "automatecli-snapshot-audit-"));
+  await git(tempDir, ["init"]);
+  await git(tempDir, ["-c", "user.name=Auditor", "-c", "user.email=audit@localhost", "commit", "--allow-empty", "-m", "init"]);
+  await writeFile(path.join(tempDir, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.10)\nproject(TestProject)\n");
+  await git(tempDir, ["add", "."]);
+  await git(tempDir, ["-c", "user.name=Auditor", "-c", "user.email=audit@localhost", "commit", "-m", "Committed CMake project"]);
+  const head = await git(tempDir, ["rev-parse", "HEAD"]);
+
+  // Now create dirty uncommitted package.json on disk in working tree
+  await writeFile(path.join(tempDir, "package.json"), JSON.stringify({ name: "dirty-pkg", scripts: { test: "echo dirty" } }));
+
+  const project: any = { path: tempDir, autoConfigure: true, checks: [] };
+  const { autoConfigure } = await import("../../patchrecall/server/projects");
+  await autoConfigure(project, head);
+
+  // Must detect C/C++ from committed HEAD, NOT Node.js from dirty package.json
+  assert.equal(project.language, "C/C++", "Toolchain must be detected from committed snapshot at HEAD");
+
+  await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+});
+
 test("F11: review parser must reject nested failed status and must not drop comments when findings array is empty", () => {
   // Finding 1: completed outer status with failed inner review status must be rejected
   assert.throws(

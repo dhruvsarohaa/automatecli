@@ -5,14 +5,7 @@ import path from "node:path";
 import { execute, git } from "./process";
 import type { Command, Project } from "./types";
 
-export function findExecutable(name: string): string | undefined {
-  const extensions = process.platform === "win32" ? /\.(exe|com)$/i.test(name) ? [""] : [".exe", ".com"] : [""];
-  const folders = path.isAbsolute(name) ? [""] : (process.env.PATH || "").split(path.delimiter);
-  for (const folder of folders) for (const extension of extensions) {
-    const file = folder ? path.join(folder, name + extension) : name + extension;
-    if (existsSync(file)) return file;
-  }
-}
+export { findExecutable } from "./process";
 
 export function githubUrl(input: string): { url: string; owner: string; repository: string } {
   let value = input.trim();
@@ -72,9 +65,9 @@ function npmCommand(args: string[]): Command {
   return { command: process.execPath, args: [cli, ...args] };
 }
 
-export async function detectToolchain(folder: string, files: string[]): Promise<Pick<Project, "language" | "setup" | "checks" | "runtime">> {
+export async function detectToolchain(folder: string, files: string[], readText?: (file: string) => Promise<string>): Promise<Pick<Project, "language" | "setup" | "checks" | "runtime">> {
   const has = (file: string) => files.includes(file);
-  const text = async (file: string) => readFile(path.join(folder, file), "utf8");
+  const text = readText || (async (file: string) => readFile(path.join(folder, file), "utf8"));
   let language = "Mixed"; let setup: Command[] = []; let checks: Command[] = [];
   let requirements: string[] = []; let image: string | undefined; let toolchain = "Custom commands";
   const notes: string[] = [];
@@ -101,15 +94,21 @@ export async function detectToolchain(folder: string, files: string[]): Promise<
     if (pkg.engines?.node) notes.push(`Repository requests Node ${pkg.engines.node}; host Node is ${process.version}. Setup reports incompatible versions explicitly.`);
   } else if (has("pom.xml")) {
     language = "Java"; toolchain = "Maven / Java"; image = "maven:3-eclipse-temurin-21";
-    const mvn = findExecutable("mvn"); container = !mvn;
+    const hasWrapper = has("mvnw") || has("mvnw.cmd");
+    const wrapper = hasWrapper ? (process.platform === "win32" && has("mvnw.cmd") ? ".\\mvnw.cmd" : "./mvnw") : undefined;
+    const mvn = wrapper || findExecutable("mvn"); container = !mvn;
     requirements = [mvn || "docker"]; checks = [{ command: mvn || "mvn", args: ["--batch-mode", "test"] }];
     setup = [{ command: mvn || "mvn", args: ["--batch-mode", "dependency:go-offline"] }];
-    notes.push("The fallback image supplies Java 21. Select a compatible image in Repository settings if this project requires another JDK.");
+    if (wrapper) notes.push("Using repository Maven wrapper (mvnw).");
+    else notes.push("The fallback image supplies Java 21. Select a compatible image in Repository settings if this project requires another JDK.");
   } else if (has("build.gradle") || has("build.gradle.kts")) {
     language = "Java / Kotlin"; toolchain = "Gradle / Java"; image = "gradle:8-jdk21";
-    const gradle = findExecutable("gradle"); container = !gradle;
+    const hasWrapper = has("gradlew") || has("gradlew.bat");
+    const wrapper = hasWrapper ? (process.platform === "win32" && has("gradlew.bat") ? ".\\gradlew.bat" : "./gradlew") : undefined;
+    const gradle = wrapper || findExecutable("gradle"); container = !gradle;
     requirements = [gradle || "docker"]; checks = [{ command: gradle || "gradle", args: ["--no-daemon", "test"] }];
-    notes.push("Use a matching Gradle/JDK image when the project requires versions other than the fallback Gradle 8 / JDK 21.");
+    if (wrapper) notes.push("Using repository Gradle wrapper (gradlew).");
+    else notes.push("Use a matching Gradle/JDK image when the project requires versions other than the fallback Gradle 8 / JDK 21.");
   } else if (has("Cargo.toml")) {
     language = "Rust"; toolchain = "Cargo"; image = "rust:1"; const cargo = findExecutable("cargo"); container = !cargo;
     requirements = [cargo || "docker"]; setup = [{ command: cargo || "cargo", args: ["fetch"] }]; checks = [{ command: cargo || "cargo", args: ["test"] }];
@@ -127,7 +126,7 @@ export async function detectToolchain(folder: string, files: string[]): Promise<
     if (has("global.json")) { const sdk = JSON.parse(await text("global.json")).sdk?.version; if (/^\d+\.\d+/.test(sdk || "")) version = sdk.match(/^\d+\.\d+/)[0]; }
     image = `mcr.microsoft.com/dotnet/sdk:${version}`; requirements = [dotnet || "docker"];
     setup = [{ command: dotnet || "dotnet", args: ["restore"] }]; checks = [{ command: dotnet || "dotnet", args: ["test", "--no-restore"] }];
-  } else if (has("pyproject.toml") || has("setup.py") || has("requirements.txt") || files.some(f => f.endsWith(".py"))) {
+  } else if (has("pyproject.toml") || has("setup.py") || has("requirements.txt") || has("setup.cfg") || has("Pipfile")) {
     language = "Python"; toolchain = "Python / pytest"; const uv = findExecutable("uv"); container = !uv; image = "python:3.12-slim";
     requirements = [uv || "docker"];
     const python = container ? "/workspace/.venv/bin/python" : `{worktree}/.venv/${process.platform === "win32" ? "Scripts/python.exe" : "bin/python"}`;
@@ -143,6 +142,14 @@ export async function detectToolchain(folder: string, files: string[]): Promise<
     checks = [{ command: python, args: ["-m", "pytest"] }];
     notes.push("Python dependencies are isolated in the run's .venv. pytest reports no-tests and missing optional dependencies as explicit failures.");
     if (!uv && has("uv.lock")) notes.push("This fallback installs the pyproject dependencies with pip. Configure a uv-enabled image if exact uv.lock resolution is required.");
+  } else if (files.some(f => f.endsWith(".py"))) {
+    language = "Python"; toolchain = "Python / pytest"; const uv = findExecutable("uv"); container = !uv; image = "python:3.12-slim";
+    requirements = [uv || "docker"];
+    const python = container ? "/workspace/.venv/bin/python" : `{worktree}/.venv/${process.platform === "win32" ? "Scripts/python.exe" : "bin/python"}`;
+    setup.push(uv ? { command: uv, args: ["venv", "--python", "3.12", ".venv"] } : { command: "python", args: ["-m", "venv", ".venv"] });
+    setup.push(uv ? { command: uv, args: ["pip", "install", "--python", python, "pytest"] } : { command: python, args: ["-m", "pip", "install", "pytest"] });
+    checks = [{ command: python, args: ["-m", "pytest"] }];
+    notes.push("Python dependencies are isolated in the run's .venv. Inferred from stray Python source files without an explicit manifest.");
   }
   if (!checks.length) notes.push("No reliable validation command could be inferred. Add an executable validation command in Repository settings before running.");
   if (container) notes.push("A container supplies the missing toolchain. Docker must be installed and running; the selected image is pulled automatically on first use.");
@@ -162,9 +169,22 @@ export async function inspectProject(input: string): Promise<Project> {
     baseBranch: branch || "HEAD", ...configuration, autoConfigure: true, createdAt: new Date().toISOString() };
 }
 
-export async function autoConfigure(project: Project) {
-  const files = (await git(project.path, ["ls-files"])).split("\n");
-  Object.assign(project, await detectToolchain(project.path, files), { autoConfigure: true });
+export async function autoConfigure(project: Project, commit = "HEAD") {
+  let files: string[] = [];
+  try {
+    const list = await git(project.path, ["ls-tree", "-r", "--name-only", commit]);
+    files = list.split("\n").map(f => f.trim()).filter(Boolean);
+  } catch {
+    files = (await git(project.path, ["ls-files"])).split("\n").map(f => f.trim()).filter(Boolean);
+  }
+  const readCommittedText = async (file: string) => {
+    try {
+      return await git(project.path, ["show", `${commit}:${file}`]);
+    } catch {
+      return readFile(path.join(project.path, file), "utf8");
+    }
+  };
+  Object.assign(project, await detectToolchain(project.path, files, readCommittedText), { autoConfigure: true });
   project.baseBranch = await git(project.path, ["branch", "--show-current"]) || "HEAD";
 }
 

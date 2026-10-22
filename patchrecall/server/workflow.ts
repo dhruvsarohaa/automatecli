@@ -65,12 +65,12 @@ export class Workflow {
     if (this.busy()) throw new Error("Another run is executing. Wait for it or stop it first.");
     this.starting = true;
     try {
-    if (project.autoConfigure) await autoConfigure(project);
-    if (!project.checks.length) throw new Error("No validation command could be detected. Configure a check in Repository settings; no passing-test claim can be made without one.");
-    if (!this.store.data.settings.model) throw new Error("Choose an Aider model in Engines first.");
     const dirty = await git(project.path, ["status", "--porcelain"]);
     const baseSha = await git(project.path, ["rev-parse", "--verify", "HEAD^{commit}"]).catch(() => { throw new Error("This repository has no committed source yet. Add an initial commit before starting; AutomateCLI never commits your existing files or credentials automatically."); });
     const head = baseSha;
+    if (project.autoConfigure) await autoConfigure(project, head);
+    if (!project.checks.length) throw new Error("No validation command could be detected. Configure a check in Repository settings; no passing-test claim can be made without one.");
+    if (!this.store.data.settings.model) throw new Error("Choose an Aider model in Engines first.");
     const id = randomUUID();
     const comparisonBranch = `patchrecall/base-${id.slice(0, 8)}`;
     await git(project.path, ["branch", comparisonBranch, head]);

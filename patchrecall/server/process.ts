@@ -1,5 +1,20 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { Command } from "./types";
+
+export function findExecutable(name: string): string | undefined {
+  const extensions = process.platform === "win32"
+    ? /\.(exe|com|cmd|bat)$/i.test(name)
+      ? [""]
+      : [".exe", ".cmd", ".bat", ".com"]
+    : [""];
+  const folders = path.isAbsolute(name) ? [""] : (process.env.PATH || "").split(path.delimiter);
+  for (const folder of folders) for (const extension of extensions) {
+    const file = folder ? path.join(folder, name + extension) : name + extension;
+    if (existsSync(file)) return file;
+  }
+}
 
 export class CommandExecutionError extends Error {
   constructor(message: string, public result: { code: number | null; output: string; stdout: string }) { super(message); this.name = "CommandExecutionError"; }
@@ -14,9 +29,25 @@ export function redact(text: string) {
 }
 export async function execute(spec: Command, options: { cwd?: string; input?: string; signal?: AbortSignal; timeoutMs?: number; onOutput?: (text: string) => void; env?: Record<string, string>; inheritEnv?: boolean } = {}) {
   if (options.signal?.aborted) throw new Error("Run cancelled.");
-  if (/\.(cmd|bat|ps1)$/i.test(spec.command)) throw new Error("Use an executable directly. For an npm CLI, use node plus the CLI script path in arguments.");
+  let execCommand = spec.command;
+  let execArgs = spec.args;
+  if (process.platform === "win32") {
+    let resolved = spec.command;
+    if (!path.isAbsolute(spec.command) && !/\.[a-zA-Z\d]+$/.test(spec.command)) {
+      resolved = findExecutable(spec.command) || spec.command;
+    }
+    if (/\.(cmd|bat)$/i.test(resolved)) {
+      const comspec = process.env.COMSPEC || "cmd.exe";
+      execCommand = comspec;
+      execArgs = ["/d", "/s", "/c", resolved, ...spec.args];
+    } else if (/\.ps1$/i.test(resolved)) {
+      throw new Error("Use an executable directly. For an npm CLI, use node plus the CLI script path in arguments.");
+    }
+  } else {
+    if (/\.(cmd|bat|ps1)$/i.test(spec.command)) throw new Error("Use an executable directly. For an npm CLI, use node plus the CLI script path in arguments.");
+  }
   return await new Promise<{ code: number; output: string; stdout: string }>((resolve, reject) => {
-    const child = spawn(spec.command, spec.args, { cwd: options.cwd, shell: false, windowsHide: true,
+    const child = spawn(execCommand, execArgs, { cwd: options.cwd, shell: false, windowsHide: true,
       env: { ...(options.inheritEnv === false ? {} : process.env), ...options.env, NODE_ENV: process.env.NODE_ENV || "development", NO_COLOR: "1", PYTHONUNBUFFERED: "1", GRAPHITI_TELEMETRY_ENABLED: "false", GREPTILE_TELEMETRY_DISABLED: "1" }, stdio: ["pipe", "pipe", "pipe"] });
     let raw = ""; let standardOut = ""; let pendingLine = ""; let exceeded = false; let timedOut = false;
     const terminate = () => {
