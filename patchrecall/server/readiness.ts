@@ -2,7 +2,7 @@ import { execute, git, redact } from "./process";
 import { findExecutable } from "./projects";
 import { greptileAccountReady } from "./review";
 import type { MemoryEngine } from "./memory";
-import { getDefaultRegistry } from "./engines";
+import { AiderRepairEngine, getDefaultRegistry } from "./engines";
 import type { Project, ReadinessItem, ReadinessReport, Settings } from "./types";
 
 export interface CheckReadinessOptions {
@@ -107,11 +107,13 @@ export async function checkReadiness(project: Project, settings: Settings, memor
     safe("aider", "Coding engine", async () => {
       const engine = getDefaultRegistry().getRepair(settings.engineRegistry?.repair);
       if (engine.checkReadiness) {
-        const res = await engine.checkReadiness(settings, options.signal);
+        const res = engine instanceof AiderRepairEngine
+          ? await engine.checkReadiness(settings, options.signal, { probeModel: Boolean(options.probeModel) })
+          : await engine.checkReadiness(settings, options.signal);
         return {
           id: "aider",
           name: "Coding engine",
-          status: res.ready ? "ready" : "action_required",
+          status: !res.ready ? "action_required" : engine instanceof AiderRepairEngine && !options.probeModel ? "warning" : "ready",
           detail: res.detail,
           action: res.ready ? undefined : "Configure engines",
         };
