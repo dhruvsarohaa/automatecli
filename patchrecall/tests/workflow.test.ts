@@ -8,10 +8,11 @@ import { Workflow } from "../server/workflow";
 import { git } from "../server/process";
 import { inspectProject } from "../server/projects";
 import type { MemoryEngine } from "../server/memory";
-import type { Run } from "../server/types";
+import type { Run, Settings } from "../server/types";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { Api } from "../server/api";
+import { checkReadiness, emptyMemoryReadiness, googleAccess, isTransientFailure, retryTransient } from "../server/readiness";
 
 class FixtureMemory implements MemoryEngine {
   operations: { operation: string; namespace?: string; payload: unknown }[] = [];
@@ -39,6 +40,18 @@ async function fixture(review = "clean", maxAttempts = 3) {
 async function settled(workflow: Workflow, run: Run) {
   const deadline = Date.now() + 25_000;
   while (workflow.controllers.has(run.id)) { if (Date.now() > deadline) throw new Error("Workflow fixture timed out."); await new Promise(resolve => setTimeout(resolve, 25)); }
+}
+function allowEmptyMemoryRepair(f: Awaited<ReturnType<typeof fixture>>) {
+  // The existing process fixture intentionally requires recalled facts. This fixture
+  // checks the empty-memory workflow boundary without changing that separate test file.
+  f.workflow.customRepairEngine = {
+    id: "empty-memory-fixture", name: "Empty-memory fixture",
+    async repair(run) {
+      assert.deepEqual(run.facts, []);
+      await writeFile(path.join(run.worktree, "sum.mjs"), "export const sum = (a,b) => a + b;\n");
+      return { code: 0, output: "Fixture repair with no recalled facts." };
+    },
+  };
 }
 test("real Git worktree, process adapters, review repair, and accepted memory are connected", async () => {
   const f = await fixture("with-finding");
@@ -88,6 +101,139 @@ test("memory service errors stop the full workflow explicitly", async () => {
   const f = await fixture(); f.workflow.memory = { async request() { throw new Error("Graphiti unavailable"); } };
   const run = await f.workflow.create(f.project, "Correct the sum implementation."); await settled(f.workflow, run);
   assert.equal(run.status, "blocked"); assert.match(run.error!, /Graphiti unavailable/); assert.equal(run.candidateSha, "");
+});
+
+test("transient search retries twice before recovering on the third attempt", async () => {
+  const f = await fixture(); const original = f.memory.request.bind(f.memory);
+  let searches = 0;
+  f.memory.request = async (operation, project, settings, payload) => {
+    if (operation === "search" && ++searches < 3) throw new Error(searches === 1 ? "HTTP 429 RESOURCE_EXHAUSTED" : "HTTP 503 UNAVAILABLE");
+    return original(operation, project, settings, payload);
+  };
+  const run = await f.workflow.create(f.project, "Correct sum after transient memory failures."); await settled(f.workflow, run);
+  assert.equal(searches, 3); assert.equal(run.status, "awaiting_memory"); assert.equal(run.facts.length, 1);
+});
+
+test("exhausted transient search blocks by default and empty memory requires exact opt-in", async () => {
+  const previous = process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY;
+  try {
+    for (const flag of [undefined, "true", "1"]) {
+      if (flag === undefined) delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; else process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = flag;
+      const f = await fixture(); const original = f.memory.request.bind(f.memory); let searches = 0;
+      if (flag === "1") allowEmptyMemoryRepair(f);
+      f.memory.request = async (operation, project, settings, payload) => {
+        if (operation === "search") { searches++; throw new Error("HTTP 503 UNAVAILABLE"); }
+        return original(operation, project, settings, payload);
+      };
+      const run = await f.workflow.create(f.project, "Correct sum during transient memory outage."); await settled(f.workflow, run);
+      assert.equal(searches, 3); assert.deepEqual(run.facts, []);
+      assert.equal(run.status, flag === "1" ? "awaiting_memory" : "blocked");
+      assert.equal(run.events.some(event => event.message.includes("EMPTY MEMORY")), flag === "1");
+      if (flag !== "1") assert.equal(run.attempt, 0);
+    }
+  } finally { if (previous === undefined) delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; else process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = previous; }
+});
+
+test("credentials, bad models, and unknown memory failures remain permanent with opt-in", async () => {
+  const previous = process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = "1";
+  try {
+    for (const message of ["HTTP 401 UNAUTHENTICATED", "HTTP 403 PERMISSION_DENIED", "HTTP 404 model not found", "Unexpected malformed memory response"]) {
+      const f = await fixture(); const original = f.memory.request.bind(f.memory); let searches = 0;
+      f.memory.request = async (operation, project, settings, payload) => {
+        if (operation === "search") { searches++; throw new Error(message); }
+        return original(operation, project, settings, payload);
+      };
+      const run = await f.workflow.create(f.project, "Correct sum only with valid memory configuration."); await settled(f.workflow, run);
+      assert.equal(searches, 1); assert.equal(run.status, "blocked"); assert.equal(run.attempt, 0);
+      assert.ok(!run.events.some(event => event.message.includes("EMPTY MEMORY")));
+    }
+  } finally { if (previous === undefined) delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; else process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = previous; }
+});
+
+test("memory readiness retries and opt-in skips search while unrelated readiness still blocks", async () => {
+  const previous = process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = "1";
+  try {
+    const f = await fixture(); let health = 0;
+    allowEmptyMemoryRepair(f);
+    const memory: MemoryEngine = {
+      async checkReadiness() { health++; return { ready: false, detail: "Memory health timed out" }; },
+      request: f.memory.request.bind(f.memory),
+    };
+    f.workflow.memory = memory;
+    const run = await f.workflow.create(f.project, "Correct sum with an explicitly degraded memory service."); await settled(f.workflow, run);
+    assert.equal(health, 3); assert.equal(run.status, "awaiting_memory"); assert.deepEqual(run.facts, []);
+    assert.ok(!f.memory.operations.some(item => item.operation === "search"));
+    assert.ok(run.events.some(item => item.message.includes("EMPTY MEMORY")));
+    f.project.checks = [];
+    const readiness = await checkReadiness(f.project, f.store.data.settings, { async request() { throw new Error("HTTP 401 credential rejected"); } });
+    assert.equal(readiness.ready, false);
+    assert.equal(readiness.items.find(item => item.id === "validation")?.status, "action_required");
+    assert.equal(readiness.items.find(item => item.id === "memory")?.status, "action_required");
+    const degraded = await checkReadiness(f.project, f.store.data.settings, memory);
+    assert.equal(degraded.ready, false); // The memory warning cannot override validation failure.
+    assert.ok(emptyMemoryReadiness(degraded.items.find(item => item.id === "memory")!));
+    delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY;
+    f.project.checks = [{ command: process.execPath, args: ["check.mjs"] }];
+    const blocked = await checkReadiness(f.project, f.store.data.settings, memory);
+    assert.equal(blocked.ready, false);
+    assert.equal(blocked.items.find(item => item.id === "memory")?.status, "action_required");
+  } finally { if (previous === undefined) delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; else process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = previous; }
+});
+
+test("transient classification is conservative and retry backoff cancels promptly", async () => {
+  for (const error of [Object.assign(new Error("request failed"), { status: 429 }), new Error("HTTP 503"), new DOMException("deadline", "TimeoutError"), new Error("Process timed out"), new Error("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } })]) assert.equal(isTransientFailure(error), true);
+  for (const error of [new Error("HTTP 401 after HTTP 503"), new Error("bad model"), new Error("missing credentials"), new Error("Graphiti unavailable"), new Error("Run cancelled")]) assert.equal(isTransientFailure(error), false);
+  let attempts = 0; const controller = new AbortController();
+  const pending = retryTransient(async () => { attempts++; throw new Error("HTTP 429"); }, controller.signal);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  controller.abort(); await assert.rejects(pending); assert.equal(attempts, 1);
+  await assert.rejects(retryTransient(async () => { attempts++; return true; }, controller.signal)); assert.equal(attempts, 1);
+});
+
+test("Google metadata retries a 429 and a response-body timeout before succeeding", async () => {
+  const originalFetch = globalThis.fetch; const previousKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = "fixture-key";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls === 1) return new Response("", { status: 429 });
+    if (calls === 2) return new Response(new ReadableStream({ start(controller) { controller.error(new DOMException("body timed out", "TimeoutError")); } }));
+    return Response.json({ name: "fixture" });
+  };
+  try {
+    const settings: Settings = { ...defaults(), model: "gemini/fixture", memoryModel: "fixture", rerankerModel: "fixture", embeddingModel: "fixture" };
+    const result = await googleAccess(settings, false);
+    assert.equal(result.status, "warning"); assert.equal(calls, 6);
+  } finally { globalThis.fetch = originalFetch; if (previousKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = previousKey; }
+});
+
+test("Google metadata uses GET; only opted-in memory POST failures may degrade readiness", async () => {
+  const originalFetch = globalThis.fetch; const previousFlag = process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY;
+  const previousKey = process.env.GOOGLE_API_KEY; process.env.GOOGLE_API_KEY = "fixture-key";
+  const settings: Settings = { ...defaults(), model: "gemini/fixture-text", memoryProvider: "gemini", memoryModel: "fixture-text", embeddingModel: "fixture-embedding", rerankerModel: "fixture-text" };
+  try {
+    let calls: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const method = init?.method || "GET"; const url = String(input); calls.push(`${method} ${url.split("/").at(-1)}`);
+      if (method === "GET") return Response.json({ name: "fixture" });
+      if (url.endsWith(":embedContent")) return new Response("", { status: 503 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: "OK" }] } }] });
+    };
+    delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY;
+    const metadata = await googleAccess(settings, false); assert.equal(metadata.status, "warning"); assert.equal(calls.length, 4); assert.ok(calls.every(call => call.startsWith("GET")));
+    calls = []; const blocked = await googleAccess(settings, true); assert.equal(blocked.status, "action_required"); assert.equal(calls.filter(call => call.endsWith(":embedContent")).length, 3);
+    process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = "1"; calls = [];
+    const degraded = await googleAccess(settings, true); assert.equal(degraded.status, "warning"); assert.ok(emptyMemoryReadiness(degraded)); assert.match(degraded.detail, /EMPTY MEMORY/);
+    let codingCalls = 0;
+    globalThis.fetch = async (_input, init) => { if (init?.method === "POST") { codingCalls++; return new Response("", { status: 503 }); } return Response.json({}); };
+    await assert.rejects(googleAccess(settings, true), /HTTP 503/); assert.equal(codingCalls, 3);
+    globalThis.fetch = async () => new Response("", { status: 403 });
+    await assert.rejects(googleAccess(settings, true), /permanent/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousFlag === undefined) delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; else process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = previousFlag;
+    if (previousKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = previousKey;
+  }
 });
 test("concurrent start requests cannot bypass the single-run limit", async () => {
   const f = await fixture();

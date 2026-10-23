@@ -4,6 +4,63 @@ import { greptileAccountReady } from "./review";
 import type { MemoryEngine } from "./memory";
 import { getDefaultRegistry } from "./engines";
 import type { Project, ReadinessItem, ReadinessReport, Settings } from "./types";
+import { setTimeout as delay } from "node:timers/promises";
+
+// Three total attempts: initial call, then retries after 2s and 4s. No wait after exhaustion.
+export async function retryTransient<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try { return await operation(); }
+    catch (error) {
+      signal?.throwIfAborted();
+      if (attempt >= 2 || !isTransientFailure(error)) throw error;
+      await delay(2_000 * 2 ** attempt, undefined, { signal });
+    }
+  }
+}
+
+export function isTransientFailure(error: unknown): boolean {
+  const value = error as { status?: number; statusCode?: number; code?: string | number; name?: string; message?: string; cause?: { code?: string } } | null;
+  const message = value?.message || String(error);
+  const status = value?.status ?? value?.statusCode ?? (typeof value?.code === "number" ? value.code : undefined);
+  // Permanent errors win even when a wrapped error also mentions a retryable status.
+  if ([400, 401, 403, 404].includes(status || 0) || /\b(?:400|401|403|404)\b|UNAUTHENTICATED|PERMISSION_DENIED|INVALID_ARGUMENT|NOT_FOUND|invalid api.?key|(?:invalid|bad|unknown) model|model.*(?:not found|not supported)|missing credentials|authentication|unauthorized|forbidden/i.test(message)) return false;
+  const timeoutCodes = ["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "DEADLINE_EXCEEDED"];
+  return status === 429 || status === 503 || /\b(?:429|503)\b|RESOURCE_EXHAUSTED|StatusCode\.UNAVAILABLE|^UNAVAILABLE$|timed?\s*out|timeout|deadline.exceeded/i.test(message) || value?.name === "TimeoutError" || timeoutCodes.includes(String(value?.code)) || timeoutCodes.includes(value?.cause?.code || "");
+}
+
+type MemoryReadinessItem = ReadinessItem & { memoryUnavailable?: boolean };
+export function emptyMemoryReadiness(item: ReadinessItem): boolean {
+  return (item as MemoryReadinessItem).memoryUnavailable === true;
+}
+
+function memoryFailure(id: string, name: string, error: unknown): MemoryReadinessItem {
+  const detail = redact(error instanceof Error ? error.message : String(error)).slice(-1500);
+  if (process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY === "1" && isTransientFailure(error)) return {
+    id, name, status: "warning", memoryUnavailable: true,
+    detail: `EMPTY MEMORY: transient memory failure after 3 attempts. PATCHRECALL_ALLOW_EMPTY_MEMORY=1 permits continuing without retrieved facts. ${detail}`,
+  };
+  return { id, name, status: "action_required", detail, action: "Retry readiness" };
+}
+
+async function providerRequest(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  return retryTransient(async () => {
+    const requestSignal = fetchSignal(init.method === "POST" ? 20_000 : 12_000, signal);
+    try {
+      const response = await fetch(url, { ...init, signal: requestSignal });
+      if (!response.ok) {
+        await response.body?.cancel();
+        const permanent = [400, 401, 403, 404].includes(response.status);
+        throw Object.assign(new Error(`Provider ${init.method || "GET"} ${url.split("/").at(-1)} failed (HTTP ${response.status}). ${permanent ? "Check credentials, model identifier and access; this failure is permanent until configuration changes." : "Check provider availability and rate limits."}`), { status: response.status });
+      }
+      // Consume the response under the same timeout/retry boundary as the headers.
+      return new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+    } catch (error) {
+      if (requestSignal.aborted && !signal?.aborted) throw new DOMException("Provider request timed out.", "TimeoutError");
+      throw error;
+    }
+  }, signal);
+}
 
 export interface CheckReadinessOptions {
   probeModel?: boolean;
@@ -18,13 +75,14 @@ function fetchSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
     return (AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }).any([signal, timeoutSignal]);
   }
   const ctrl = new AbortController();
+  if (signal.aborted) { ctrl.abort(); return ctrl.signal; }
   const onAbort = () => ctrl.abort();
   signal.addEventListener("abort", onAbort, { once: true });
   timeoutSignal.addEventListener("abort", onAbort, { once: true });
   return ctrl.signal;
 }
 
-async function googleAccess(settings: Settings, probe: boolean, signal?: AbortSignal): Promise<ReadinessItem> {
+export async function googleAccess(settings: Settings, probe: boolean, signal?: AbortSignal): Promise<ReadinessItem> {
   if (!settings.model || !settings.memoryModel || !settings.embeddingModel || !settings.rerankerModel) return {
     id: "models", name: "Models & request access", status: "action_required", detail: "Choose coding, extraction, embedding, and reranking models in Engines.", action: "Configure models",
   };
@@ -35,15 +93,26 @@ async function googleAccess(settings: Settings, probe: boolean, signal?: AbortSi
   if (!key) return { id: "models", name: "Models & request access", status: "action_required", detail: "Set GOOGLE_API_KEY in .env.local and restart AutomateCLI.", action: "Configure credentials" };
   const codingKey = process.env.GEMINI_API_KEY || key;
   const models = [settings.model.slice("gemini/".length), settings.memoryModel, settings.embeddingModel, settings.rerankerModel];
+  const memoryErrors: unknown[] = [];
+  const memoryProbe = async (check: () => Promise<void>) => {
+    try { await check(); }
+    catch (error) {
+      signal?.throwIfAborted();
+      if (!isTransientFailure(error)) throw error;
+      memoryErrors.push(error);
+    }
+  };
   for (const [index, model] of models.entries()) {
     if (!/^[\w.\/-]+$/.test(model) || model.includes("..")) return { id: "models", name: "Models & request access", status: "action_required", detail: "A configured model identifier is invalid.", action: "Configure models" };
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
-      headers: { "x-goog-api-key": index === 0 ? codingKey : key },
-      signal: fetchSignal(12_000, signal),
-    });
-    if (!response.ok) return { id: "models", name: "Models & request access", status: "action_required", detail: `Provider rejected model ${model} (HTTP ${response.status}). Check model access and credentials.`, action: "Configure models" };
+    const check = async () => {
+      const response = await providerRequest(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
+        headers: { "x-goog-api-key": index === 0 ? codingKey : key },
+      }, signal);
+      await response.body?.cancel();
+    };
+    if (index === 0) await check(); else await memoryProbe(check);
   }
-  if (!probe) return { id: "models", name: "Models & request access", status: "warning", detail: "The provider recognizes all four model settings. A small live text and embedding request will check current request access before coding; this does not read a remaining-token balance." };
+  if (!probe) return memoryErrors.length ? memoryFailure("models", "Models & request access", memoryErrors[0]) : { id: "models", name: "Models & request access", status: "warning", detail: "The provider recognizes all four model settings. A small live text and embedding request will check current request access before coding; these POSTs can consume quota and do not read a remaining-token balance." };
   const requests = [
     { model: models[0], method: "generateContent", key: codingKey, body: { contents: [{ parts: [{ text: "Reply OK." }] }], generationConfig: { maxOutputTokens: 32 } } },
     { model: models[2], method: "embedContent", key, body: { content: { parts: [{ text: "AutomateCLI readiness check" }] }, outputDimensionality: 768 } },
@@ -51,26 +120,28 @@ async function googleAccess(settings: Settings, probe: boolean, signal?: AbortSi
   // Extraction may use a different text model/key from coding.
   if (models[1] !== models[0] || key !== codingKey) requests.push({ model: models[1], method: "generateContent", key, body: { contents: [{ parts: [{ text: "Reply OK." }] }], generationConfig: { maxOutputTokens: 32 } } });
   for (const request of requests) {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${request.model}:${request.method}`, {
-      method: "POST", headers: { "x-goog-api-key": request.key, "Content-Type": "application/json" }, body: JSON.stringify(request.body),
-      signal: fetchSignal(20_000, signal),
-    });
-    if (!response.ok) return { id: "models", name: "Models & request access", status: "action_required", detail: response.status === 503 ? `${request.model} is temporarily unavailable (HTTP 503). Retry readiness later or select another model.` : `A live ${request.method} request failed (HTTP ${response.status}). Check provider access and rate limits.`, action: "Retry readiness" };
-    const data = await response.json() as Record<string, unknown>;
-    if (request.method === "embedContent") {
-      const embedding = data.embedding as { values?: unknown[] } | undefined;
-      if (!Array.isArray(embedding?.values) || embedding.values.length !== 768) {
-        return { id: "models", name: "Models & request access", status: "action_required", detail: "The embedding model did not return the required 768 dimensions.", action: "Configure models" };
+    const check = async () => {
+      const response = await providerRequest(`https://generativelanguage.googleapis.com/v1beta/models/${request.model}:${request.method}`, {
+        method: "POST", headers: { "x-goog-api-key": request.key, "Content-Type": "application/json" }, body: JSON.stringify(request.body),
+      }, signal);
+      const data = await response.json() as Record<string, unknown>;
+      if (request.method === "embedContent") {
+        const embedding = data.embedding as { values?: unknown[] } | undefined;
+        if (!Array.isArray(embedding?.values) || embedding.values.length !== 768) {
+          throw new Error("The embedding model did not return the required 768 dimensions. Configure a compatible model.");
+        }
+      } else if (request.method === "generateContent") {
+        const candidates = data.candidates as Array<{ content?: { parts?: Array<{ text?: string }> } }> | undefined;
+        const text = candidates?.[0]?.content?.parts?.[0]?.text;
+        if (typeof text !== "string" || !text.trim()) {
+          throw new Error(`The model ${request.model} returned HTTP 200 but did not provide usable text output. Check model capabilities.`);
+        }
       }
-    } else if (request.method === "generateContent") {
-      const candidates = data.candidates as Array<{ content?: { parts?: Array<{ text?: string }> } }> | undefined;
-      const text = candidates?.[0]?.content?.parts?.[0]?.text;
-      if (typeof text !== "string" || !text.trim()) {
-        return { id: "models", name: "Models & request access", status: "action_required", detail: `The model ${request.model} returned HTTP 200 but did not provide usable text output. Check model capabilities.`, action: "Configure models" };
-      }
-    }
+    };
+    // The first text request verifies coding access, which empty-memory mode must never bypass.
+    if (request === requests[0]) await check(); else await memoryProbe(check);
   }
-  return { id: "models", name: "Models & request access", status: "ready", detail: "Small live text and embedding requests succeeded. Future quota, availability, and structured extraction are not guaranteed by this check." };
+  return memoryErrors.length ? memoryFailure("models", "Models & request access", memoryErrors[0]) : { id: "models", name: "Models & request access", status: "ready", detail: "Small live text and embedding POSTs succeeded and can consume quota. Future quota, availability, and structured extraction are not guaranteed by this check." };
 }
 
 export async function checkReadiness(project: Project, settings: Settings, memory: MemoryEngine, options: CheckReadinessOptions = {}): Promise<ReadinessReport> {
@@ -80,6 +151,8 @@ export async function checkReadiness(project: Project, settings: Settings, memor
       if (options.signal?.aborted) throw new Error("Readiness check aborted.");
       return await check();
     } catch (error) {
+      options.signal?.throwIfAborted();
+      if (id === "memory") return memoryFailure(id, name, error);
       return { id, name, status: "action_required", detail: redact((error as Error).message).slice(-1500), action: "Retry readiness" };
     }
   };
@@ -126,12 +199,15 @@ export async function checkReadiness(project: Project, settings: Settings, memor
       return { id: "greptile", name: "Review account & repository", status: "ready", detail: `${engine.name} ready.` };
     }),
     safe("memory", "Persistent project memory", async () => {
-      if (typeof memory.checkReadiness === "function") {
-        const res = await memory.checkReadiness(settings, { probeWrite: Boolean(options.probeGraphWrite), signal: options.signal });
-        return { id: "memory", name: "Persistent project memory", status: res.ready ? "ready" : "action_required", detail: res.detail };
-      }
-      await (memory.request as any)("health", { probeWrite: Boolean(options.probeGraphWrite) }, settings, { signal: options.signal });
-      return { id: "memory", name: "Persistent project memory", status: "ready", detail: options.probeGraphWrite ? "Graphiti configuration, database connectivity, and graph write verification succeeded." : "Graphiti configuration and database connectivity are available. Important run outcomes also enter a durable local journal with retryable graph synchronization." };
+      return retryTransient(async () => {
+        if (typeof memory.checkReadiness === "function") {
+          const res = await memory.checkReadiness(settings, { probeWrite: Boolean(options.probeGraphWrite), signal: options.signal });
+          if (!res.ready) throw new Error(res.detail);
+          return { id: "memory", name: "Persistent project memory", status: "ready", detail: res.detail };
+        }
+        await memory.request("health", null, settings, { probeWrite: Boolean(options.probeGraphWrite) }, options.signal);
+        return { id: "memory", name: "Persistent project memory", status: "ready", detail: options.probeGraphWrite ? "Graphiti configuration, database connectivity, and graph write verification succeeded." : "Graphiti configuration and database connectivity are available. Important run outcomes also enter a durable local journal with retryable graph synchronization." };
+      }, options.signal);
     }),
     safe("models", "Models & request access", () => googleAccess(settings, Boolean(options.probeModel), options.signal)),
   ]);

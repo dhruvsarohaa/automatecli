@@ -6,7 +6,7 @@ import { CommandExecutionError, git, redact } from "./process";
 import { GraphitiMemory, type MemoryEngine } from "./memory";
 import { type RepairEngine, type ReviewEngine, getDefaultRegistry } from "./engines";
 import { autoConfigure } from "./projects";
-import { checkReadiness } from "./readiness";
+import { checkReadiness, emptyMemoryReadiness, isTransientFailure, retryTransient } from "./readiness";
 import { executeProject } from "./project-execution";
 import { MemoryJournal } from "./memory-journal";
 import { checkPassed, extractObservations } from "./diagnostics";
@@ -137,13 +137,23 @@ export class Workflow {
       await this.phase(run, "recall", "running", "Checking engine access, then retrieving memory relevant to the task and observed baseline");
       project.readiness = await checkReadiness(project, run.settings, this.memory, { probeModel: true, probeGraphWrite: true, signal }); await this.store.save();
       if (!project.readiness.ready) throw new Error(project.readiness.items.filter(item => item.status === "action_required").map(item => `${item.name}: ${item.detail}`).join("\n"));
+      const memoryWarnings = project.readiness.items.filter(emptyMemoryReadiness);
+      let emptyMemory = memoryWarnings.length > 0;
+      for (const warning of memoryWarnings) await this.event(run, "recall", warning.detail);
       const observed = failures.map(check => `${check.command.command} ${check.command.args.join(" ")}\n${check.output.slice(-2000)}`).join("\n");
       const tombstones = (this.store.data.tombstones || []).filter(t => t.namespace === project.namespace).map(t => t.uuid);
-      run.facts = await this.memory.request<Fact[]>("search", project, run.settings, {
-        query: `${task.slice(0, 8000)}${observed ? `\nObserved baseline failures:\n${observed.slice(0, 4000)}` : ""}`,
-        tombstones,
-      }, signal);
-      await this.phase(run, "recall", "done", `${run.facts.length} relevant facts retrieved`);
+      try {
+        run.facts = emptyMemory ? [] : await retryTransient(() => this.memory.request<Fact[]>("search", project, run.settings, {
+          query: `${task.slice(0, 8000)}${observed ? `\nObserved baseline failures:\n${observed.slice(0, 4000)}` : ""}`,
+          tombstones,
+        }, signal), signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY !== "1" || !isTransientFailure(error)) throw error;
+        run.facts = []; emptyMemory = true;
+        await this.event(run, "recall", `EMPTY MEMORY: search failed transiently after 3 attempts. PATCHRECALL_ALLOW_EMPTY_MEMORY=1 permits continuing without retrieved facts. ${redact((error as Error).message)}`);
+      }
+      await this.phase(run, "recall", "done", emptyMemory ? "EMPTY MEMORY: continuing without retrieved facts after exhausted transient memory retries (opt-in enabled)" : `${run.facts.length} relevant facts retrieved`);
       await this.cycle(run, signal);
     });
     return run;
