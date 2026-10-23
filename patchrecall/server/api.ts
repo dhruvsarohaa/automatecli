@@ -24,7 +24,7 @@ const settingsSchema = z.object({ aider: command, greptile: command, python: com
   memoryProvider: z.enum(["gemini", "openai", "compatible"]), memoryModel: z.string().max(200), embeddingModel: z.string().max(200), rerankerModel: z.string().max(200),
   memoryBaseUrl: z.string().max(1000), embeddingBaseUrl: z.string().max(1000),
   maxAttempts: z.number().int().min(1).max(5), timeoutSeconds: z.number().int().min(30).max(1800),
-  engineRegistry: engineRegistrySchema });
+  engineRegistry: engineRegistrySchema, reviewPolicy: z.enum(["required", "best_effort"]).optional() });
 const projectSchema = z.object({ name: z.string().trim().min(1).max(100), baseBranch: z.string().min(1).max(300), setup: z.array(command).max(8), checks: z.array(command).max(8),
   runtime: z.object({ mode: z.enum(["host", "container"]), image: z.string().max(200).optional() }).optional() });
 
@@ -215,10 +215,11 @@ export class Api {
         return json(res, 200, { success: true, runId: run.id, note: run.memoryNote });
       }
       if (req.method === "POST" && route === "/api/runs") {
-        const input = z.object({ projectId: z.string(), task: z.string().trim().min(10).max(12_000) }).parse(await body(req));
+        const input = z.object({ projectId: z.string(), task: z.string().trim().min(3).max(12_000), kind: z.enum(["change", "ask"]).optional() })
+          .refine(value => value.kind === "ask" || value.task.length >= 10, "Describe the coding change in at least 10 characters.").parse(await body(req));
         const project = this.store.data.projects.find(p => p.id === input.projectId);
         if (!project) return json(res, 404, { error: "Choose a connected repository." });
-        return json(res, 201, await this.workflow.create(project, input.task));
+        return json(res, 201, await this.workflow.create(project, input.task, input.kind));
       }
       const runRoute = route.match(/^\/api\/runs\/([\w-]+)\/action$/);
       if (req.method === "POST" && runRoute) {

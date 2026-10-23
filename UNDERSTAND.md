@@ -6,7 +6,18 @@
 
 **Documentation review date:** 23 October 2026
 
-This guide describes the committed snapshot above. The accompanying UI change renames two finish-action buttons and associated explanations/tooltips without changing workflow behavior. Later engine changes on other branches are outside this reference. Code takes precedence over this guide and older plans.
+The reference sections below describe the committed snapshot above. The integration behavior in the following section supersedes conflicting baseline descriptions. Code takes precedence over this guide and older plans.
+
+## Integration: questions, checked changes and unavailable services
+
+- `Api.handle` accepts `kind: "ask" | "change"` on `POST /api/runs`, defaulting to change. Questions require at least three characters; changes require ten. `Workflow.create` retains a source commit and separate worktree for either mode. (`patchrecall/server/api.ts :: Api.handle`; `patchrecall/server/workflow.ts :: Workflow.create`)
+- Ask mode skips setup/check execution, hosted review and graph-memory writes. The Aider ask chat receives bounded committed-source excerpts plus relative paths. The workflow rejects tracked or visible untracked modifications before saving `run.answer`. It does not claim tests passed. Context is bounded; unsupported conclusions must remain unknown. (`patchrecall/server/engines/question.ts :: repositoryQuestionContext, questionAnswer`; `patchrecall/server/engines/aider.ts :: AiderRepairEngine.repair`)
+- Change mode retains the baseline/candidate checks and immutability guards. `reviewPolicy` defaults to required. Explicit best-effort policy can retain a checked candidate after hosted-review failure, with `reviewError`, an empty `reviewedSha`, and a skipped review phase. Finishing keeps diagnostic evidence; accepting a convention is rejected. The verified-memory timeline excludes these candidates. (`patchrecall/server/workflow.ts :: Workflow.cycle, Workflow.action`; `patchrecall/server/memory-timeline.ts :: buildMemoryTimeline`)
+- Readiness uses a live Aider/LiteLLM nonce response for coding access. Google REST probes now cover memory models only; they do not reject a coding model based on a different API route. Memory requests retry three total attempts with 2s/4s delays. Exhausted transient memory failures can continue only with `PATCHRECALL_ALLOW_EMPTY_MEMORY=1`; permanent model/credential failures remain blocking. (`patchrecall/server/readiness.ts :: googleAccess, retryTransient, memoryFailure, checkReadiness`)
+- Graphiti receives `NEO4J_DATABASE` when configured; otherwise the bridge lets Neo4j select the authenticated home database rather than guessing from a hostname. A Gemini-key alias is supported. Greptile readiness uses the actual review environment. (`patchrecall/server/env.ts :: memoryEnvironment, greptileEnvironment`; `patchrecall/python/memory_bridge.py :: main`)
+- `scripts/verify-live.ts` is an explicit real-engine HTTP verification harness for explanation, bug, feature and refactor cases. It runs independent candidate assertions and reports hosted review separately. Stored evidence and a successful past invocation do not guarantee future provider availability. (`patchrecall/scripts/verify-live.ts :: cases, post`)
+
+**[UNKNOWN]** Hosted Greptile review for repositories without the required account connection remains an external permission boundary. No universal task-success guarantee is made.
 
 Unlabelled implementation statements are grounded in the cited repository-relative `path :: symbol`. **[INFERRED]** marks an interpretation; **[UNKNOWN]** marks a gap. Historical records and stored results are not fresh live verification.
 

@@ -8,6 +8,7 @@ export interface RepairOptions {
 }
 
 export interface RepairResult {
+  answer?: string;
   code: number;
   output: string;
   stdout?: string;

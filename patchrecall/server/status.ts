@@ -114,6 +114,11 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
     }
 
     case "awaiting_memory": {
+      if (run?.reviewError) return {
+        status, label: "Checks passed · unreviewed", shortLabel: "Unreviewed", iconName: "awaiting_fix",
+        explanation: "Hosted review did not complete. Finish to keep the checked candidate and diagnostic evidence; no clean review or approved convention is claimed.",
+        actions: [{ label: "Finish (keep evidence)", kind: "discard" }],
+      };
       return {
         status: "awaiting_memory",
         label: "Finished: awaiting your decision",
@@ -143,6 +148,8 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
     }
 
     case "completed": {
+      if (run?.kind === "ask") return { status, label: "Answered", shortLabel: "Answered", iconName: "completed", explanation: "Answer saved from committed repository source. No repository changes or test passes were claimed." };
+      if (run?.reviewError) return { status, label: "Finished · unreviewed", shortLabel: "Unreviewed", iconName: "awaiting_fix", explanation: "Configured checks passed. Hosted review did not complete; the candidate and diagnostic evidence were retained." };
       return {
         status: "completed",
         label: "Finished",

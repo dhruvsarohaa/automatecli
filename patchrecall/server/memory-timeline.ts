@@ -101,7 +101,7 @@ export function buildMemoryTimeline(project: Project, runs: Run[] = []): MemoryT
     const findingsZero = !run.findings || run.findings.length === 0;
     const isCompleted = run.status === "completed";
 
-    if (isCompleted && checksPassedAll && findingsZero) {
+    if (isCompleted && checksPassedAll && findingsZero && run.reviewedSha && !run.reviewError) {
       const outcomeId = `outcome-${run.id}`;
       const outcomeReceipt = (run.memoryReceipts || []).find(r => r && r.kind === "outcome");
       const syncStatus: "synced" | "pending" = outcomeReceipt?.status === "synced" ? "synced" : "pending";

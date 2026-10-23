@@ -24,6 +24,8 @@ export function parseDiffStats(diff?: string | null): DiffStats {
 }
 
 export function formatRunOutcome(run?: Partial<Run> | null): string {
+  if (run?.kind === "ask") return run.answer ? "Repository answer saved; no code changes or checks claimed." : "Read-only repository question.";
+  if (run?.reviewError) return "Checks captured; hosted review unavailable. Candidate retained as unreviewed evidence.";
   if (!run || typeof run !== "object") {
     return "No run data available";
   }
@@ -110,7 +112,7 @@ export function getRecentRunsSummary(runs?: Partial<Run>[] | null): RecentRunsSu
   for (const run of sample) {
     if (!run) continue;
 
-    if (run.status === "completed" || run.status === "awaiting_memory") {
+    if (!run.reviewError && run.kind !== "ask" && (run.status === "completed" || run.status === "awaiting_memory")) {
       successfulRuns++;
     } else if (run.status === "blocked" || run.status === "failed") {
       blockedOrFailedRuns++;

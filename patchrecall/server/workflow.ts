@@ -92,7 +92,7 @@ export class Workflow {
     await this.journal.reconcile();
     for (const run of this.store.data.runs) if (run.status === "blocked" && run.error?.includes("application stopped")) await this.journal.capture(run, "diagnostic", undefined, { defer: true });
   }
-  async create(project: Project, task: string) {
+  async create(project: Project, task: string, kind: "change" | "ask" = "change") {
     if (this.stopping) throw new Error("Application is shutting down. No new runs can be admitted.");
     if (this.busy()) throw new Error("Another run is executing. Wait for it or stop it first.");
     this.starting = true;
@@ -100,13 +100,13 @@ export class Workflow {
     const dirty = await git(project.path, ["status", "--porcelain"]);
     const baseSha = await git(project.path, ["rev-parse", "--verify", "HEAD^{commit}"]).catch(() => { throw new Error("This repository has no committed source yet. Add an initial commit before starting; AutomateCLI never commits your existing files or credentials automatically."); });
     const head = baseSha;
-    if (project.autoConfigure) await autoConfigure(project, head);
-    if (!project.checks.length) throw new Error("No validation command could be detected. Configure a check in Repository settings; no passing-test claim can be made without one.");
+    if (kind === "change" && project.autoConfigure) await autoConfigure(project, head);
+    if (kind === "change" && !project.checks.length) throw new Error("No validation command could be detected. Configure a check in Repository settings; no passing-test claim can be made without one.");
     if (!this.store.data.settings.model) throw new Error("Choose an Aider model in Engines first.");
     const id = randomUUID();
     const comparisonBranch = `patchrecall/base-${id.slice(0, 8)}`;
     await git(project.path, ["branch", comparisonBranch, head]);
-    const run: Run = { id, projectId: project.id, projectName: project.name, task, createdAt: iso(), updatedAt: iso(), status: "running",
+    const run: Run = { id, kind, projectId: project.id, projectName: project.name, task, createdAt: iso(), updatedAt: iso(), status: "running",
       phases: (["prepare", "diagnose", "recall", "edit", "validate", "review", "remember"] as PhaseId[]).map(id => ({ id, status: "pending", detail: "Waiting" })),
       attempt: 0, branch: `patchrecall/${id.slice(0, 8)}`, worktree: path.join(this.store.directory, "worktrees", id), baseSha,
       candidateSha: "", reviewedSha: "", comparisonBranch, originalDirty: Boolean(dirty), memoryReceipts: [], settings: structuredClone(this.store.data.settings), facts: [], findings: [], checks: [], diff: "", changedFiles: [], events: [],
@@ -119,7 +119,7 @@ export class Workflow {
       await mkdir(this.artifacts(run), { recursive: true });
       await writeFile(path.join(this.artifacts(run), "generated-excludes"), [".aider*", "node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", "target/", "build/", "dist/", ".env", ".env.local"].join("\n") + "\n");
       await git(project.path, ["worktree", "add", "-b", run.branch, run.worktree, head], signal);
-      for (const command of project.setup) {
+      for (const command of kind === "ask" ? [] : project.setup) {
         await this.event(run, "prepare", `Preparing worktree: ${command.command} ${command.args.join(" ")}`);
         const result = await executeProject(command, project, run.worktree, { signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
         await this.event(run, "prepare", result.output);
@@ -127,6 +127,24 @@ export class Workflow {
       }
       await this.assertBaselineSource(run, signal);
       await this.phase(run, "prepare", "done", "Worktree prepared from committed HEAD; original checkout preserved");
+      if (kind === "ask") {
+        delete run.baseline;
+        for (const phase of ["diagnose", "validate", "review", "remember"] as const) {
+          await this.phase(run, phase, "skipped", "Read-only question: no code changes, checks, hosted review or verified-memory write.");
+        }
+        await this.phase(run, "recall", "done", "Answer grounded in bounded committed-source excerpts; graph access is not required for a source question.");
+        await this.phase(run, "edit", "running", "Reading committed repository source and answering your question");
+        const result = await this.edit(run, signal);
+        await this.assertBaselineSource(run, signal);
+        if (await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("The question engine modified the repository. Its answer was not accepted.");
+        if (!result.answer?.trim()) throw new Error("The question engine returned no answer.");
+        run.answer = result.answer.trim();
+        await writeFile(path.join(this.artifacts(run), "answer.md"), run.answer);
+        await this.phase(run, "edit", "done", "Answer saved with its source commit; no repository changes or test passes claimed");
+        run.status = "completed";
+        await this.store.save();
+        return;
+      }
       await this.phase(run, "diagnose", "running", "Running configured checks before Aider changes code");
       run.baseline!.startedAt = iso();
       await this.checks(run, "baseline", signal);
@@ -245,6 +263,7 @@ export class Workflow {
     while (run.attempt < run.settings.maxAttempts) {
       run.attempt += 1; run.findings = []; run.checks = [];
       run.reviewedSha = "";
+      delete run.reviewError;
       for (const id of ["validate", "review"] as const) Object.assign(run.phases.find(phase => phase.id === id)!, { status: "pending", detail: "Waiting for this attempt" });
       const repairEngine = this.getRepairEngine(run.settings);
       await this.phase(run, "edit", "running", `${repairEngine.name} is working · attempt ${run.attempt} of ${run.settings.maxAttempts}`);
@@ -303,6 +322,7 @@ export class Workflow {
       if (!run.diff) throw new Error("No code changes were produced. No review or completion was claimed.");
       const reviewEngine = this.getReviewEngine(run.settings);
       await this.phase(run, "review", "running", `${reviewEngine.name} is reviewing ${run.candidateSha.slice(0, 8)}`);
+      try {
       const reviewResult = await reviewEngine.review(run, project, {
         signal,
         artifactsFolder: this.artifacts(run),
@@ -310,11 +330,18 @@ export class Workflow {
       run.findings = reviewResult.findings;
       run.reviewedSha = reviewResult.reviewedSha;
       await this.phase(run, "review", "done", `${run.findings.length} review finding(s) · ${run.reviewedSha.slice(0, 8)}`);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (run.settings.reviewPolicy !== "best_effort") throw error;
+        if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("The candidate changed during unavailable review. No checked candidate can be retained.");
+        run.reviewError = redact((error as Error).message);
+        await this.phase(run, "review", "skipped", "UNREVIEWED: hosted review unavailable. Checks passed; no clean review or approved memory is claimed. " + run.reviewError);
+      }
       await this.event(run, "remember", "Automatically saving the observed outcome and its verification evidence.");
       await this.journal.capture(run, run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
       if (signal.aborted) throw new Error("Run cancelled.");
       run.status = run.findings.length ? "awaiting_fix" : "awaiting_memory";
-      await this.event(run, "remember", run.findings.length ? "Review available. Findings were retained as diagnostic history, not verified solutions." : "Candidate ready. Run details are saved automatically. You may add an accepted convention before finishing.");
+      await this.event(run, "remember", run.reviewError ? "UNREVIEWED candidate retained as diagnostics. Finish to keep evidence; accepted conventions require a completed clean review." : run.findings.length ? "Review available. Findings were retained as diagnostic history, not verified solutions." : "Candidate ready. Run details are saved automatically. You may add an accepted convention before finishing.");
       return;
     }
   }
@@ -335,7 +362,8 @@ export class Workflow {
     this.starting = true;
     try {
       if (!["awaiting_fix", "awaiting_memory"].includes(run.status)) throw new Error("This run is not waiting for an action.");
-      if (await git(run.worktree, ["rev-parse", "HEAD"]) !== run.reviewedSha || await this.candidateGit(run, ["status", "--porcelain"])) throw new Error("The reviewed worktree changed. Start a fresh run before accepting or repairing it.");
+      const expectedSha = run.reviewedSha || (run.reviewError ? run.candidateSha : "");
+      if (await git(run.worktree, ["rev-parse", "HEAD"]) !== expectedSha || await this.candidateGit(run, ["status", "--porcelain"])) throw new Error("The reviewed worktree changed. Start a fresh run before accepting or repairing it.");
       if (action === "fix") {
         if (run.status !== "awaiting_fix") throw new Error("There are no review findings to repair.");
         if (run.attempt >= run.settings.maxAttempts) throw new Error("Attempt limit reached. Inspect the candidate or finish this run.");
@@ -351,6 +379,7 @@ export class Workflow {
           run.status = "completed"; await this.store.save();
         }); return;
       }
+      if (run.reviewError) throw new Error("Hosted review did not complete. Keep this candidate as unreviewed evidence; an approved convention cannot be recorded.");
       if (run.status !== "awaiting_memory") throw new Error("Resolve review findings before recording an accepted outcome.");
       if (!note?.trim()) throw new Error("Write the project convention to accept. Run outcomes are already saved automatically; use Finish run to finish without an extra convention.");
       run.status = "running"; await this.store.save();

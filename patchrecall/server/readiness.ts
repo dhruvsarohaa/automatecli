@@ -2,7 +2,7 @@ import { execute, git, redact } from "./process";
 import { findExecutable } from "./projects";
 import { greptileAccountReady } from "./review";
 import type { MemoryEngine } from "./memory";
-import { AiderRepairEngine, getDefaultRegistry } from "./engines";
+import { AiderRepairEngine, GraphitiMemoryEngine, getDefaultRegistry } from "./engines";
 import type { Project, ReadinessItem, ReadinessReport, Settings } from "./types";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -83,67 +83,49 @@ function fetchSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
 }
 
 export async function googleAccess(settings: Settings, probe: boolean, signal?: AbortSignal): Promise<ReadinessItem> {
-  if (!settings.model || !settings.memoryModel || !settings.embeddingModel || !settings.rerankerModel) return {
-    id: "models", name: "Models & request access", status: "action_required", detail: "Choose coding, extraction, embedding, and reranking models in Engines.", action: "Configure models",
+  if (!settings.memoryModel || !settings.embeddingModel || !settings.rerankerModel) return {
+    id: "models", name: "Memory model access", status: "action_required", detail: "Choose extraction, embedding and reranking models in Engines.", action: "Configure models",
   };
-  if (!settings.model.startsWith("gemini/") || settings.memoryProvider !== "gemini") return {
-    id: "models", name: "Models & request access", status: "warning", detail: "Model names are configured. Automatic request probing currently supports the shared Gemini route; other providers are checked when their engine runs.",
+  if (settings.memoryProvider !== "gemini") return {
+    id: "models", name: "Memory model access", status: "warning", detail: "Memory model identifiers are configured. Their actual provider route is checked by Graphiti; coding access is checked separately through Aider.",
   };
-  const key = process.env.GOOGLE_API_KEY;
-  if (!key) return { id: "models", name: "Models & request access", status: "action_required", detail: "Set GOOGLE_API_KEY in .env.local and restart AutomateCLI.", action: "Configure credentials" };
-  const codingKey = process.env.GEMINI_API_KEY || key;
-  const models = [settings.model.slice("gemini/".length), settings.memoryModel, settings.embeddingModel, settings.rerankerModel];
-  const memoryErrors: unknown[] = [];
-  const memoryProbe = async (check: () => Promise<void>) => {
+  const key = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
+  if (!key) return { id: "models", name: "Memory model access", status: "action_required", detail: "Set GOOGLE_API_KEY or GEMINI_API_KEY and restart AutomateCLI.", action: "Configure credentials" };
+  const models = [...new Set([settings.memoryModel, settings.embeddingModel, settings.rerankerModel].map(model => model.replace(/^models\//, "")))];
+  const errors: unknown[] = [];
+  const checkMemory = async (check: () => Promise<void>) => {
     try { await check(); }
-    catch (error) {
-      signal?.throwIfAborted();
-      if (!isTransientFailure(error)) throw error;
-      memoryErrors.push(error);
-    }
+    catch (error) { signal?.throwIfAborted(); if (!isTransientFailure(error)) throw error; errors.push(error); }
   };
-  for (const [index, model] of models.entries()) {
-    if (!/^[\w.\/-]+$/.test(model) || model.includes("..")) return { id: "models", name: "Models & request access", status: "action_required", detail: "A configured model identifier is invalid.", action: "Configure models" };
-    const check = async () => {
-      const response = await providerRequest(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
-        headers: { "x-goog-api-key": index === 0 ? codingKey : key },
-      }, signal);
+  for (const model of models) {
+    if (!/^[\w.\/-]+$/.test(model) || model.includes("..")) throw new Error("A memory model identifier is invalid.");
+    await checkMemory(async () => {
+      const response = await providerRequest("https://generativelanguage.googleapis.com/v1beta/models/" + model, { headers: { "x-goog-api-key": key } }, signal);
       await response.body?.cancel();
-    };
-    if (index === 0) await check(); else await memoryProbe(check);
+    });
   }
-  if (!probe) return memoryErrors.length ? memoryFailure("models", "Models & request access", memoryErrors[0]) : { id: "models", name: "Models & request access", status: "warning", detail: "The provider recognizes all four model settings. A small live text and embedding request will check current request access before coding; these POSTs can consume quota and do not read a remaining-token balance." };
+  if (!probe) return errors.length ? memoryFailure("models", "Memory model access", errors[0]) : {
+    id: "models", name: "Memory model access", status: "warning", detail: "Memory model metadata is available. Generation and embedding have not been tested. Coding uses its own Aider/LiteLLM readiness check.",
+  };
   const requests = [
-    { model: models[0], method: "generateContent", key: codingKey, body: { contents: [{ parts: [{ text: "Reply OK." }] }], generationConfig: { maxOutputTokens: 32 } } },
-    { model: models[2], method: "embedContent", key, body: { content: { parts: [{ text: "AutomateCLI readiness check" }] }, outputDimensionality: 768 } },
+    { model: settings.embeddingModel.replace(/^models\//, ""), method: "embedContent", body: { content: { parts: [{ text: "AutomateCLI readiness" }] }, outputDimensionality: 768 } },
+    ...[...new Set([settings.memoryModel, settings.rerankerModel])].map(model => ({ model: model.replace(/^models\//, ""), method: "generateContent", body: { contents: [{ parts: [{ text: "Reply OK." }] }], generationConfig: { maxOutputTokens: 128 } } })),
   ];
-  // Extraction may use a different text model/key from coding.
-  if (models[1] !== models[0] || key !== codingKey) requests.push({ model: models[1], method: "generateContent", key, body: { contents: [{ parts: [{ text: "Reply OK." }] }], generationConfig: { maxOutputTokens: 32 } } });
-  for (const request of requests) {
-    const check = async () => {
-      const response = await providerRequest(`https://generativelanguage.googleapis.com/v1beta/models/${request.model}:${request.method}`, {
-        method: "POST", headers: { "x-goog-api-key": request.key, "Content-Type": "application/json" }, body: JSON.stringify(request.body),
-      }, signal);
-      const data = await response.json() as Record<string, unknown>;
-      if (request.method === "embedContent") {
-        const embedding = data.embedding as { values?: unknown[] } | undefined;
-        if (!Array.isArray(embedding?.values) || embedding.values.length !== 768) {
-          throw new Error("The embedding model did not return the required 768 dimensions. Configure a compatible model.");
-        }
-      } else if (request.method === "generateContent") {
-        const candidates = data.candidates as Array<{ content?: { parts?: Array<{ text?: string }> } }> | undefined;
-        const text = candidates?.[0]?.content?.parts?.[0]?.text;
-        if (typeof text !== "string" || !text.trim()) {
-          throw new Error(`The model ${request.model} returned HTTP 200 but did not provide usable text output. Check model capabilities.`);
-        }
-      }
-    };
-    // The first text request verifies coding access, which empty-memory mode must never bypass.
-    if (request === requests[0]) await check(); else await memoryProbe(check);
-  }
-  return memoryErrors.length ? memoryFailure("models", "Models & request access", memoryErrors[0]) : { id: "models", name: "Models & request access", status: "ready", detail: "Small live text and embedding POSTs succeeded and can consume quota. Future quota, availability, and structured extraction are not guaranteed by this check." };
+  for (const request of requests) await checkMemory(async () => {
+    const response = await providerRequest("https://generativelanguage.googleapis.com/v1beta/models/" + request.model + ":" + request.method, {
+      method: "POST", headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, body: JSON.stringify(request.body),
+    }, signal);
+    const data = await response.json() as { embedding?: { values?: unknown[] }; candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    if (request.method === "embedContent") {
+      if (data.embedding?.values?.length !== 768) throw new Error("The embedding model did not return the required 768 dimensions.");
+    } else if (!data.candidates?.some(candidate => candidate.content?.parts?.some(part => part.text?.trim()))) {
+      throw new Error("The extraction/reranking model returned no usable text. Check its capabilities.");
+    }
+  });
+  return errors.length ? memoryFailure("models", "Memory model access", errors[0]) : {
+    id: "models", name: "Memory model access", status: "ready", detail: "Small memory text and embedding requests succeeded. These consume quota; coding access is verified separately through Aider/LiteLLM.",
+  };
 }
-
 export async function checkReadiness(project: Project, settings: Settings, memory: MemoryEngine, options: CheckReadinessOptions = {}): Promise<ReadinessReport> {
   if (options.signal?.aborted) throw new Error("Readiness check aborted.");
   const safe = async (id: string, name: string, check: () => Promise<ReadinessItem>): Promise<ReadinessItem> => {
@@ -211,7 +193,15 @@ export async function checkReadiness(project: Project, settings: Settings, memor
         return { id: "memory", name: "Persistent project memory", status: "ready", detail: options.probeGraphWrite ? "Graphiti configuration, database connectivity, and graph write verification succeeded." : "Graphiti configuration and database connectivity are available. Important run outcomes also enter a durable local journal with retryable graph synchronization." };
       }, options.signal);
     }),
-    safe("models", "Models & request access", () => googleAccess(settings, Boolean(options.probeModel), options.signal)),
+    safe("models", "Models & request access", () => memory instanceof GraphitiMemoryEngine
+      ? googleAccess(settings, Boolean(options.probeModel), options.signal)
+      : Promise.resolve({ id: "models", name: "Memory model access", status: "ready", detail: "The custom memory adapter owns its request-access checks." })),
   ]);
+  if (settings.reviewPolicy === "best_effort") {
+    for (const item of items) if (item.id === "greptile" && item.status === "action_required") {
+      item.status = "warning";
+      item.detail = "Hosted review is unavailable. Best-effort policy allows checked changes to remain explicitly UNREVIEWED. " + item.detail;
+    }
+  }
   return { checkedAt: new Date().toISOString(), ready: !items.some(item => item.status === "action_required"), items };
 }

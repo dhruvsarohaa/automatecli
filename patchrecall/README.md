@@ -2,6 +2,12 @@
 
 AI-assisted code repair, review, testing, and project memory.
 
+Use **Ask about code** for repository explanations and questions. Answers use bounded committed-source excerpts in an isolated worktree; no setup scripts, checks, hosted review or approved-memory writes run for a source question. A question that changes repository files is rejected. Use **Change code** for bugs, features and refactors; this path requires configured checks and preserves the original checkout.
+
+Under **Engines → Hosted review**, choose whether unavailable Greptile review blocks a run (the default) or leaves a checked candidate explicitly **unreviewed**. Unreviewed candidates can be finished with their evidence, but cannot become approved project conventions. Repository access in Greptile still requires account-owner setup.
+
+Transient memory failures retry three total attempts (2s and 4s delays). Set `PATCHRECALL_ALLOW_EMPTY_MEMORY=1` explicitly to allow an exhausted transient memory failure to continue with a visible empty-memory diagnostic. Credential/model errors remain blocking. Coding access is checked through Aider/LiteLLM, separately from memory model access.
+
 AutomateCLI connects Aider, hosted Greptile review, and Graphiti/Neo4j through a local dashboard. It accepts GitHub URLs and local Git repositories, detects common toolchains, runs bounded repairs in separate worktrees, and automatically retains important outcomes.
 
 The application directory, `.patchrecall/` data directory, existing branch names, namespaces, and saved executable paths retain their original identifiers. Existing configuration and history are not renamed or deleted.
@@ -93,6 +99,14 @@ Memory is scoped by the resolved local repository path, shared across branches o
 The server binds to 127.0.0.1 and checks local Host/Origin headers. It is intended for trusted, single-user local use. It is not a public multi-user service.
 
 ## Verify
+
+An opt-in real-engine check is available from the app directory:
+
+```powershell
+rtk proxy node --import tsx scripts/verify-live.ts
+```
+
+It consumes provider requests, exercises the real HTTP workflow for a source question, bug, feature and refactor, and checks extra assertions against candidates. It uses disposable repositories and graph namespaces, cleans its graph records, and retains private local evidence. Hosted review may remain unavailable and is reported separately; a passing check is not a claim that every future query will succeed.
 
 ```powershell
 rtk npm test

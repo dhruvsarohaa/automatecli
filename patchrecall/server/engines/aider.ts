@@ -1,5 +1,5 @@
 import path from "node:path";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { execute } from "../process";
 import { aiderEnvironment } from "../env";
@@ -8,6 +8,7 @@ import { baselineContext } from "../diagnostics";
 import { dataRoot } from "../store";
 import type { Project, Run, Settings } from "../types";
 import type { RepairEngine, RepairOptions, RepairResult } from "./types";
+import { questionAnswer, repositoryQuestionContext } from "./question";
 
 export class AiderRepairEngine implements RepairEngine {
   readonly id = "aider";
@@ -23,18 +24,23 @@ export class AiderRepairEngine implements RepairEngine {
 
     await writeFile(emptyConfig, "{}\n");
     await writeFile(contextFile, memoryContext(run.facts));
-    await writeFile(taskFile, [
+    const asking = run.kind === "ask";
+    const taskText = [
       run.task,
-      baselineContext(run),
+      asking ? "\nAnswer this question using the provided repository source. Cite relative file paths and distinguish facts from hypotheses. This is read-only: do not edit, create, delete or commit any repository files. No tests were run for this question." : baselineContext(run),
       options.feedback ? `\nFeedback for this attempt:\n${options.feedback}` : "",
       "\nWork only on this task. Preserve unrelated code. Do not commit, push, or modify credentials.",
-    ].join("\n"));
+    ].join("\n");
+    await writeFile(taskFile, taskText);
+    const sourceFile = path.join(folder, "repository-source.md");
+    if (asking) await writeFile(sourceFile, await repositoryQuestionContext(run.worktree, run.task));
 
     const aiderCmd = run.settings.aider?.command || "aider";
     const aiderArgs = run.settings.aider?.args || [];
 
     const flags = [
       ...aiderArgs,
+      ...(asking ? ["--chat-mode", "ask", "--map-tokens", "0", "--read", sourceFile] : []),
       "--config", emptyConfig,
       "--no-auto-lint",
       "--no-auto-test",
@@ -73,12 +79,15 @@ export class AiderRepairEngine implements RepairEngine {
     if (result.code !== 0) {
       throw new Error(`Aider exited with code ${result.code}. ${result.output.slice(-1200)}`);
     }
+    const answer = asking ? questionAnswer(await readFile(path.join(folder, "aider-history.md"), "utf8").catch(() => ""), taskText) : undefined;
+    if (asking && (!answer || answer.startsWith(">"))) throw new Error("Aider returned no usable answer. " + result.output.slice(-1200));
 
     return {
       code: result.code,
       output: result.output,
       stdout: result.stdout,
       logPath,
+      answer,
     };
   }
 

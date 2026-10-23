@@ -12,6 +12,7 @@ import type { Run, Settings } from "../server/types";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { Api } from "../server/api";
+import { AiderRepairEngine, getDefaultRegistry } from "../server/engines";
 import { checkReadiness, emptyMemoryReadiness, googleAccess, isTransientFailure, retryTransient } from "../server/readiness";
 
 class FixtureMemory implements MemoryEngine {
@@ -35,12 +36,68 @@ async function fixture(review = "clean", maxAttempts = 3) {
   store.data.projects = [project]; store.data.settings = { ...defaults(), model: "fixture-model", memoryModel: "fixture", embeddingModel: "fixture", rerankerModel: "fixture", maxAttempts,
     aider: { command: process.execPath, args: [script, "aider"] }, greptile: { command: process.execPath, args: [script, "greptile", review] } };
   const memory = new FixtureMemory(); const workflow = new Workflow(store, memory);
+  getDefaultRegistry().registerRepair({ id: "process-fixture", name: "Process fixture",
+    repair: (run, project, options) => new AiderRepairEngine().repair(run, project, options),
+    checkReadiness: async () => ({ ready: true, detail: "Deterministic process fixture; no provider access claimed." }) });
+  store.data.settings.engineRegistry = { ...store.data.settings.engineRegistry, repair: "process-fixture" };
   return { project, store, workflow, memory, repo };
 }
 async function settled(workflow: Workflow, run: Run) {
   const deadline = Date.now() + 25_000;
   while (workflow.controllers.has(run.id)) { if (Date.now() > deadline) throw new Error("Workflow fixture timed out."); await new Promise(resolve => setTimeout(resolve, 25)); }
 }
+
+test("repository questions do not require checks or external memory/review and preserve source", async () => {
+  const f = await fixture();
+  f.project.checks = [];
+  f.project.setup = [{ command: "must-not-run-for-a-question", args: [] }];
+  f.workflow.memory = { async request() { throw new Error("Memory must not be required by a source question."); } };
+  f.workflow.customRepairEngine = { id: "question-fixture", name: "Question fixture", async repair(run) {
+    assert.equal(run.kind, "ask");
+    return { code: 0, output: "fixture answer", answer: "sum.mjs exports sum; it currently subtracts its inputs." };
+  }};
+  const originalHead = await git(f.repo, ["rev-parse", "HEAD"]);
+  const run = await f.workflow.create(f.project, "What does sum do?", "ask"); await settled(f.workflow, run);
+  assert.equal(run.status, "completed");
+  assert.match(run.answer!, /sum.mjs/);
+  assert.equal(run.checks.length, 0);
+  assert.equal(run.reviewedSha, "");
+  assert.ok(run.phases.filter(p => ["validate", "review", "remember"].includes(p.id)).every(p => p.status === "skipped"));
+  assert.equal(await git(run.worktree, ["rev-parse", "HEAD"]), originalHead);
+  assert.equal(await git(f.repo, ["rev-parse", "HEAD"]), originalHead);
+  assert.equal(await git(f.repo, ["status", "--porcelain"]), "");
+});
+
+test("read-only answers are rejected when the question engine edits source", async () => {
+  const f = await fixture();
+  f.workflow.customRepairEngine = { id: "mutating-question", name: "Mutating question", async repair(run) {
+    await writeFile(path.join(run.worktree, "sum.mjs"), "changed");
+    return { code: 0, output: "", answer: "An answer must not excuse edits." };
+  }};
+  const run = await f.workflow.create(f.project, "Explain the function.", "ask"); await settled(f.workflow, run);
+  assert.equal(run.status, "blocked"); assert.equal(run.answer, undefined);
+  assert.match(await readFile(path.join(f.repo, "sum.mjs"), "utf8"), /a - b/);
+});
+
+test("optional review retains checked candidates as diagnostics without approving memory", async () => {
+  const f = await fixture();
+  f.store.data.settings.reviewPolicy = "best_effort";
+  f.workflow.customReviewEngine = { id: "offline-review", name: "Offline review", async review() { throw new Error("Repository is not connected to hosted review."); } };
+  const run = await f.workflow.create(f.project, "Correct the sum with honest unreviewed evidence."); await settled(f.workflow, run);
+  assert.equal(run.status, "awaiting_memory"); assert.equal(run.checks[0].code, 0);
+  assert.match(run.reviewError!, /not connected/); assert.equal(run.reviewedSha, "");
+  assert.ok((await f.workflow.journal.entries()).every(entry => entry.receipt.kind === "diagnostic"));
+  await assert.rejects(f.workflow.action(run, "remember", "An unreviewed convention"), /review did not complete/);
+  await f.workflow.action(run, "finish"); await settled(f.workflow, run);
+  assert.equal(run.status, "completed"); assert.equal(run.memoryNote, undefined);
+});
+
+test("required hosted review still blocks when the real reviewer is unavailable", async () => {
+  const f = await fixture();
+  f.workflow.customReviewEngine = { id: "required-review", name: "Required review", async review() { throw new Error("Hosted review is unavailable."); } };
+  const run = await f.workflow.create(f.project, "Correct sum without bypassing required review."); await settled(f.workflow, run);
+  assert.equal(run.status, "blocked"); assert.equal(run.reviewedSha, ""); assert.equal(run.reviewError, undefined);
+});
 function allowEmptyMemoryRepair(f: Awaited<ReturnType<typeof fixture>>) {
   // The existing process fixture intentionally requires recalled facts. This fixture
   // checks the empty-memory workflow boundary without changing that separate test file.
@@ -203,7 +260,7 @@ test("Google metadata retries a 429 and a response-body timeout before succeedin
   try {
     const settings: Settings = { ...defaults(), model: "gemini/fixture", memoryModel: "fixture", rerankerModel: "fixture", embeddingModel: "fixture" };
     const result = await googleAccess(settings, false);
-    assert.equal(result.status, "warning"); assert.equal(calls, 6);
+    assert.equal(result.status, "warning"); assert.equal(calls, 3);
   } finally { globalThis.fetch = originalFetch; if (previousKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = previousKey; }
 });
 
@@ -220,13 +277,13 @@ test("Google metadata uses GET; only opted-in memory POST failures may degrade r
       return Response.json({ candidates: [{ content: { parts: [{ text: "OK" }] } }] });
     };
     delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY;
-    const metadata = await googleAccess(settings, false); assert.equal(metadata.status, "warning"); assert.equal(calls.length, 4); assert.ok(calls.every(call => call.startsWith("GET")));
+    const metadata = await googleAccess(settings, false); assert.equal(metadata.status, "warning"); assert.equal(calls.length, 2); assert.ok(calls.every(call => call.startsWith("GET")));
     calls = []; const blocked = await googleAccess(settings, true); assert.equal(blocked.status, "action_required"); assert.equal(calls.filter(call => call.endsWith(":embedContent")).length, 3);
     process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = "1"; calls = [];
     const degraded = await googleAccess(settings, true); assert.equal(degraded.status, "warning"); assert.ok(emptyMemoryReadiness(degraded)); assert.match(degraded.detail, /EMPTY MEMORY/);
     let codingCalls = 0;
     globalThis.fetch = async (_input, init) => { if (init?.method === "POST") { codingCalls++; return new Response("", { status: 503 }); } return Response.json({}); };
-    await assert.rejects(googleAccess(settings, true), /HTTP 503/); assert.equal(codingCalls, 3);
+    const exhausted = await googleAccess(settings, true); assert.equal(exhausted.status, "warning"); assert.equal(codingCalls, 6);
     globalThis.fetch = async () => new Response("", { status: 403 });
     await assert.rejects(googleAccess(settings, true), /permanent/);
   } finally {

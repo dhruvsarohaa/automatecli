@@ -10,6 +10,7 @@ export type Settings = {
   memoryModel: string; embeddingModel: string; rerankerModel: string;
   memoryBaseUrl: string; embeddingBaseUrl: string;
   maxAttempts: number; timeoutSeconds: number;
+  reviewPolicy?: "required" | "best_effort";
   engineRegistry?: EngineRegistrySettings;
 };
 export type Project = {
@@ -41,6 +42,9 @@ export type DiagnosticObservation = { message: string; file?: string; line?: num
 export type CheckResult = { command: Command; code: number | null; output: string; at: string; error?: string; observations?: DiagnosticObservation[]; commitSha?: string; treeHash?: string };
 export type RunStatus = "running" | "awaiting_fix" | "awaiting_memory" | "completed" | "blocked" | "failed" | "cancelled";
 export type Run = {
+  kind?: "change" | "ask";
+  answer?: string;
+  reviewError?: string;
   id: string; projectId: string; projectName: string; task: string; createdAt: string; updatedAt: string;
   status: RunStatus; phases: Phase[]; attempt: number; branch: string; worktree: string;
   baseSha: string; candidateSha: string; reviewedSha: string; settings: Settings;

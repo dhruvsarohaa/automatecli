@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+.query-modes { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:14px 20px 0; }
+.query-modes button { border:1px solid var(--line); color:var(--muted); background:var(--panel); border-radius:6px; padding:7px 10px; font-size:12px; }
+.query-modes button[aria-pressed=true] { color:var(--accent-dark); border-color:var(--accent); background:var(--soft); }
+.query-modes button:hover:not(:disabled) { background:var(--soft); }
+.query-modes button:disabled { opacity:.5; cursor:not-allowed; }
+.query-modes span { flex-basis:100%; margin-top:5px; color:var(--muted); font-size:11px; line-height:1.5; }
+.repository-answer { padding:4px 0 12px; }
+.answer-provenance { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; margin-bottom:22px; }
+.answer-prose { max-width:72ch; line-height:1.8; overflow-wrap:anywhere; }
+.answer-prose p { white-space:pre-wrap; margin:0 0 16px; }
+.answer-prose h3 { margin:24px 0 10px; }
+.answer-prose pre { padding:16px; background:var(--soft); border-radius:6px; overflow-x:auto; margin:16px 0; }
+.repository-answer>small { display:block; color:var(--muted); margin-top:20px; line-height:1.6; }
+
 :root { --paper:#f7f8f5; --panel:#fff; --ink:#242c29; --muted:#65716a; --line:#dfe4de; --soft:#edf1eb; --accent:#206451; --accent-dark:#164a3c; --rail:#202c27; --rail-muted:#afbbb2; --danger:#9c3e35; --radius:9px; }
 * { box-sizing:border-box; }
 html { color-scheme:light; }
