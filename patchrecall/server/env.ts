@@ -85,9 +85,11 @@ export function memoryEnvironment(settings?: { memoryProvider?: string }): Recor
   if (process.env.NEO4J_URI) env.NEO4J_URI = process.env.NEO4J_URI;
   if (process.env.NEO4J_USER) env.NEO4J_USER = process.env.NEO4J_USER;
   if (process.env.NEO4J_PASSWORD) env.NEO4J_PASSWORD = process.env.NEO4J_PASSWORD;
+  if (process.env.NEO4J_DATABASE) env.NEO4J_DATABASE = process.env.NEO4J_DATABASE;
   const provider = settings?.memoryProvider || "gemini";
   if (provider === "gemini") {
-    if (process.env.GOOGLE_API_KEY) env.GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
+    const googleKey = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
+    if (googleKey) env.GOOGLE_API_KEY = googleKey;
   } else {
     if (process.env.OPENAI_API_KEY) env.OPENAI_API_KEY = process.env.OPENAI_API_KEY;
   }
