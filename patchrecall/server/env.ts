@@ -56,6 +56,7 @@ export function aiderEnvironment(model?: string): Record<string, string> {
   if (!env.GOOGLE_API_KEY && geminiKey) env.GOOGLE_API_KEY = geminiKey;
   if (process.env.OPENAI_API_KEY) env.OPENAI_API_KEY = process.env.OPENAI_API_KEY;
   if (process.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+  if (process.env.OPENROUTER_API_KEY) env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
   return env;
 }
 

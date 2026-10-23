@@ -1,5 +1,6 @@
 import path from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { execute } from "../process";
 import { aiderEnvironment } from "../env";
 import { memoryContext } from "../memory";
@@ -81,17 +82,65 @@ export class AiderRepairEngine implements RepairEngine {
     };
   }
 
-  async checkReadiness(settings: Settings, signal?: AbortSignal): Promise<{ ready: boolean; detail: string }> {
+  async checkReadiness(settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean } = {}): Promise<{ ready: boolean; detail: string }> {
+    if (!settings.model.trim()) return { ready: false, detail: "Choose a coding model in Engines." };
     const result = await execute({
-      command: settings.aider.command,
+      command: settings.aider.command || "aider",
       args: [...(settings.aider.args || []), "--version"],
     }, {
       timeoutMs: 20_000,
       signal,
+      inheritEnv: false,
+      env: aiderEnvironment(settings.model),
     });
-    return {
-      ready: result.code === 0,
-      detail: result.output.trim().slice(-700) || "The coding executable did not report a version.",
-    };
+    if (result.code !== 0) return { ready: false, detail: result.output.trim().slice(-700) || "The coding executable did not report a version." };
+    if (!options.probeModel) return { ready: true, detail: `${result.output.trim().slice(-700)}. Coding model request access has not been checked through Aider/LiteLLM.` };
+
+    // Use the configured Aider command and its own LiteLLM/model settings, rather
+    // than assuming a direct provider REST request exercises the same route.
+    await mkdir(dataRoot, { recursive: true });
+    const folder = await mkdtemp(path.join(dataRoot, "aider-readiness-"));
+    try {
+      const config = path.join(folder, "empty.aider.conf.yml");
+      const message = path.join(folder, "probe.md");
+      const nonce = randomUUID();
+      const expected = `PATCHRECALL_READY_${nonce}`;
+      await writeFile(config, "{}\n");
+      // The expected response is never present verbatim in the prompt. An echoed
+      // input or a zero exit after a provider error cannot satisfy this check.
+      await writeFile(message, `Reply with only the concatenation of these three strings, without quotes or spaces: "PATCHRECALL", "_READY_", "${nonce}". Do not read or write any files.`);
+      const probe = await execute({
+        command: settings.aider.command || "aider",
+        args: [
+          ...(settings.aider.args || []),
+          "--config", config,
+          "--model", settings.model,
+          "--no-git", "--chat-mode", "ask", "--map-tokens", "0",
+          "--message-file", message,
+          "--chat-history-file", path.join(folder, "history.md"),
+          "--input-history-file", path.join(folder, "input-history"),
+          "--no-auto-lint", "--no-auto-test", "--yes-always",
+          "--no-auto-commits", "--no-dirty-commits", "--no-gitignore",
+          "--no-check-update", "--no-suggest-shell-commands",
+          "--no-pretty", "--no-stream", "--analytics-disable", "--exit",
+        ],
+      }, {
+        cwd: folder,
+        signal,
+        timeoutMs: Math.min(settings.timeoutSeconds * 1000, 60_000),
+        inheritEnv: false,
+        env: aiderEnvironment(settings.model),
+      });
+      const ready = probe.code === 0 && probe.stdout.includes(expected);
+      const providerStatus = probe.output.match(/"status"\s*:\s*"([A-Z_]+)"/)?.[1];
+      return {
+        ready,
+        detail: ready
+          ? `A live request through Aider/LiteLLM succeeded for ${settings.model}. Future availability and successful file edits are not guaranteed.`
+          : `Aider/LiteLLM did not return the expected coding-model response (exit ${probe.code}).${providerStatus ? ` Provider status: ${providerStatus}.` : ""} Check coding model access, credentials, and provider availability.`,
+      };
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   }
 }
