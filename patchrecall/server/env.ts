@@ -67,7 +67,12 @@ export function greptileEnvironment(): Record<string, string> {
     GIT_TERMINAL_PROMPT: "0",
     GREPTILE_TELEMETRY_DISABLED: "1",
   };
-  if (process.env.GREPTILE_API_KEY) env.GREPTILE_API_KEY = process.env.GREPTILE_API_KEY;
+  // The CLI resolves settings through XDG_CONFIG_HOME and
+  // binds authentication to the configured deployment. Use the same inputs
+  // for readiness and review without inheriting unrelated provider secrets.
+  for (const name of ["GREPTILE_API_KEY", "GREPTILE_API_BASE_URL", "GREPTILE_AUTH_BASE_URL", "GREPTILE_WEB_BASE_URL", "XDG_CONFIG_HOME"]) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
   return env;
 }
 
