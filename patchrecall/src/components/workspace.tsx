@@ -30,6 +30,7 @@ const statusText: Record<string, string> = {
   failed: "Failed",
   cancelled: "Stopped",
 };
+const finishExplanation = "Candidate checks passed and review completed. Add an accepted convention, or finish without one. The candidate and recorded evidence are kept.";
 async function api<T>(route: string, data?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/${route}`, data === undefined ? { cache: "no-store", signal } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), signal });
   const result = await response.json(); if (!response.ok) throw new Error(result.error || "The request failed."); return result as T;
@@ -61,7 +62,7 @@ function Status({ status, run, children }: { status: string; run?: Run | Partial
   }
 
   return (
-    <span className={cn("status", `status-${status}`)} title={info?.explanation || (typeof label === "string" ? label : undefined)}>
+    <span className={cn("status", `status-${status}`)} title={run?.status === "awaiting_memory" ? finishExplanation : info?.explanation || (typeof label === "string" ? label : undefined)}>
       {iconNode}
       <span>{label}</span>
     </span>
@@ -806,8 +807,8 @@ function RunPanel({ run, stage: requestedStage, setStage, pending, onAction }: {
         )}
         {run.status === "awaiting_memory" && (
           <span className="status-inline-action">
-            <Button size="small" variant="secondary" disabled={Boolean(pending)} onClick={() => onAction("finish")}>
-              Discard
+            <Button size="small" variant="secondary" title={finishExplanation} disabled={Boolean(pending)} onClick={() => onAction("finish")}>
+              Finish (keep evidence)
             </Button>
             <Button size="small" disabled={Boolean(pending)} onClick={() => {
               const el = document.getElementById("memory-note");
@@ -865,7 +866,7 @@ function RunPanel({ run, stage: requestedStage, setStage, pending, onAction }: {
       {stage === "remember" && <>{run.memoryReceipts?.length ? <div className="memory-receipts"><p>Important outcomes are saved automatically. Diagnostic history is kept separate from checked solutions.</p>{run.memoryReceipts.map(receipt => <div key={receipt.id}><span>{receipt.kind === "accepted" ? "Accepted convention" : receipt.kind === "diagnostic" ? "Diagnostic outcome" : "Checked candidate"}</span><Status status={receipt.status === "synced" ? "completed" : "blocked"}>{receipt.status === "synced" ? "Graph synchronized" : "Saved locally · sync pending"}</Status>{receipt.error && <small>{receipt.error}</small>}</div>)}</div> : <EmptyEvidence icon={<Brain size={27} />} text={phase.status === "skipped" ? "This historical run predates automatic memory. Its existing evidence is preserved." : "Run outcomes will be saved automatically, with their verification status and source commit."} />}{run.memoryNote && <div className="accepted-note"><CheckCircle size={20} /><p>{run.memoryNote}</p><small>{phase.detail}</small></div>}</>}
     </motion.div>
     {run.status === "awaiting_fix" && <div className="run-action-bar"><p>{run.findings.length} finding(s) to inspect. {run.attempt >= run.settings.maxAttempts ? "The attempt limit has been reached." : "Send them to Autonomous Repair Subsystem (HF/Open-Weights Engine) for another attempt."}</p><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish with findings</Button><Button size="small" disabled={Boolean(pending) || run.attempt >= run.settings.maxAttempts} onClick={() => onAction("fix")}>Repair findings<ArrowRight size={15} /></Button></div></div>}
-    {run.status === "awaiting_memory" && <div className="remember-form"><label htmlFor="memory-note">Add an accepted convention</label><p>The outcome is already saved. Add a specific lesson if you want it treated as an approved project convention, or discard to finish without one.</p><textarea id="memory-note" rows={3} maxLength={6000} value={note} onChange={event => setNote(event.target.value)} placeholder="For this project, preserve… Its commit and check results will be attached." /><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Discard</Button><Button size="small" disabled={!note.trim() || Boolean(pending)} onClick={() => onAction("remember", note)}>Accept convention<Brain size={16} /></Button></div></div>}
+    {run.status === "awaiting_memory" && <div className="remember-form"><label htmlFor="memory-note">Add an accepted convention</label><p>The outcome is already saved. Add a specific lesson to accept it as a project convention, or finish without one. Finishing keeps the candidate and recorded evidence.</p><textarea id="memory-note" rows={3} maxLength={6000} value={note} onChange={event => setNote(event.target.value)} placeholder="For this project, preserve… Its commit and check results will be attached." /><div><Button variant="secondary" size="small" title={finishExplanation} disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish (keep evidence)</Button><Button size="small" disabled={!note.trim() || Boolean(pending)} onClick={() => onAction("remember", note)}>Accept convention<Brain size={16} /></Button></div></div>}
     {run.worktree && <div className="worktree-path"><span>Worktree</span><code>{run.worktree}</code><button className="icon-button" aria-label="Copy worktree path" onClick={async () => { await navigator.clipboard.writeText(run.worktree); setCopied(true); setTimeout(() => setCopied(false), 1800); }}>{copied ? <Check size={15} /> : <Copy size={15} />}</button></div>}
     <details className="activity-log"><summary><TerminalWindow size={16} />Activity log<span>{run.events.length} events</span></summary><div>{run.events.map((event, index) => <div className="log-line" key={index}><time>{new Date(event.at).toLocaleTimeString()}</time><pre>{event.message}</pre></div>)}</div></details>
   </section>;
