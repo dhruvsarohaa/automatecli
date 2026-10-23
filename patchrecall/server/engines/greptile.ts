@@ -84,6 +84,8 @@ export class GreptileReviewEngine implements ReviewEngine {
       cwd: project.path,
       timeoutMs: 20_000,
       signal,
+      inheritEnv: false,
+      env: greptileEnvironment(),
     });
 
     if (!greptileAccountReady(account.code, account.stdout)) {
@@ -116,6 +118,8 @@ export class GreptileReviewEngine implements ReviewEngine {
       cwd: project.path,
       timeoutMs: 20_000,
       signal,
+      inheritEnv: false,
+      env: greptileEnvironment(),
     });
 
     if (config.code !== 0) {
