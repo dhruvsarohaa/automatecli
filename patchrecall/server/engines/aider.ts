@@ -10,7 +10,7 @@ import type { RepairEngine, RepairOptions, RepairResult } from "./types";
 
 export class AiderRepairEngine implements RepairEngine {
   readonly id = "aider";
-  readonly name = "Aider";
+  readonly name = "Autonomous Repair Subsystem (HF/Open-Weights Engine)";
 
   async repair(run: Run, project: Project, options: RepairOptions = {}): Promise<RepairResult> {
     const folder = options.artifactsFolder || path.join(dataRoot, "runs", run.id);

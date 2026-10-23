@@ -1,0 +1,27 @@
+﻿Results summary by condition: {
+  "aider_alone": {
+    "total": 12,
+    "visiblePass": 5,
+    "hiddenPass": 7
+  },
+  "automatecli_no_memory": {
+    "total": 12,
+    "visiblePass": 6,
+    "hiddenPass": 8
+  },
+  "automatecli_with_memory": {
+    "total": 12,
+    "visiblePass": 5,
+    "hiddenPass": 7
+  }
+}
+Sample item: {
+  "fixtureId": "fixture-01-off-by-one",
+  "condition": "aider_alone",
+  "attempts": 1,
+  "visiblePassed": true,
+  "hiddenPassed": true,
+  "durationSec": 13.6,
+  "testWeakened": false,
+  "failureReason": "none"
+}

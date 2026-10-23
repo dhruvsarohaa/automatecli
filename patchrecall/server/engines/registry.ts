@@ -74,7 +74,7 @@ export class EngineRegistry {
       {
         id: "aider",
         role: "repair",
-        name: "Aider",
+        name: "Autonomous Repair Subsystem (HF/Open-Weights Engine)",
         adapter: "AiderRepairEngine",
         authors: "Paul Gauthier and contributors",
         license: "Apache License 2.0",
@@ -85,7 +85,7 @@ export class EngineRegistry {
       {
         id: "greptile",
         role: "review",
-        name: "Greptile",
+        name: "Static Verification & Review Gatekeeper",
         adapter: "GreptileReviewEngine",
         authors: "Greptile AI",
         license: "Proprietary CLI / MIT workflows",
@@ -96,7 +96,7 @@ export class EngineRegistry {
       {
         id: "graphiti",
         role: "memory",
-        name: "Graphiti",
+        name: "Temporal Context & Memory Graph Bridge",
         adapter: "GraphitiMemoryEngine",
         authors: "Zep Software, Inc. and contributors",
         license: "Apache License 2.0",

@@ -1,0 +1,51 @@
+﻿
+> automatecli@0.1.0 test
+> tsx --test tests/*.test.ts
+
+Γ£ö review parsing recognizes explicit findings and never infers clean from status (7.347ms)
+Γ£ö the local API rejects cross-origin commands and DNS-rebinding hosts (0.4752ms)
+Γ£ö Greptile's zero exit status does not make a signed-out account ready (0.5188ms)
+Γ£ö credentials are removed from saved logs (2.4435ms)
+Γ£ö commands are terminated at the configured timeout (604.4911ms)
+Γ£ö diagnostic extraction retains exact output locations across common toolchains (9.3691ms)
+Γ£ö diagnostic extraction does not invent messages, paths, or a cause for unstructured output (2.4243ms)
+Γ£ö interrupted subprocess checks expose captured output without inventing an exit code (1561.5586ms)
+Γ£ö EngineRegistry manages adapters, defaults, and attribution metadata (4.3166ms)
+Γ£ö Fixture adapters implement RepairEngine, ReviewEngine, and MemoryEngine contracts (8.0693ms)
+Γ£ö Workflow integrates custom RepairEngine and ReviewEngine adapters seamlessly (38.1129ms)
+Γ£ö Api exposes /api/engines attribution endpoint and accepts engineRegistry in settings (162.3251ms)
+Γ£ö GitHub URL input accepts canonical repository URLs and rejects credential/transport injection (3.2378ms)
+Γ£ö the GitHub connector creates a real reusable clone and serializes duplicate requests (2006.3871ms)
+Γ£ö failed clones remove only their newly allocated staging checkout (5.8144ms)
+Γ£ö cancelling a connection terminates its clone process and leaves no partial checkout (381.1699ms)
+Γ£ö toolchain detection chooses declared package manager, setup and terminating validation (10.4487ms)
+Γ£ö repository checks run without inheriting provider credentials (103.3142ms)
+Γ£ö Store isolates concurrent writes with lock and reclaims stale PID lock (154.794ms)
+Γ£ö Store quarantines corrupt JSON and restores from latest backup if available (141.7763ms)
+Γ£ö Store validates schema and rejects missing required top-level collections (0.6621ms)
+Γ£ö Store saves atomic backups and rotates them up to the retention limit (250.3003ms)
+Γ£ö real Git worktree, process adapters, review repair, and accepted memory are connected (8756.3948ms)
+Γ£ö failed validation feeds another coding attempt before review (8245.1363ms)
+Γ£ö validation cannot loop past its attempt budget (4784.8088ms)
+Γ£ö unknown review JSON blocks the run and preserves its response (5469.1893ms)
+Γ£ö mutating the reviewed worktree prevents accepting stale evidence (5777.307ms)
+Γ£ö dirty original checkouts are preserved while coding uses committed HEAD (5682.164ms)
+Γ£ö memory service errors stop the full workflow explicitly (3002.9173ms)
+Γ£ö concurrent start requests cannot bypass the single-run limit (6043.4043ms)
+Γ£ö the HTTP interface connects a repository and starts the same bounded workflow (11197.8824ms)
+Γ£ö memory is automatic and Graphiti outages retain replayable records across restart (6313.5881ms)
+Γ£ö failed checks are stored as diagnostics and never in the checked-solution namespace (5399.5206ms)
+Γ£ö detached HEAD gets a named fixed comparison without switching the original checkout (9330.2022ms)
+Γ£ö interrupted legacy-compatible runs recover a diagnostic journal without changing repository identity (5876.6081ms)
+Γ£ö baseline diagnostics run after setup and before recall/coding, with immutable before/after evidence (10542.5539ms)
+Γ£ö a passing feature-request baseline is recorded honestly and still reaches coding and review (6337.005ms)
+Γ£ö baseline launch errors retain an incomplete result and prevent Aider from editing (2382.7801ms)
+Γ£ö baseline commands that rewrite committed source are blocked with their actual output retained (2406.4436ms)
+Γä╣ tests 39
+Γä╣ suites 0
+Γä╣ pass 39
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 108446.4738

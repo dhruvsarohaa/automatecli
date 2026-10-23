@@ -18,6 +18,7 @@ export type Project = {
   sourceUrl?: string; managed?: boolean; autoConfigure?: boolean;
   runtime?: { mode: "host" | "container"; image?: string; toolchain: string; requirements: string[]; notes: string[] };
   readiness?: ReadinessReport;
+  pinnedMemories?: string[];
 };
 export type ReadinessItem = { id: string; name: string; status: "ready" | "warning" | "action_required"; detail: string; action?: string; url?: string };
 export type ReadinessReport = { checkedAt: string; ready: boolean; items: ReadinessItem[] };
@@ -52,3 +53,9 @@ export type Run = {
 };
 export type StoreData = { settings: Settings; projects: Project[]; runs: Run[]; tombstones?: FactTombstone[] };
 export type EngineStatus = { id: string; name: string; ready: boolean; detail: string };
+export type { ProjectOverview } from "./project-overview";
+export type { MemoryTimelineItem, MemoryTimelineResult } from "./memory-timeline";
+export type { RunComparisonResult, RunSideComparison, DayGroup } from "./history-summary";
+
+
+

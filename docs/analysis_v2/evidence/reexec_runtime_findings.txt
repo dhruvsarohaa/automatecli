@@ -1,0 +1,46 @@
+﻿Γ£ö F02: candidate validation must bind checks to frozen candidate and prevent committing unvalidated/failing code (9317.2997ms)
+Γ£ö F03: action dispatch must reserve execution slot and dispatch exactly once under concurrent calls (10779.3272ms)
+Γ£ö F03: repeated finish calls must be idempotent and not throw (11157.3223ms)
+node.exe : Quarantined journal record bbbbbbbb-bbbb-5bbb-abbb-bbbbbbbbbbbb.json: Invalid journal record schema in 
+bbbbbbbb-bbbb-5bbb-abbb-bbbbbbbbbbbb.json
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Quarantined jou...bbbbbbbbbb.json:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Quarantined journal record aaaaaaaa-aaaa-5aaa-aaaa-aaaaaaaaaaaa.json: Expected property name or '}' in JSON at 
+position 1 (line 1 column 2)
+Γ£ö F05: validate journal records individually and quarantine bad ones (7515.5643ms)
+Γ£ö F06: startup must reconcile valid journal records into run memoryReceipts even when paused or not due (4992.4373ms)
+Γ£ö F07: failed attempts must record accurate changedFiles and snapshot ID (4523.4608ms)
+Γ£ö F08, F15: single-writer lock serializes concurrent saves across store instances (109.3633ms)
+Γ£ö F08, F15: stale lock with dead PID is cleared automatically (31.2472ms)
+Γ£ö F08: state mutations create atomic backups in backups/ and restore from corruption (76.8074ms)
+Γ£ö F15: PATCHRECALL_DATA_DIR timing resolves dynamically when env is configured (1.0473ms)
+Γ£ö F10: toolchain detection must prioritize explicit root manifests over incidental helper scripts (1.3019ms)
+Γ£ö F10: Maven and Gradle wrapper detection must use repository wrapper without requiring Docker (1.69ms)
+Γ£ö F10: execute handles Windows .cmd shims safely via cmd.exe (102.1241ms)
+Γ£ö F10: autoConfigure detects from committed snapshot, ignoring dirty uncommitted files (1781.8454ms)
+Γ£ö F11: review parser must reject nested failed status and must not drop comments when findings array is empty (0.912ms)
+Γ£ö F04: shutdown tracks active workflow promises, stops admitting, aborts, and awaits terminal journaling (1678.1476ms)
+Γ£ö F04: real subprocess SIGTERM triggers graceful shutdown, draining writes and recovering on restart (8427.2117ms)
+Γ£ö F12: checkReadiness propagates cancellation signal and stops promptly (859.7727ms)
+Γ£ö F12: checkReadiness verifies real graph write when probeGraphWrite is enabled (1450.7722ms)
+Γ£ö F12: checkReadiness models check rejects HTTP 200 responses with empty/invalid text candidate (1217.1935ms)
+Γ£ö F09: engines receive minimal scoped environments without leaking cross-engine credentials (6.5424ms)
+Γ£ö F13: execute handles thrown onOutput callback safely without unhandled rejection (113.6366ms)
+Γ£ö F13: execute safely decodes multibyte UTF-8 characters across chunk boundaries (174.0316ms)
+Γ£ö F13: execute enforces termination deadline and abort cleanly cancels process (415.7915ms)
+Γ£ö F14: memoryContext includes recall provenance metadata (accepted vs checked, commit) (0.8212ms)
+Γ£ö F14: memory delete creates durable tombstone preventing fact resurrection on search (1181.5956ms)
+Γ£ö F16: lightweightState compacts large diff and output strings for efficient polling (3.7482ms)
+Γ£ö F16: /api/state supports ?lightweight=true and /api/runs/:id returns full payload (1447.4973ms)
+Γä╣ tests 28
+Γä╣ suites 0
+Γä╣ pass 28
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 68258.8591

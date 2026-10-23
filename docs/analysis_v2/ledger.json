@@ -1,0 +1,461 @@
+[
+  {
+    "id": "F01",
+    "title": "Graphiti add_episode UUID contract and replay idempotency",
+    "source": "F01",
+    "status": "PARTIAL",
+    "evidence_level": "L3",
+    "evidence": [
+      "patchrecall/python/memory_bridge.py:101-120",
+      "docs/analysis/reproduce_graphiti_contract.py:1-163",
+      "docs/analysis_v2/evidence/reproduce_graphiti_contract.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": [
+      {
+        "agent": "Agent B (Skeptic)",
+        "round": 1,
+        "claim": "Live Neo4j Aura extraction yielded 0 facts due to restrictive prompt instructions; search yielded 0 facts.",
+        "status": "CONCURRED",
+        "auditor_response": "Concur that semantic entity extraction in live run yielded 0 facts, though library-level UUID lookup crash (NodeNotFoundError) is completely fixed at L2/L3. Status adjusted to PARTIAL (L3) pending live prompt tuning."
+      }
+    ]
+  },
+  {
+    "id": "F02",
+    "title": "Candidate validation identity, frozen commit, and tree mutation blocking",
+    "source": "F02",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/workflow.ts:260-283",
+      "docs/analysis/reproduce_runtime_findings.ts:19-68",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F03",
+    "title": "Action dispatch concurrency slot reservation and finish idempotency",
+    "source": "F03",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/workflow.ts:65-68",
+      "patchrecall/server/workflow.ts:318-356",
+      "docs/analysis/reproduce_runtime_findings.ts:70-136",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F04",
+    "title": "Graceful shutdown with active task tracking, cancellation, and deadline",
+    "source": "F04",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/workflow.ts:69-90",
+      "patchrecall/server/index.ts:24-28",
+      "docs/analysis/reproduce_runtime_findings.ts:577-639",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F05",
+    "title": "Memory journal per-record validation and quarantine",
+    "source": "F05",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/memory-journal.ts:72-110",
+      "docs/analysis/reproduce_runtime_findings.ts:138-185",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F06",
+    "title": "Startup reconciliation of journal records into run memoryReceipts",
+    "source": "F06",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/memory-journal.ts:58-70",
+      "patchrecall/server/workflow.ts:91-94",
+      "docs/analysis/reproduce_runtime_findings.ts:187-238",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F07",
+    "title": "Changed-file provenance and snapshot ID on failed cycle attempts",
+    "source": "F07",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/workflow.ts:177-185",
+      "patchrecall/server/workflow.ts:243-256",
+      "docs/analysis/reproduce_runtime_findings.ts:240-295",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F08",
+    "title": "Store single-writer file lock, atomic temporary writes, and rotating backups",
+    "source": "F08",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/store.ts:86-128",
+      "patchrecall/server/store.ts:198-235",
+      "patchrecall/tests/store.test.ts:1-91",
+      "docs/analysis/reproduce_runtime_findings.ts:297-365",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": [
+      {
+        "agent": "Agent B (Skeptic)",
+        "round": 1,
+        "claim": "setup-engines.mjs:57-71 reads/writes state.json directly via fs.writeFileSync/renameSync without acquiring .store.lock or running schema validation.",
+        "status": "CONCURRED_WITH_DISTINCTION",
+        "auditor_response": "Verified. Store runtime class is fully locked and validated (L6), but standalone setup-engines.mjs script operates outside Store class. Documented as edge case; runtime Store remains FIXED."
+      }
+    ]
+  },
+  {
+    "id": "F09",
+    "title": "Execution boundary documentation and per-engine environment isolation",
+    "source": "F09",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/SECURITY.md:1-19",
+      "patchrecall/server/env.ts:1-89",
+      "docs/analysis/reproduce_runtime_findings.ts:696-724",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F10",
+    "title": "Toolchain manifest precedence, wrappers, snapshot detection, and Windows .cmd shims",
+    "source": "F10",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/projects.ts:90-170",
+      "patchrecall/server/process.ts:114-138",
+      "docs/analysis/reproduce_runtime_findings.ts:442-536",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F11",
+    "title": "Versioned Greptile 3.6.2 parser contract, nested failed status rejection, and sanitized fixture",
+    "source": "F11",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/review.ts:40-100",
+      "patchrecall/tests/fixtures/greptile-sanitized-3.6.2.json:1-24",
+      "docs/analysis/reproduce_runtime_findings.ts:538-575",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F12",
+    "title": "Readiness verification of actual output, cancellation propagation, and real graph write probing",
+    "source": "F12",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/readiness.ts:26-73",
+      "patchrecall/server/readiness.ts:119-123",
+      "patchrecall/python/memory_bridge.py:42-46",
+      "docs/analysis/reproduce_runtime_findings.ts:641-694",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F13",
+    "title": "Subprocess process-group termination with escalation, hard deadline, and StringDecoder",
+    "source": "F13",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/process.ts:22-68",
+      "patchrecall/server/process.ts:140-205",
+      "docs/analysis/reproduce_runtime_findings.ts:726-805",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F14",
+    "title": "Memory recall metadata (provenance, commit, accepted vs checked) and durable deletion tombstones",
+    "source": "F14",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/memory.ts:14-24",
+      "patchrecall/python/memory_bridge.py:88-97",
+      "patchrecall/python/memory_bridge.py:122-134",
+      "patchrecall/server/api.ts:168-177",
+      "docs/analysis/reproduce_runtime_findings.ts:807-885",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F15",
+    "title": "Dynamic data root timing resolution",
+    "source": "F15",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/store.ts:9-13",
+      "docs/analysis/reproduce_runtime_findings.ts:367-440",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F16",
+    "title": "Lightweight state endpoint and single-run inspection",
+    "source": "F16",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/api.ts:35-56",
+      "patchrecall/server/api.ts:92-97",
+      "docs/analysis/reproduce_runtime_findings.ts:887-955",
+      "docs/analysis_v2/evidence/reproduce_runtime_findings.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F17",
+    "title": "Secret sanitization and credential masking in storage and logs",
+    "source": "F17",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/process.ts:6-19",
+      "patchrecall/tests/workflow.test.ts:4",
+      "patchrecall/server/api.ts:182-184",
+      "docs/analysis_v2/evidence/npm_test.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "F18",
+    "title": "Empirical evaluation harness, multi-condition benchmark, and reproducibility",
+    "source": "F18",
+    "status": "FIXED",
+    "evidence_level": "L4",
+    "evidence": [
+      "evaluation/harness.mjs:1-304",
+      "evaluation/setup_fixtures.mjs:1-616",
+      "evaluation/report.md:1-62",
+      "evaluation/results.json:1-362"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": [
+      {
+        "agent": "Agent B (Skeptic)",
+        "round": 1,
+        "claim": "Empirical benchmark in evaluation/report.md disproves memory benefit (66.7% without memory vs 58.3% with memory; fixture-06-lru-cache regressed).",
+        "status": "CONCURRED",
+        "auditor_response": "Benchmark harness itself is fully operational and scientifically honest (L6 evaluation suite). Concur that empirical results disprove marketing claim that memory unconditionally improves repair on this suite; memory context over-constrained LRU cache repair. Finding F18 was the absence of a benchmark; benchmark now exists and accurately reveals this regression."
+      }
+    ]
+  },
+  {
+    "id": "F19",
+    "title": "Engine registry adapter abstraction and frontend UI vendor coupling",
+    "source": "F19",
+    "status": "PARTIAL",
+    "evidence_level": "L2",
+    "evidence": [
+      "patchrecall/server/engines/registry.ts:1-137",
+      "patchrecall/src/components/workspace.tsx:15-20,161-166",
+      "patchrecall/tests/workflow.test.ts:47-49",
+      ".playwright-mcp/console-2026-10-16T06-04-35-388Z.log"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": [
+      {
+        "agent": "Agent B (Skeptic)",
+        "round": 1,
+        "claim": "workspace.tsx contains 30 hardcoded references to vendor names (Aider, Greptile, Graphiti) and types.ts still defines vendor command settings.",
+        "status": "CONCURRED",
+        "auditor_response": "Verified. Backend engine registry abstraction is complete (L6), but frontend UI retains hardcoded vendor strings in stage descriptions and empty states. Status remains PARTIAL."
+      }
+    ]
+  },
+  {
+    "id": "NEW-01",
+    "title": "Engine abstraction layer (RepairEngine, ReviewEngine, MemoryEngine interfaces and adapters)",
+    "source": "NEW-1",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/engines/types.ts:1-68",
+      "patchrecall/server/engines/aider.ts:1-97",
+      "patchrecall/server/engines/greptile.ts:1-139",
+      "patchrecall/server/engines/graphiti.ts:1-47",
+      "patchrecall/server/engines/fixtures.ts:1-104",
+      "patchrecall/tests/engines.test.ts:1-300",
+      "docs/analysis_v2/evidence/npm_test.txt"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "NEW-02",
+    "title": "Engine registry and settings persistence",
+    "source": "NEW-2",
+    "status": "FIXED",
+    "evidence_level": "L6",
+    "evidence": [
+      "patchrecall/server/engines/registry.ts:1-137",
+      "patchrecall/server/types.ts:2-6,13",
+      "patchrecall/server/store.ts:42-46",
+      "patchrecall/server/api.ts:14-17,99-109",
+      "patchrecall/tests/engines.test.ts:241-299"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "NEW-03",
+    "title": "Attribution, licenses, and third-party notices display",
+    "source": "NEW-3",
+    "status": "FIXED",
+    "evidence_level": "L3",
+    "evidence": [
+      "patchrecall/THIRD_PARTY_NOTICES.md:1-13",
+      "patchrecall/server/engines/registry.ts:72-127",
+      "patchrecall/src/components/workspace.tsx:327-360",
+      "patchrecall/src/app/globals.css:285-300"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "NEW-04",
+    "title": "Local code review engine (Ollama review adapter)",
+    "source": "NEW-4",
+    "status": "OPEN",
+    "evidence_level": "L0",
+    "evidence": [
+      "patchrecall/server/engines/greptile.ts:1-139",
+      "patchrecall/server/engines/registry.ts:8"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "CLAIM-01",
+    "title": "Model fine-tuning or distillation claim",
+    "source": "CLAIM-1",
+    "status": "WONT_FIX(DOCUMENTED)",
+    "evidence_level": "L0",
+    "evidence": [
+      "patchrecall/PRODUCT.md:1-8",
+      "patchrecall/THIRD_PARTY_NOTICES.md:3-4",
+      "docs/analysis/10_missing_findings.md:1-20"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "SKEPTIC-NEW-01",
+    "title": "GreptileReviewEngine crashes if comparisonBranch ref is not checked out locally",
+    "source": "SKEPTIC-NEW-1",
+    "status": "OPEN",
+    "evidence_level": "L1",
+    "evidence": [
+      "patchrecall/server/engines/greptile.ts:51"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "SKEPTIC-NEW-02",
+    "title": "Total engine failure in offline / air-gapped environments",
+    "source": "SKEPTIC-NEW-2",
+    "status": "OPEN",
+    "evidence_level": "L1",
+    "evidence": [
+      "patchrecall/server/engines/aider.ts:1-97",
+      "patchrecall/server/engines/greptile.ts:1-139",
+      "patchrecall/server/engines/graphiti.ts:1-47",
+      "docs/analysis_v2/02_engine_matrix.md:11-17"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  },
+  {
+    "id": "SKEPTIC-NEW-03",
+    "title": "Stale PID lock cleanup 30-second delay on rapid OS PID reuse",
+    "source": "SKEPTIC-NEW-3",
+    "status": "OPEN",
+    "evidence_level": "L1",
+    "evidence": [
+      "patchrecall/server/store.ts:125"
+    ],
+    "last_updated_by": "Agent A (Auditor)",
+    "round": 1,
+    "disputes": []
+  }
+]

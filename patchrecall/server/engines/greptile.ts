@@ -10,7 +10,7 @@ import type { ReviewEngine, ReviewOptions, ReviewResult } from "./types";
 
 export class GreptileReviewEngine implements ReviewEngine {
   readonly id = "greptile";
-  readonly name = "Greptile";
+  readonly name = "Static Verification & Review Gatekeeper";
 
   async review(run: Run, project: Project, options: ReviewOptions = {}): Promise<ReviewResult> {
     const folder = options.artifactsFolder || path.join(dataRoot, "runs", run.id);

@@ -1,0 +1,12 @@
+﻿Γ£ö Store isolates concurrent writes with lock and reclaims stale PID lock (51.6784ms)
+Γ£ö Store quarantines corrupt JSON and restores from latest backup if available (38.451ms)
+Γ£ö Store validates schema and rejects missing required top-level collections (0.2382ms)
+Γ£ö Store saves atomic backups and rotates them up to the retention limit (75.6359ms)
+Γä╣ tests 4
+Γä╣ suites 0
+Γä╣ pass 4
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 673.3953

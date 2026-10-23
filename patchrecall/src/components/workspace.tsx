@@ -2,24 +2,34 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ArrowRight, ArrowUpRight, ArrowClockwise, Brain, Check, CheckCircle, ClockCounterClockwise, Code, Copy, Cpu, DownloadSimple, FileCode, FolderSimple, GearSix, GitBranch, GithubLogo, ListChecks, MagnifyingGlass, Plus, Stack, Stop, TerminalWindow, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowRight, ArrowUpRight, ArrowClockwise, ArrowsLeftRight, Brain, Check, CheckCircle, ClockCounterClockwise, Code, Copy, Cpu, DownloadSimple, FileCode, FolderSimple, GearSix, GitBranch, GitDiff, GithubLogo, ListChecks, MagnifyingGlass, PencilSimple, Plus, PushPin, Stack, Stop, TerminalWindow, Trash, WarningCircle, WarningOctagon, X } from "@phosphor-icons/react";
 import { Button } from "./ui/button";
 import { Modal } from "./ui/dialog";
 import { cn } from "@/lib/utils";
-import type { CheckResult, EngineStatus, Fact, MemoryReceipt, PhaseId, Project, Run, Settings, StoreData } from "../../server/types";
+import type { CheckResult, EngineStatus, Fact, MemoryReceipt, MemoryTimelineItem, MemoryTimelineResult, PhaseId, Project, ProjectOverview, Run, Settings, StoreData } from "../../server/types";
 import { checkLabel, checkPassed } from "../../server/diagnostics";
+import { getRunStatusInfo } from "../../server/status";
+import { formatRunOutcome, getRecentRunsSummary, formatRunDuration, groupRunsByDay, compareRuns, type RunComparisonResult } from "../../server/history-summary";
 
 type View = "workspace" | "memory" | "history" | "engines";
 const stages: { id: PhaseId; title: string; engine: string; description: string }[] = [
   { id: "prepare", title: "Prepare worktree", engine: "Git + your toolchain", description: "Clean checkout and configured dependency setup." },
-  { id: "diagnose", title: "Diagnose baseline", engine: "Your configured checks", description: "Observed results before Aider changes code." },
-  { id: "recall", title: "Recall context", engine: "Graphiti", description: "Relevant knowledge from earlier work." },
-  { id: "edit", title: "Repair or implement", engine: "Aider", description: "Your task, observed failures, and recalled context." },
+  { id: "diagnose", title: "Diagnose baseline", engine: "Your configured checks", description: "Observed results before Autonomous Repair Subsystem (HF/Open-Weights Engine) changes code." },
+  { id: "recall", title: "Recall context", engine: "Temporal Context & Memory Graph Bridge", description: "Relevant knowledge from earlier work." },
+  { id: "edit", title: "Repair or implement", engine: "Autonomous Repair Subsystem (HF/Open-Weights Engine)", description: "Your task, observed failures, and recalled context." },
   { id: "validate", title: "Run the checks", engine: "Your toolchain", description: "The validation commands you choose." },
-  { id: "review", title: "Review the patch", engine: "Greptile", description: "Repository-aware feedback on the commit." },
-  { id: "remember", title: "Retain & accept knowledge", engine: "Graphiti + local journal", description: "Automatic evidence; explicitly accepted conventions." },
+  { id: "review", title: "Review the patch", engine: "Static Verification & Review Gatekeeper", description: "Repository-aware feedback on the commit." },
+  { id: "remember", title: "Retain & accept knowledge", engine: "Temporal Context & Memory Graph Bridge + local journal", description: "Automatic evidence; explicitly accepted conventions." },
 ];
-const statusText: Record<string, string> = { running: "In progress", awaiting_fix: "Review needs attention", awaiting_memory: "Ready for your decision", completed: "Finished", blocked: "Needs setup or attention", failed: "Failed", cancelled: "Stopped" };
+const statusText: Record<string, string> = {
+  running: "In progress",
+  awaiting_fix: "Review needs attention",
+  awaiting_memory: "Finished: awaiting your decision",
+  completed: "Finished",
+  blocked: "Blocked: needs setup or attention",
+  failed: "Failed",
+  cancelled: "Stopped",
+};
 async function api<T>(route: string, data?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/${route}`, data === undefined ? { cache: "no-store", signal } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), signal });
   const result = await response.json(); if (!response.ok) throw new Error(result.error || "The request failed."); return result as T;
@@ -28,7 +38,35 @@ function dateLabel(value: string) { return new Date(value).toLocaleString(undefi
 function ErrorMessage({ message, close }: { message: string; close?: () => void }) {
   return <div className="error-message" role="alert"><WarningCircle size={19} /><span>{message}</span>{close && <button aria-label="Dismiss error" onClick={close}><X size={17} /></button>}</div>;
 }
-function Status({ status, children }: { status: string; children?: ReactNode }) { return <span className={cn("status", `status-${status}`)}><span className="status-dot" />{children || statusText[status] || status}</span>; }
+function Status({ status, run, children }: { status: string; run?: Run | Partial<Run> | null; children?: ReactNode }) {
+  const info = run ? getRunStatusInfo(run) : null;
+  const label = info ? info.label : (children || statusText[status] || status);
+  const iconName = info ? info.iconName : (status as any);
+
+  let iconNode = <span className="status-dot" />;
+  if (iconName === "completed") {
+    iconNode = <span className="status-icon"><CheckCircle size={12} weight="bold" /></span>;
+  } else if (iconName === "running") {
+    iconNode = <span className="status-icon"><ArrowClockwise className="rotating" size={12} weight="bold" /></span>;
+  } else if (iconName === "awaiting_memory") {
+    iconNode = <span className="status-icon"><Brain size={12} weight="bold" /></span>;
+  } else if (iconName === "awaiting_fix") {
+    iconNode = <span className="status-icon"><ListChecks size={12} weight="bold" /></span>;
+  } else if (iconName === "blocked") {
+    iconNode = <span className="status-icon"><WarningOctagon size={12} weight="bold" /></span>;
+  } else if (iconName === "failed") {
+    iconNode = <span className="status-icon"><WarningCircle size={12} weight="bold" /></span>;
+  } else if (iconName === "cancelled") {
+    iconNode = <span className="status-icon"><Stop size={12} weight="fill" /></span>;
+  }
+
+  return (
+    <span className={cn("status", `status-${status}`)} title={info?.explanation || (typeof label === "string" ? label : undefined)}>
+      {iconNode}
+      <span>{label}</span>
+    </span>
+  );
+}
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) { return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 
 export function Workspace() {
@@ -92,16 +130,610 @@ export function Workspace() {
             const phase = run?.phases.find(phase => phase.id === item.id);
             return <button key={item.id} onClick={() => { if (run) setStage(item.id); }} className={cn("workflow-step", phase?.status === "running" && "step-running", phase?.status === "done" && "step-done", run && stage === item.id && "step-selected")} aria-disabled={!run}><span className="step-number">{phase?.status === "done" ? <Check size={14} weight="bold" /> : index + 1}</span><span><strong>{item.title}</strong><small>{item.engine}</small><span className="step-description">{phase?.status === "running" ? phase.detail : item.description}</span></span>{phase?.status === "failed" && <WarningCircle className="phase-error" size={16} />}</button>;
           })}</div></section><section className="context-note"><Brain size={22} /><h3>Every outcome leaves evidence.</h3><p>Important details are saved automatically. Checked outcomes and accepted conventions inform future tasks; failures stay in diagnostic history.</p><button className="text-link" onClick={() => setView("memory")}>Explore project memory<ArrowRight size={15} /></button></section></aside></div>
-          <footer className="workspace-footer"><span>Powered by <a href="https://github.com/Aider-AI/aider" target="_blank" rel="noreferrer">Aider</a><span className="footer-dot">·</span><a href="https://www.greptile.com" target="_blank" rel="noreferrer">Greptile</a><span className="footer-dot">·</span><a href="https://github.com/getzep/graphiti" target="_blank" rel="noreferrer">Graphiti</a></span><span>Built on your existing toolchain</span></footer>
+          <footer className="workspace-footer"><span>Powered by <a href="https://github.com/Aider-AI/aider" target="_blank" rel="noreferrer">Autonomous Repair Subsystem (HF/Open-Weights Engine)</a><span className="footer-dot">·</span><a href="https://www.greptile.com" target="_blank" rel="noreferrer">Static Verification & Review Gatekeeper</a><span className="footer-dot">·</span><a href="https://github.com/getzep/graphiti" target="_blank" rel="noreferrer">Temporal Context & Memory Graph Bridge</a></span><span>Built on your existing toolchain</span></footer>
         </>}
         {view === "memory" && <MemoryView project={project} onConnect={() => setConnectOpen(true)} onError={setError} />}
-        {view === "history" && <><div className="page-title"><div><h1>Every attempt, accounted for.</h1><p>Revisit the patch, checks, and knowledge behind each change.</p></div></div><div className="history-table"><div className="history-table-head"><span>Task / repository</span><span>Status</span><span>Started</span></div>{state.runs.map(item => <button key={item.id} className="history-row" onClick={() => { setProjectId(item.projectId); setRunId(item.id); setView("workspace"); }}><span><strong>{item.task}</strong><small>{item.projectName} · {item.branch}</small></span><Status status={item.status} /><span>{dateLabel(item.createdAt)}<ArrowUpRight size={16} /></span></button>)}{!state.runs.length && <div className="table-empty"><ClockCounterClockwise size={30} /><h2>No attempts yet.</h2><p>Completed and interrupted runs will appear here with their evidence.</p><Button variant="secondary" onClick={() => setView("workspace")}>Open workbench<ArrowRight size={16} /></Button></div>}</div></>}
+        {view === "history" && (
+          <HistoryView
+            runs={state.runs}
+            onSelectRun={(runId, pId) => {
+              setProjectId(pId);
+              setRunId(runId);
+              setView("workspace");
+            }}
+            onOpenWorkbench={() => setView("workspace")}
+          />
+        )}
         {view === "engines" && <EnginesView settings={state.settings} engines={engines} checking={pending === "health"} onCheck={checkEngines} onSave={async settings => { await api("settings", settings); await refresh(); setEngines([]); }} onError={setError} />}
       </motion.div></AnimatePresence>}
     </main>
     <ConnectDialog open={connectOpen} onOpenChange={setConnectOpen} onAdd={async (input, signal) => { const added = await api<Project>("projects", input, signal); await refresh(); setProjectId(added.id); setRunId(""); setView("workspace"); setConnectOpen(false); }} />
     {project && <ProjectDialog open={profileOpen} onOpenChange={setProfileOpen} project={project} onSave={async update => { await api(`projects/${project.id}`, update); await refresh(); setProfileOpen(false); }} />}
   </div>;
+}
+
+function CompareRunsModal({
+  open,
+  onOpenChange,
+  runA,
+  runB,
+  onSelectRun,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  runA: Run;
+  runB: Run;
+  onSelectRun: (runId: string, projectId: string) => void;
+}) {
+  const comp = compareRuns(runA, runB);
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Side-by-side run comparison"
+      description="Contrast code changes, checks, duration, attempts, and memory context across two runs."
+    >
+      <div className="compare-modal-body">
+        {/* Contrast Summary Banner */}
+        <div className="compare-contrast-banner">
+          <Brain size={18} weight="duotone" />
+          <div>
+            <strong>Memory Context Contrast:</strong>
+            <p>{comp.contrast.memorySummary}</p>
+          </div>
+        </div>
+
+        {/* 2-Column Comparison Grid */}
+        <div className="compare-two-columns">
+          {/* Column A */}
+          <div className="compare-run-column">
+            <div className="column-header">
+              <span className="column-run-tag">Run A · {comp.runA.id.slice(0, 8)}</span>
+              <Status status={comp.runA.status} run={runA} />
+            </div>
+            <strong className="compare-task-title">{comp.runA.task}</strong>
+            <div className="compare-meta-line">
+              <span>{comp.runA.projectName}</span>
+              <span>·</span>
+              <code>{comp.runA.branch}</code>
+            </div>
+
+            {/* Memory Card */}
+            <div className="compare-section-card">
+              <h4>Memory & Recalled Context</h4>
+              <div className="compare-stat-row">
+                <span>Facts recalled:</span>
+                <strong className={cn(comp.runA.memoryFactsCount > 0 ? "highlight-active" : "highlight-muted")}>
+                  {comp.runA.memoryFactsCount} fact(s)
+                </strong>
+              </div>
+              {comp.runA.memoryFacts.length > 0 ? (
+                <ul className="compare-facts-list">
+                  {comp.runA.memoryFacts.map((f, i) => (
+                    <li key={i}>{f}</li>
+                  ))}
+                </ul>
+              ) : (
+                <small className="muted-text">No facts recalled (memory cold/off).</small>
+              )}
+              {comp.runA.memoryNote && (
+                <div className="compare-note-box">
+                  <small>Accepted convention:</small>
+                  <p>{comp.runA.memoryNote}</p>
+                </div>
+              )}
+            </div>
+
+            {/* Checks Card */}
+            <div className="compare-section-card">
+              <h4>Validation Checks</h4>
+              <div className="compare-stat-row">
+                <span>Passed checks:</span>
+                <strong>{comp.runA.checksPassed}/{comp.runA.checksTotal} passed</strong>
+              </div>
+            </div>
+
+            {/* Review Findings */}
+            <div className="compare-section-card">
+              <h4>Review Gatekeeper</h4>
+              <div className="compare-stat-row">
+                <span>Findings:</span>
+                <strong>{comp.runA.findingsCount} finding(s)</strong>
+              </div>
+            </div>
+
+            {/* Work & Efficiency */}
+            <div className="compare-section-card">
+              <h4>Work & Code Changes</h4>
+              <div className="compare-stat-row">
+                <span>Duration:</span>
+                <strong>{comp.runA.duration}</strong>
+              </div>
+              <div className="compare-stat-row">
+                <span>Attempts:</span>
+                <strong>{comp.runA.attempts} att.</strong>
+              </div>
+              <div className="compare-stat-row">
+                <span>Files changed:</span>
+                <strong>{comp.runA.filesChanged} file(s)</strong>
+              </div>
+              <div className="compare-stat-row">
+                <span>Lines changed:</span>
+                <span className="diff-lines-text">
+                  <span className="diff-add">+{comp.runA.diffStats.additions}</span>{" "}
+                  <span className="diff-del">−{comp.runA.diffStats.deletions}</span>
+                </span>
+              </div>
+            </div>
+
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => onSelectRun(runA.id, runA.projectId)}
+            >
+              Open Run A in Workbench <ArrowRight size={14} />
+            </Button>
+          </div>
+
+          {/* Column B */}
+          <div className="compare-run-column">
+            <div className="column-header">
+              <span className="column-run-tag">Run B · {comp.runB.id.slice(0, 8)}</span>
+              <Status status={comp.runB.status} run={runB} />
+            </div>
+            <strong className="compare-task-title">{comp.runB.task}</strong>
+            <div className="compare-meta-line">
+              <span>{comp.runB.projectName}</span>
+              <span>·</span>
+              <code>{comp.runB.branch}</code>
+            </div>
+
+            {/* Memory Card */}
+            <div className="compare-section-card">
+              <h4>Memory & Recalled Context</h4>
+              <div className="compare-stat-row">
+                <span>Facts recalled:</span>
+                <strong className={cn(comp.runB.memoryFactsCount > 0 ? "highlight-active" : "highlight-muted")}>
+                  {comp.runB.memoryFactsCount} fact(s)
+                </strong>
+              </div>
+              {comp.runB.memoryFacts.length > 0 ? (
+                <ul className="compare-facts-list">
+                  {comp.runB.memoryFacts.map((f, i) => (
+                    <li key={i}>{f}</li>
+                  ))}
+                </ul>
+              ) : (
+                <small className="muted-text">No facts recalled (memory cold/off).</small>
+              )}
+              {comp.runB.memoryNote && (
+                <div className="compare-note-box">
+                  <small>Accepted convention:</small>
+                  <p>{comp.runB.memoryNote}</p>
+                </div>
+              )}
+            </div>
+
+            {/* Checks Card */}
+            <div className="compare-section-card">
+              <h4>Validation Checks</h4>
+              <div className="compare-stat-row">
+                <span>Passed checks:</span>
+                <strong>{comp.runB.checksPassed}/{comp.runB.checksTotal} passed</strong>
+              </div>
+            </div>
+
+            {/* Review Findings */}
+            <div className="compare-section-card">
+              <h4>Review Gatekeeper</h4>
+              <div className="compare-stat-row">
+                <span>Findings:</span>
+                <strong>{comp.runB.findingsCount} finding(s)</strong>
+              </div>
+            </div>
+
+            {/* Work & Efficiency */}
+            <div className="compare-section-card">
+              <h4>Work & Code Changes</h4>
+              <div className="compare-stat-row">
+                <span>Duration:</span>
+                <strong>{comp.runB.duration}</strong>
+              </div>
+              <div className="compare-stat-row">
+                <span>Attempts:</span>
+                <strong>{comp.runB.attempts} att.</strong>
+              </div>
+              <div className="compare-stat-row">
+                <span>Files changed:</span>
+                <strong>{comp.runB.filesChanged} file(s)</strong>
+              </div>
+              <div className="compare-stat-row">
+                <span>Lines changed:</span>
+                <span className="diff-lines-text">
+                  <span className="diff-add">+{comp.runB.diffStats.additions}</span>{" "}
+                  <span className="diff-del">−{comp.runB.diffStats.deletions}</span>
+                </span>
+              </div>
+            </div>
+
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => onSelectRun(runB.id, runB.projectId)}
+            >
+              Open Run B in Workbench <ArrowRight size={14} />
+            </Button>
+          </div>
+        </div>
+      </div>
+      <div className="modal-actions">
+        <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          Close comparison
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function HistoryView({
+  runs,
+  onSelectRun,
+  onOpenWorkbench,
+}: {
+  runs: Run[];
+  onSelectRun: (runId: string, projectId: string) => void;
+  onOpenWorkbench: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "finished" | "blocked" | "running">("all");
+  const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
+
+  // Status counts
+  const allCount = runs.length;
+  const finishedCount = runs.filter(r => r.status === "completed" || r.status === "awaiting_memory").length;
+  const blockedCount = runs.filter(r => r.status === "blocked" || r.status === "failed" || r.status === "awaiting_fix").length;
+  const runningCount = runs.filter(r => r.status === "running").length;
+
+  // Filter runs by status tab
+  const statusFiltered = runs.filter(run => {
+    if (statusFilter === "finished") return run.status === "completed" || run.status === "awaiting_memory";
+    if (statusFilter === "blocked") return run.status === "blocked" || run.status === "failed" || run.status === "awaiting_fix";
+    if (statusFilter === "running") return run.status === "running";
+    return true;
+  });
+
+  // Filter runs by search query
+  const q = search.trim().toLowerCase();
+  const filteredRuns = !q ? statusFiltered : statusFiltered.filter(run => {
+    return (
+      (run.task && run.task.toLowerCase().includes(q)) ||
+      (run.projectName && run.projectName.toLowerCase().includes(q)) ||
+      (run.branch && run.branch.toLowerCase().includes(q)) ||
+      (run.candidateSha && run.candidateSha.toLowerCase().includes(q)) ||
+      (run.baseSha && run.baseSha.toLowerCase().includes(q)) ||
+      (run.memoryNote && run.memoryNote.toLowerCase().includes(q))
+    );
+  });
+
+  // Group by day
+  const dayGroups = groupRunsByDay(filteredRuns);
+
+  // Selected runs for compare
+  const runA = runs.find(r => r.id === selectedForCompare[0]);
+  const runB = runs.find(r => r.id === selectedForCompare[1]);
+
+  function toggleCompare(runId: string) {
+    setSelectedForCompare(curr => {
+      if (curr.includes(runId)) {
+        return curr.filter(id => id !== runId);
+      }
+      if (curr.length >= 2) {
+        return [curr[1], runId];
+      }
+      return [...curr, runId];
+    });
+  }
+
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <h1>Every attempt, accounted for.</h1>
+          <p>Revisit the patch, checks, and knowledge behind each change.</p>
+        </div>
+      </div>
+
+      {runs.length > 0 && (
+        <RecentRunsCard
+          runs={runs}
+          onSelectRun={onSelectRun}
+        />
+      )}
+
+      {/* History Toolbar: Filter tabs & Search box */}
+      <div className="history-toolbar">
+        <div className="history-filter-pills" role="tablist" aria-label="Filter runs by status">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "all"}
+            className={cn("pill-btn", statusFilter === "all" && "pill-btn-active")}
+            onClick={() => setStatusFilter("all")}
+          >
+            All ({allCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "finished"}
+            className={cn("pill-btn", statusFilter === "finished" && "pill-btn-active")}
+            onClick={() => setStatusFilter("finished")}
+          >
+            Finished ({finishedCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "blocked"}
+            className={cn("pill-btn", statusFilter === "blocked" && "pill-btn-active")}
+            onClick={() => setStatusFilter("blocked")}
+          >
+            Blocked ({blockedCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "running"}
+            className={cn("pill-btn", statusFilter === "running" && "pill-btn-active")}
+            onClick={() => setStatusFilter("running")}
+          >
+            Running ({runningCount})
+          </button>
+        </div>
+
+        <div className="history-search-wrap">
+          <MagnifyingGlass size={16} />
+          <input
+            type="text"
+            className="history-search-input"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search by task, repo, branch, or SHA…"
+            aria-label="Search run history"
+          />
+          {search && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Clear search"
+              onClick={() => setSearch("")}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Floating/Docked Compare Bar when runs are selected */}
+      {selectedForCompare.length > 0 && (
+        <div className="history-compare-bar" role="status" aria-live="polite">
+          <div className="compare-bar-content">
+            <ArrowsLeftRight size={18} />
+            {selectedForCompare.length === 1 ? (
+              <span>
+                Selected <strong>{runA?.task.slice(0, 40)}…</strong> — select 1 more run to compare side by side.
+              </span>
+            ) : (
+              <span>
+                Selected 2 runs: <strong>{runA?.id.slice(0, 8)}</strong> vs <strong>{runB?.id.slice(0, 8)}</strong>
+              </span>
+            )}
+          </div>
+          <div className="compare-bar-actions">
+            {selectedForCompare.length === 2 && (
+              <Button
+                variant="default"
+                size="small"
+                onClick={() => setCompareModalOpen(true)}
+              >
+                <GitDiff size={15} />
+                Compare side by side
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => setSelectedForCompare([])}
+            >
+              Clear selection
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Grouped History List */}
+      <div className="history-table">
+        <div className="history-table-head">
+          <span className="th-compare">Select</span>
+          <span>Task / repository</span>
+          <span>Status</span>
+          <span className="th-stats">Duration & stats</span>
+        </div>
+
+        {dayGroups.length === 0 ? (
+          <div className="table-empty">
+            <ClockCounterClockwise size={30} />
+            <h2>{search || statusFilter !== "all" ? "No matching runs found." : "No attempts yet."}</h2>
+            <p>
+              {search || statusFilter !== "all"
+                ? `No runs matched your active filters (${statusFilter !== "all" ? `Status: ${statusFilter}` : ""} ${search ? `Query: "${search}"` : ""}).`
+                : "Completed and interrupted runs will appear here with their evidence."}
+            </p>
+            {search || statusFilter !== "all" ? (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={() => {
+                  setSearch("");
+                  setStatusFilter("all");
+                }}
+              >
+                Reset filters
+              </Button>
+            ) : (
+              <Button variant="secondary" onClick={onOpenWorkbench}>
+                Open workbench<ArrowRight size={16} />
+              </Button>
+            )}
+          </div>
+        ) : (
+          dayGroups.map(group => (
+            <div key={group.dayKey} className="history-day-section">
+              <div className="history-day-header">
+                <h3>{group.dayLabel}</h3>
+                <span>{group.runs.length} run{group.runs.length === 1 ? "" : "s"}</span>
+              </div>
+
+              {group.runs.map(item => {
+                const isSelected = selectedForCompare.includes(item.id);
+                const duration = formatRunDuration(item.createdAt, item.updatedAt, item.status);
+                const filesCount = Array.isArray(item.changedFiles) ? item.changedFiles.length : 0;
+                const attemptsCount = typeof item.attempt === "number" ? item.attempt : 1;
+                const timeOfDay = new Date(item.createdAt).toLocaleTimeString(undefined, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
+
+                return (
+                  <div key={item.id} className={cn("history-row-wrap", isSelected && "history-row-selected")}>
+                    <div className="compare-checkbox-col">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleCompare(item.id)}
+                        aria-label={`Select run ${item.id.slice(0, 8)} for comparison`}
+                        title={isSelected ? "Deselect for comparison" : "Select for side-by-side comparison"}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="history-row"
+                      onClick={() => onSelectRun(item.id, item.projectId)}
+                    >
+                      <span className="history-task-col">
+                        <strong>{item.task}</strong>
+                        <span className="history-outcome-line">{formatRunOutcome(item)}</span>
+                        <small>{item.projectName} · {item.branch}</small>
+                      </span>
+
+                      <Status status={item.status} run={item} />
+
+                      <span className="history-stats-col">
+                        <div className="row-metrics-chips">
+                          <span className="row-metric-badge" title="Run duration">{duration}</span>
+                          <span className="row-metric-badge" title="Files modified in candidate">{filesCount} file{filesCount === 1 ? "" : "s"}</span>
+                          <span className="row-metric-badge" title="Number of attempts">{attemptsCount} att.</span>
+                        </div>
+                        <span className="row-time-text">{timeOfDay}<ArrowUpRight size={14} /></span>
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Compare Modal */}
+      {runA && runB && (
+        <CompareRunsModal
+          open={compareModalOpen}
+          onOpenChange={setCompareModalOpen}
+          runA={runA}
+          runB={runB}
+          onSelectRun={(id, pId) => {
+            onSelectRun(id, pId);
+            setCompareModalOpen(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function RecentRunsCard({ runs, onSelectRun }: { runs: Run[]; onSelectRun?: (runId: string, projectId: string) => void }) {
+  if (!runs.length) return null;
+  const summary = getRecentRunsSummary(runs);
+  const sample = runs.slice(0, 5);
+
+  return (
+    <section className="recent-runs-card" aria-label="Recent run outcomes">
+      <div className="recent-runs-header">
+        <div className="recent-runs-title-group">
+          <ClockCounterClockwise size={20} weight="duotone" />
+          <div>
+            <h2>What happened in the last {summary.totalRuns} run{summary.totalRuns === 1 ? "" : "s"}</h2>
+            <p className="recent-runs-subtext">{summary.summaryText}</p>
+          </div>
+        </div>
+      </div>
+      <div className="recent-runs-metrics-grid">
+        <div className="recent-metric-tile">
+          <span className="metric-label">Validation checks</span>
+          <strong className="metric-val">
+            {summary.checksTotal > 0 ? `${summary.checksPassed}/${summary.checksTotal}` : "None run"}
+          </strong>
+          <small className="metric-hint">
+            {summary.checksTotal > 0 ? `${Math.round((summary.checksPassed / summary.checksTotal) * 100)}% pass rate` : "No checks configured"}
+          </small>
+        </div>
+        <div className="recent-metric-tile">
+          <span className="metric-label">Lines changed</span>
+          <strong className="metric-val">
+            +{summary.totalAdditions} <span className="metric-diff-del">−{summary.totalDeletions}</span>
+          </strong>
+          <small className="metric-hint">{summary.totalFilesModified} file modification(s)</small>
+        </div>
+        <div className="recent-metric-tile">
+          <span className="metric-label">Review findings</span>
+          <strong className="metric-val">{summary.findingsTotal}</strong>
+          <small className="metric-hint">
+            {summary.findingsTotal === 0 ? "Clean reviews" : `${summary.findingsTotal} finding(s) reported`}
+          </small>
+        </div>
+        <div className="recent-metric-tile">
+          <span className="metric-label">Run outcomes</span>
+          <strong className="metric-val">
+            {summary.successfulRuns}/{summary.totalRuns}
+          </strong>
+          <small className="metric-hint">
+            {summary.blockedOrFailedRuns > 0 ? `${summary.blockedOrFailedRuns} blocked / failed` : "All runs ready"}
+          </small>
+        </div>
+      </div>
+      <div className="recent-runs-mini-stream">
+        <span className="mini-stream-label">Recent outcomes</span>
+        <div className="mini-stream-chips">
+          {sample.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className="mini-run-chip"
+              onClick={() => onSelectRun?.(item.id, item.projectId)}
+              title={`${item.task} — ${formatRunOutcome(item)}`}
+            >
+              <Status status={item.status} run={item} />
+              <span className="chip-task">{item.task}</span>
+              <span className="chip-outcome">{formatRunOutcome(item)}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function ConnectDialog({ open, onOpenChange, onAdd }: { open: boolean; onOpenChange: (value: boolean) => void; onAdd: (input: { path?: string; url?: string }, signal: AbortSignal) => Promise<void> }) {
@@ -150,21 +782,90 @@ function RunPanel({ run, stage: requestedStage, setStage, pending, onAction }: {
   const evidenceStages = stages.filter(item => run.phases.some(phase => phase.id === item.id));
   const stage = evidenceStages.some(item => item.id === requestedStage) ? requestedStage : evidenceStages[0]?.id || "edit";
   const phase = run.phases.find(phase => phase.id === stage) || { status: "pending", detail: "No phase evidence is available." };
-  return <section className="run-panel"><div className="run-panel-header"><div><span className="section-heading">Current attempt</span><Status status={run.status} /></div><span className="run-id">{run.id.slice(0, 8)}</span></div><h2 className="run-task">{run.task}</h2><div className="run-meta"><span><GitBranch size={14} />{run.branch}</span><span>{dateLabel(run.createdAt)}</span>{run.status === "running" && <button className="text-link" onClick={() => onAction("cancel")} disabled={pending === "cancel"}><Stop size={13} weight="fill" />Stop run</button>}</div>
-    {run.error && <ErrorMessage message={run.error} />}
+  const statusInfo = getRunStatusInfo(run);
+  return <section className="run-panel">
+    <div className="run-panel-header">
+      <div className="run-status-cluster">
+        <span className="section-heading">Current attempt</span>
+        <Status status={run.status} run={run} />
+        {statusInfo.action && (
+          <span className="status-inline-action">
+            {statusInfo.action.kind === "view_check" && (
+              <Button size="small" variant="secondary" onClick={() => setStage("validate")}>
+                <ListChecks size={14} />
+                {statusInfo.action.label}
+              </Button>
+            )}
+            {statusInfo.action.kind === "link" && (
+              <a className="inline-action-btn" href={statusInfo.action.href} target="_blank" rel="noreferrer">
+                {statusInfo.action.label}
+                <ArrowUpRight size={13} />
+              </a>
+            )}
+          </span>
+        )}
+        {run.status === "awaiting_memory" && (
+          <span className="status-inline-action">
+            <Button size="small" variant="secondary" disabled={Boolean(pending)} onClick={() => onAction("finish")}>
+              Discard
+            </Button>
+            <Button size="small" disabled={Boolean(pending)} onClick={() => {
+              const el = document.getElementById("memory-note");
+              if (el) {
+                el.focus();
+                el.scrollIntoView({ behavior: "smooth", block: "center" });
+              } else {
+                void onAction("remember", note || "Preserve candidate verification outcome");
+              }
+            }}>
+              Accept
+              <Brain size={14} />
+            </Button>
+          </span>
+        )}
+      </div>
+      <span className="run-id">{run.id.slice(0, 8)}</span>
+    </div>
+    {run.status === "blocked" && (
+      <div className="status-action-banner status-action-blocked" role="alert">
+        <div className="status-banner-content">
+          <WarningOctagon size={18} weight="bold" />
+          <div>
+            <strong>{statusInfo.label}</strong>
+            <p>{statusInfo.explanation}</p>
+          </div>
+        </div>
+        <div className="status-banner-actions">
+          {statusInfo.action?.kind === "view_check" && (
+            <Button size="small" variant="secondary" onClick={() => setStage("validate")}>
+              <ListChecks size={15} />
+              {statusInfo.action.label}
+            </Button>
+          )}
+          {statusInfo.action?.kind === "link" && (
+            <a className="inline-action-btn" href={statusInfo.action.href} target="_blank" rel="noreferrer">
+              {statusInfo.action.label}
+              <ArrowUpRight size={14} />
+            </a>
+          )}
+        </div>
+      </div>
+    )}
+    <h2 className="run-task">{run.task}</h2><div className="run-meta"><span><GitBranch size={14} />{run.branch}</span><span>{dateLabel(run.createdAt)}</span>{run.status === "running" && <button className="text-link" onClick={() => onAction("cancel")} disabled={pending === "cancel"}><Stop size={13} weight="fill" />Stop run</button>}</div>
+    {run.error && run.status !== "blocked" && <ErrorMessage message={run.error} />}
     <div className="evidence-tabs" role="tablist" aria-label="Run evidence">{evidenceStages.map((item, index) => <button role="tab" tabIndex={stage === item.id ? 0 : -1} aria-selected={stage === item.id} aria-controls={`evidence-${item.id}`} id={`tab-${item.id}`} key={item.id} onClick={() => setStage(item.id)} onKeyDown={event => { const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0; if (offset) { event.preventDefault(); const next = evidenceStages[(index + offset + evidenceStages.length) % evidenceStages.length].id; setStage(next); document.getElementById(`tab-${next}`)?.focus(); } }} className={cn(stage === item.id && "selected")}>{({ prepare: "Prepare", diagnose: "Diagnose", recall: "Context", edit: "Patch", validate: "Checks", review: "Review", remember: "Memory" })[item.id]}{item.id === "review" && run.findings.length > 0 && <span>{run.findings.length}</span>}</button>)}</div>
     <motion.div key={stage} className="evidence-content" role="tabpanel" id={`evidence-${stage}`} aria-labelledby={`tab-${stage}`} initial={reducedMotion ? false : { opacity: .72, clipPath: "inset(0 0 5px 0)" }} animate={{ opacity: 1, clipPath: "inset(0 0 0px 0)" }} transition={{ duration: reducedMotion ? 0 : .18, ease: [0.16, 1, 0.3, 1] }}>
       <div className="evidence-label"><strong>{stages.find(item => item.id === stage)?.title}</strong><span className={cn("phase-state", `phase-${phase.status}`)}>{phase.status}</span></div>
       {stage === "prepare" && <EmptyEvidence icon={<GitBranch size={27} />} text={`${phase.detail}. Dependency setup output is preserved in the activity log. Baseline commit: ${run.baseSha.slice(0, 12)}.`} />}
       {stage === "diagnose" && <><CheckComparison run={run} /><p className="diagnostic-caption">Locations and messages below are extracted from failing command output. They are observations, not a proven cause.</p>{run.baseline?.checks.length ? <CheckEvidence checks={run.baseline.checks} prefix="baseline" /> : <EmptyEvidence icon={<ListChecks size={27} />} text={phase.detail} />}</>}
       {stage === "recall" && <>{run.facts.length ? run.facts.map(fact => <FactRow key={fact.uuid} fact={fact} />) : <EmptyEvidence icon={<Brain size={27} />} text={phase.status === "done" ? "No matching project memory was found. This run starts with repository context." : phase.detail} />}</>}
-      {stage === "edit" && <>{run.diff ? <><div className="diff-heading"><span>{run.changedFiles.length} changed file(s)</span><a className="text-link" href={`/api/runs/${run.id}/patch`} download><DownloadSimple size={15} />Download patch</a></div><div className="diff-view"><pre>{run.diff.split("\n").map((line, index) => <span key={index} className={cn("diff-line", line.startsWith("+") && "diff-add", line.startsWith("-") && "diff-remove", line.startsWith("@@") && "diff-location")}>{line || " "}</span>)}</pre></div></> : <EmptyEvidence icon={<FileCode size={27} />} text={phase.status === "running" ? "Aider is preparing the patch. Its output appears in the activity log below." : "The patch will appear after Aider makes a change."} />}</>}
-      {stage === "validate" && <><CheckComparison run={run} />{run.checks.length ? <CheckEvidence checks={run.checks} prefix={`candidate-${run.attempt}`} /> : <EmptyEvidence icon={<ListChecks size={27} />} text="Candidate results appear after Aider edits. A passing baseline does not claim the candidate passed." />}</>}
-      {stage === "review" && <>{run.reviewedSha && <p className="review-sha">Reviewed commit <code>{run.reviewedSha.slice(0, 12)}</code></p>}{run.findings.map(finding => <article className="finding" key={finding.id}><div><span className="finding-severity">{finding.severity}</span><code>{finding.file}{finding.line ? `:${finding.line}` : ""}</code></div><p>{finding.body}</p></article>)}{!run.findings.length && <EmptyEvidence icon={phase.status === "done" ? <CheckCircle size={27} /> : <Code size={27} />} text={phase.status === "done" ? "Greptile returned no findings for this candidate. This is review feedback, not a guarantee of correctness." : "Greptile findings will appear here after the checks pass."} />}</>}
+      {stage === "edit" && <>{run.diff ? <><div className="diff-heading"><span>{run.changedFiles.length} changed file(s)</span><a className="text-link" href={`/api/runs/${run.id}/patch`} download><DownloadSimple size={15} />Download patch</a></div><div className="diff-view"><pre>{run.diff.split("\n").map((line, index) => <span key={index} className={cn("diff-line", line.startsWith("+") && "diff-add", line.startsWith("-") && "diff-remove", line.startsWith("@@") && "diff-location")}>{line || " "}</span>)}</pre></div></> : <EmptyEvidence icon={<FileCode size={27} />} text={phase.status === "running" ? "Autonomous Repair Subsystem (HF/Open-Weights Engine) is preparing the patch. Its output appears in the activity log below." : "The patch will appear after Autonomous Repair Subsystem (HF/Open-Weights Engine) makes a change."} />}</>}
+      {stage === "validate" && <><CheckComparison run={run} />{run.checks.length ? <CheckEvidence checks={run.checks} prefix={`candidate-${run.attempt}`} /> : <EmptyEvidence icon={<ListChecks size={27} />} text="Candidate results appear after Autonomous Repair Subsystem (HF/Open-Weights Engine) edits. A passing baseline does not claim the candidate passed." />}</>}
+      {stage === "review" && <>{run.reviewedSha && <p className="review-sha">Reviewed commit <code>{run.reviewedSha.slice(0, 12)}</code></p>}{run.findings.map(finding => <article className="finding" key={finding.id}><div><span className="finding-severity">{finding.severity}</span><code>{finding.file}{finding.line ? `:${finding.line}` : ""}</code></div><p>{finding.body}</p></article>)}{!run.findings.length && <EmptyEvidence icon={phase.status === "done" ? <CheckCircle size={27} /> : <Code size={27} />} text={phase.status === "done" ? "Static Verification & Review Gatekeeper returned no findings for this candidate. This is review feedback, not a guarantee of correctness." : "Static Verification & Review Gatekeeper findings will appear here after the checks pass."} />}</>}
       {stage === "remember" && <>{run.memoryReceipts?.length ? <div className="memory-receipts"><p>Important outcomes are saved automatically. Diagnostic history is kept separate from checked solutions.</p>{run.memoryReceipts.map(receipt => <div key={receipt.id}><span>{receipt.kind === "accepted" ? "Accepted convention" : receipt.kind === "diagnostic" ? "Diagnostic outcome" : "Checked candidate"}</span><Status status={receipt.status === "synced" ? "completed" : "blocked"}>{receipt.status === "synced" ? "Graph synchronized" : "Saved locally · sync pending"}</Status>{receipt.error && <small>{receipt.error}</small>}</div>)}</div> : <EmptyEvidence icon={<Brain size={27} />} text={phase.status === "skipped" ? "This historical run predates automatic memory. Its existing evidence is preserved." : "Run outcomes will be saved automatically, with their verification status and source commit."} />}{run.memoryNote && <div className="accepted-note"><CheckCircle size={20} /><p>{run.memoryNote}</p><small>{phase.detail}</small></div>}</>}
     </motion.div>
-    {run.status === "awaiting_fix" && <div className="run-action-bar"><p>{run.findings.length} finding(s) to inspect. {run.attempt >= run.settings.maxAttempts ? "The attempt limit has been reached." : "Send them to Aider for another attempt."}</p><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish with findings</Button><Button size="small" disabled={Boolean(pending) || run.attempt >= run.settings.maxAttempts} onClick={() => onAction("fix")}>Repair findings<ArrowRight size={15} /></Button></div></div>}
-    {run.status === "awaiting_memory" && <div className="remember-form"><label htmlFor="memory-note">Add an accepted convention</label><p>The outcome is already saved. Add a specific lesson if you want it treated as an approved project convention.</p><textarea id="memory-note" rows={3} maxLength={6000} value={note} onChange={event => setNote(event.target.value)} placeholder="For this project, preserve… Its commit and check results will be attached." /><div><Button variant="ghost" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish run</Button><Button size="small" disabled={!note.trim() || Boolean(pending)} onClick={() => onAction("remember", note)}>Accept convention<Brain size={16} /></Button></div></div>}
+    {run.status === "awaiting_fix" && <div className="run-action-bar"><p>{run.findings.length} finding(s) to inspect. {run.attempt >= run.settings.maxAttempts ? "The attempt limit has been reached." : "Send them to Autonomous Repair Subsystem (HF/Open-Weights Engine) for another attempt."}</p><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish with findings</Button><Button size="small" disabled={Boolean(pending) || run.attempt >= run.settings.maxAttempts} onClick={() => onAction("fix")}>Repair findings<ArrowRight size={15} /></Button></div></div>}
+    {run.status === "awaiting_memory" && <div className="remember-form"><label htmlFor="memory-note">Add an accepted convention</label><p>The outcome is already saved. Add a specific lesson if you want it treated as an approved project convention, or discard to finish without one.</p><textarea id="memory-note" rows={3} maxLength={6000} value={note} onChange={event => setNote(event.target.value)} placeholder="For this project, preserve… Its commit and check results will be attached." /><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Discard</Button><Button size="small" disabled={!note.trim() || Boolean(pending)} onClick={() => onAction("remember", note)}>Accept convention<Brain size={16} /></Button></div></div>}
     {run.worktree && <div className="worktree-path"><span>Worktree</span><code>{run.worktree}</code><button className="icon-button" aria-label="Copy worktree path" onClick={async () => { await navigator.clipboard.writeText(run.worktree); setCopied(true); setTimeout(() => setCopied(false), 1800); }}>{copied ? <Check size={15} /> : <Copy size={15} />}</button></div>}
     <details className="activity-log"><summary><TerminalWindow size={16} />Activity log<span>{run.events.length} events</span></summary><div>{run.events.map((event, index) => <div className="log-line" key={index}><time>{new Date(event.at).toLocaleTimeString()}</time><pre>{event.message}</pre></div>)}</div></details>
   </section>;
@@ -179,9 +880,9 @@ function CheckComparison({ run }: { run: Run }) {
   return <section className="check-comparison" aria-label="Baseline and candidate comparison">
     <h3>Before and after repair</h3>
     <p>{!baseline.completedAt ? "Baseline incomplete. Results below show only commands captured so far." : failures.length ? `${failures.length} of ${baseline.checks.length} baseline command(s) did not pass.` : "All baseline checks passed. No failing baseline was observed; this task can still add a feature or refactor."}</p>
-    <div className="comparison-table-wrap"><table><caption className="sr-only">Configured command outcomes before Aider edits and in candidate attempt {run.attempt}</caption><thead><tr><th scope="col">Evidence</th><th scope="col">Before repair</th><th scope="col">Candidate{run.attempt ? ` · ${run.attempt}` : ""}</th></tr></thead><tbody>
+    <div className="comparison-table-wrap"><table><caption className="sr-only">Configured command outcomes before Autonomous Repair Subsystem (HF/Open-Weights Engine) edits and in candidate attempt {run.attempt}</caption><thead><tr><th scope="col">Evidence</th><th scope="col">Before repair</th><th scope="col">Candidate{run.attempt ? ` · ${run.attempt}` : ""}</th></tr></thead><tbody>
       {baseline.plan.map((command, index) => <tr key={index}><th scope="row"><span>Check {index + 1}</span><code>{command.command} {command.args.join(" ")}</code></th><td className={baseline.checks[index] ? checkPassed(baseline.checks[index]) ? "check-pass" : "check-fail" : ""}>{baseline.checks[index] ? checkLabel(baseline.checks[index]) : "Not run"}</td><td className={run.checks[index] ? checkPassed(run.checks[index]) ? "check-pass" : "check-fail" : ""}>{run.checks[index] ? checkLabel(run.checks[index]) : "Not run"}</td></tr>)}
-      <tr><th scope="row">Greptile review</th><td>Not run on baseline</td><td>{reviewed ? `${run.findings.length} finding(s) · ${run.reviewedSha.slice(0, 8)}` : review?.status === "running" ? "Review in progress" : review?.status === "failed" ? "Review incomplete" : "Not yet run"}</td></tr>
+      <tr><th scope="row">Static Verification & Review Gatekeeper</th><td>Not run on baseline</td><td>{reviewed ? `${run.findings.length} finding(s) · ${run.reviewedSha.slice(0, 8)}` : review?.status === "running" ? "Review in progress" : review?.status === "failed" ? "Review incomplete" : "Not yet run"}</td></tr>
     </tbody></table></div>
     <small>Base <code>{run.baseSha.slice(0, 12)}</code> · Same configured commands and runtime selection. Results apply to these checks; no root cause is inferred.</small>
   </section>;
@@ -203,44 +904,741 @@ function JournalStatus({ onError }: { onError: (message: string) => void }) {
   const [journal, setJournal] = useState<{ saved: number; pending: number; records: (MemoryReceipt & { runId: string; projectId: string })[] } | null>(null);
   const [syncing, setSyncing] = useState(false);
   useEffect(() => { let mounted = true; const load = () => { void api<NonNullable<typeof journal>>("memory/journal").then(value => { if (mounted) setJournal(value); }).catch(error => { if (mounted) onError(error.message); }); }; load(); const timer = setInterval(load, 8000); return () => { mounted = false; clearInterval(timer); }; }, [onError]);
-  return <section className="journal-panel" aria-label="Automatic memory retention"><div><Brain size={22} /><h2>Important details are retained automatically.</h2></div><p>Every finished, blocked, or stopped run is written to a local evidence journal. Graphiti synchronization retries in the background; diagnostic failures are kept separate from checked solutions.</p>
-    {journal ? <><div className="journal-status-line"><span>{journal.saved} local record(s)</span><Status status={journal.pending ? "blocked" : "completed"}>{journal.pending ? `${journal.pending} awaiting graph sync` : "No pending synchronization"}</Status><Button variant="secondary" size="small" disabled={syncing || !journal.pending} onClick={async () => { setSyncing(true); try { setJournal(await api("memory/sync", {})); } catch (error) { onError((error as Error).message); } finally { setSyncing(false); } }}><ArrowClockwise className={syncing ? "rotating" : ""} size={15} />{syncing ? "Synchronizing…" : "Retry graph sync"}</Button></div>{journal.pending > 0 && <details className="setup-notes"><summary>Pending synchronization details</summary>{journal.records.filter(record => record.status === "pending").map(record => <p key={record.id}><code>{record.runId.slice(0, 8)}</code> · {record.error || "Waiting for synchronization"}{record.attempts >= 8 ? " Automatic retries paused; retry manually after resolving the issue." : ""}</p>)}</details>}</> : <p role="status">Reading local memory journal…</p>}
-  </section>;
+  return (
+    <details className="technical-details-toggle" aria-label="Technical details & background synchronization">
+      <summary className="technical-details-summary">
+        <div className="tech-summary-left">
+          <GearSix size={14} />
+          <span>Technical details & background synchronization</span>
+        </div>
+        <div className="tech-summary-right">
+          {journal ? (
+            <span className={cn("tech-sync-badge", journal.pending > 0 ? "tech-sync-pending" : "tech-sync-ok")}>
+              {journal.pending > 0 ? `${journal.pending} awaiting graph sync` : "Synchronized"}
+            </span>
+          ) : (
+            <span className="tech-sync-badge">Checking…</span>
+          )}
+        </div>
+      </summary>
+      <div className="technical-details-body">
+        <p>Every finished, blocked, or stopped run is written to a local evidence journal. Graphiti synchronization retries in the background; diagnostic failures are kept separate from checked solutions.</p>
+        {journal ? (
+          <>
+            <div className="journal-status-line">
+              <span>{journal.saved} local record(s)</span>
+              <Status status={journal.pending ? "blocked" : "completed"}>
+                {journal.pending ? `${journal.pending} awaiting graph sync` : "No pending synchronization"}
+              </Status>
+              <Button
+                variant="secondary"
+                size="small"
+                disabled={syncing || !journal.pending}
+                onClick={async () => {
+                  setSyncing(true);
+                  try {
+                    setJournal(await api("memory/sync", {}));
+                  } catch (error) {
+                    onError((error as Error).message);
+                  } finally {
+                    setSyncing(false);
+                  }
+                }}
+              >
+                <ArrowClockwise className={syncing ? "rotating" : ""} size={15} />
+                {syncing ? "Synchronizing…" : "Retry graph sync"}
+              </Button>
+            </div>
+            {journal.pending > 0 && (
+              <details className="setup-notes">
+                <summary>Pending synchronization details</summary>
+                {journal.records.filter(record => record.status === "pending").map(record => (
+                  <p key={record.id}>
+                    <code>{record.runId.slice(0, 8)}</code> · {record.error || "Waiting for synchronization"}
+                    {record.attempts >= 8 ? " Automatic retries paused; retry manually after resolving the issue." : ""}
+                  </p>
+                ))}
+              </details>
+            )}
+          </>
+        ) : (
+          <p role="status">Reading local memory journal…</p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function ProjectOverviewCard({
+  overview,
+  loading,
+  onAsk,
+}: {
+  overview: ProjectOverview | null;
+  loading: boolean;
+  onAsk: (question: string) => void;
+}) {
+  if (loading) {
+    return (
+      <div className="table-empty">
+        <Brain size={34} className="rotating" />
+        <h2>Reading project overview…</h2>
+        <p>Inspecting repository README, configured checks, and historical conventions.</p>
+      </div>
+    );
+  }
+
+  if (!overview) {
+    return (
+      <div className="table-empty">
+        <Brain size={34} />
+        <h2>A useful question is a good start.</h2>
+        <p>Search by meaning. Recalled facts include their source episode identifiers and validity information.</p>
+      </div>
+    );
+  }
+
+  const scriptEntries = overview.detected.scripts ? Object.entries(overview.detected.scripts) : [];
+
+  return (
+    <div className="project-overview-card" aria-label="Project context overview">
+      <div className="overview-header">
+        <div>
+          <h2>Project context overview</h2>
+          <p>Context anchored to repository state and recorded evidence before searching memory.</p>
+        </div>
+      </div>
+
+      <div className="overview-suggested-section">
+        <div className="overview-suggested-title">
+          <span>Suggested questions to start recall</span>
+          <small>Click to populate search and query memory immediately</small>
+        </div>
+        <div className="suggested-q-list">
+          {overview.suggestedQuestions.map((q) => (
+            <button
+              key={q}
+              type="button"
+              className="suggested-q-btn"
+              onClick={() => onAsk(q)}
+            >
+              <span>&ldquo;{q}&rdquo;</span>
+              <ArrowRight size={14} />
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="overview-sections-grid">
+        {/* Section 1: Accepted by you */}
+        <div className="overview-section">
+          <div className="overview-section-header">
+            <span className="source-badge source-accepted">{overview.acceptedConventions.sourceLabel}</span>
+            <h3>Recorded conventions ({overview.acceptedConventions.count})</h3>
+          </div>
+          {overview.acceptedConventions.count > 0 ? (
+            <div className="conventions-list">
+              {overview.acceptedConventions.conventions.map((c) => (
+                <div key={c.id} className="convention-item">
+                  <p>{c.note}</p>
+                  <div className="convention-meta">
+                    {c.commitSha && <code>commit {c.commitSha.slice(0, 8)}</code>}
+                    <span>{dateLabel(c.createdAt)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="overview-empty-note">
+              No conventions accepted yet. When you complete runs and accept conventions, they appear here as verified team conventions.
+            </p>
+          )}
+        </div>
+
+        {/* Section 2: Detected from repo */}
+        <div className="overview-section">
+          <div className="overview-section-header">
+            <span className="source-badge source-detected">{overview.detected.sourceLabel}</span>
+            <h3>Verified repository facts</h3>
+          </div>
+          <div className="detected-facts-grid">
+            <div className="fact-item">
+              <span className="fact-item-label">Language</span>
+              <strong className="fact-item-val">{overview.detected.language}</strong>
+            </div>
+            <div className="fact-item">
+              <span className="fact-item-label">Toolchain</span>
+              <strong className="fact-item-val">{overview.detected.toolchain}</strong>
+            </div>
+            <div className="fact-item fact-item-full">
+              <span className="fact-item-label">Validation Command</span>
+              <code>{overview.detected.testCommand}</code>
+            </div>
+            {overview.detected.setupCommand && (
+              <div className="fact-item fact-item-full">
+                <span className="fact-item-label">Setup Command</span>
+                <code>{overview.detected.setupCommand}</code>
+              </div>
+            )}
+            {scriptEntries.length > 0 && (
+              <div className="fact-item fact-item-full">
+                <span className="fact-item-label">Package Scripts ({scriptEntries.length})</span>
+                <div className="scripts-chip-container">
+                  {scriptEntries.slice(0, 8).map(([name, cmd]) => (
+                    <div key={name} className="script-chip" title={`${name}: ${cmd}`}>
+                      <span className="script-name">{name}</span>
+                      <code className="script-cmd">{cmd}</code>
+                    </div>
+                  ))}
+                  {scriptEntries.length > 8 && (
+                    <span className="script-chip-more">+{scriptEntries.length - 8} more</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Section 3: From README */}
+        <div className="overview-section overview-section-full">
+          <div className="overview-section-header">
+            <span className="source-badge source-readme">{overview.readme.sourceLabel}</span>
+            <div className="header-with-tag">
+              <h3>Documentation context</h3>
+              <span className="commit-tag">Read from commit {overview.readme.commitSha}</span>
+            </div>
+          </div>
+          <div className="readme-caution">
+            <WarningCircle size={15} />
+            <span>Unverified documentation · Repository documentation may be stale or drift from implementation.</span>
+          </div>
+          {overview.readme.present ? (
+            <div className="readme-excerpt-container">
+              <pre className="readme-excerpt">{overview.readme.excerpt}</pre>
+            </div>
+          ) : (
+            <p className="overview-empty-note">No README file detected in repository root.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MemoryTimelineCard({
+  item,
+  onPin,
+  onEdit,
+  onDelete,
+}: {
+  item: MemoryTimelineItem;
+  onPin: (id: string, pinned: boolean) => void;
+  onEdit: (item: MemoryTimelineItem) => void;
+  onDelete: (item: MemoryTimelineItem) => void;
+}) {
+  return (
+    <article className={cn("timeline-card", item.pinned && "timeline-card-pinned")}>
+      <div className="timeline-card-header">
+        <div className="timeline-header-badges">
+          <span className={cn("source-badge", item.kind === "accepted" ? "source-accepted" : "source-detected")}>
+            {item.kind === "accepted" ? "Accepted by you" : "Verified outcome"}
+          </span>
+          {item.pinned && (
+            <span className="pinned-badge">
+              <PushPin size={12} weight="fill" /> Pinned
+            </span>
+          )}
+          <span className="timeline-date">{dateLabel(item.when)}</span>
+        </div>
+        <div className="timeline-card-actions">
+          <button
+            type="button"
+            className={cn("icon-button", item.pinned && "icon-button-active")}
+            aria-label={item.pinned ? "Unpin memory" : "Pin memory to top"}
+            title={item.pinned ? "Unpin memory" : "Pin memory to top"}
+            onClick={() => onPin(item.id, !item.pinned)}
+          >
+            <PushPin size={16} weight={item.pinned ? "fill" : "regular"} />
+          </button>
+          {item.kind === "accepted" && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Edit convention note"
+              title="Edit convention note"
+              onClick={() => onEdit(item)}
+            >
+              <PencilSimple size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button icon-button-danger"
+            aria-label="Delete this memory"
+            title="Delete this memory"
+            onClick={() => onDelete(item)}
+          >
+            <Trash size={16} />
+          </button>
+        </div>
+      </div>
+
+      <div className="timeline-card-body">
+        <p className="timeline-what">{item.what}</p>
+      </div>
+
+      <div className="timeline-card-footer">
+        <div className="timeline-run-info" title={`Produced in task: "${item.runTask}"`}>
+          <GitBranch size={14} />
+          <span>
+            Run <code>{item.runId.slice(0, 8)}</code> · {item.runTask}
+          </span>
+        </div>
+
+        <div className="timeline-meta-chips">
+          {item.syncStatus === "synced" ? (
+            <span className="sync-chip sync-chip-synced" title="Synchronized to Graphiti memory graph">
+              <CheckCircle size={13} weight="fill" /> Synced
+            </span>
+          ) : (
+            <span className="sync-chip sync-chip-pending" title={item.syncError || "Saved locally; awaiting background graph synchronization"}>
+              <ClockCounterClockwise size={13} /> Awaiting sync
+            </span>
+          )}
+
+          {item.usedInLaterRunsCount > 0 ? (
+            <span
+              className="used-chip used-chip-active"
+              title={`Recalled and used in ${item.usedInLaterRunsCount} subsequent run(s): ${item.usedInRunIds.map(id => id.slice(0, 8)).join(", ")}`}
+            >
+              <ArrowUpRight size={13} weight="bold" /> Used in {item.usedInLaterRunsCount} later run{item.usedInLaterRunsCount === 1 ? "" : "s"}
+            </span>
+          ) : (
+            <span className="used-chip used-chip-inactive">
+              Not yet reused in later runs
+            </span>
+          )}
+        </div>
+      </div>
+    </article>
+  );
 }
 
 function MemoryView({ project, onConnect, onError }: { project?: Project; onConnect: () => void; onError: (error: string) => void }) {
-  const [query, setQuery] = useState(""); const [facts, setFacts] = useState<Fact[] | null>(null); const [pending, setPending] = useState(false); const [deleting, setDeleting] = useState<Fact | null>(null);
+  const [query, setQuery] = useState("");
+  const [facts, setFacts] = useState<Fact[] | null>(null);
+  const [pending, setPending] = useState(false);
+  const [deleting, setDeleting] = useState<Fact | null>(null);
   const [scope, setScope] = useState<"verified" | "diagnostics">("verified");
+
+  const [timeline, setTimeline] = useState<MemoryTimelineItem[] | null>(null);
+  const [stats, setStats] = useState({ total: 0, accepted: 0, outcomes: 0, synced: 0, pending: 0 });
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [filter, setFilter] = useState<"all" | "accepted" | "outcome">("all");
+  const [showOverview, setShowOverview] = useState(false);
+
+  const [editingItem, setEditingItem] = useState<MemoryTimelineItem | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deletingItem, setDeletingItem] = useState<MemoryTimelineItem | null>(null);
+
+  const [overview, setOverview] = useState<ProjectOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
   const search = useRef<AbortController | null>(null);
   const context = useRef("");
   context.current = `${project?.id || ""}:${scope}`;
+
+  const loadTimeline = useCallback(() => {
+    if (!project?.id) {
+      setTimeline(null);
+      setTimelineLoading(false);
+      return;
+    }
+    setTimelineLoading(true);
+    api<MemoryTimelineResult>(`projects/${project.id}/memory/timeline`)
+      .then(res => {
+        setTimeline(res.timeline);
+        setStats(res.stats);
+        setTimelineLoading(false);
+      })
+      .catch(err => {
+        setTimelineLoading(false);
+        onError((err as Error).message);
+      });
+  }, [project?.id, onError]);
+
+  const loadOverview = useCallback(() => {
+    if (!project?.id) {
+      setOverview(null);
+      setOverviewLoading(false);
+      return;
+    }
+    setOverviewLoading(true);
+    api<ProjectOverview>(`projects/${project.id}/overview`)
+      .then(data => {
+        setOverview(data);
+        setOverviewLoading(false);
+      })
+      .catch(error => {
+        setOverviewLoading(false);
+        onError((error as Error).message);
+      });
+  }, [project?.id, onError]);
+
   useEffect(() => {
     search.current?.abort(); search.current = null;
     setFacts(null); setQuery(""); setPending(false); setDeleting(null);
+    setEditingItem(null); setDeletingItem(null);
+    loadTimeline();
+    loadOverview();
     return () => { search.current?.abort(); search.current = null; };
-  }, [project?.id]);
-  async function recall(event: FormEvent) {
-    event.preventDefault(); if (!project || pending) return;
+  }, [project?.id, loadTimeline, loadOverview]);
+
+  const handlePin = useCallback(async (id: string, pinned: boolean) => {
+    if (!project?.id) return;
+    setTimeline(curr => {
+      if (!curr) return null;
+      const updated = curr.map(item => item.id === id ? { ...item, pinned } : item);
+      return updated.sort((a, b) => {
+        if (a.pinned && !b.pinned) return -1;
+        if (!a.pinned && b.pinned) return 1;
+        return new Date(b.when).getTime() - new Date(a.when).getTime();
+      });
+    });
+    try {
+      await api(`projects/${project.id}/memory/pin`, { id, pinned });
+    } catch (err) {
+      onError((err as Error).message);
+      loadTimeline();
+    }
+  }, [project?.id, onError, loadTimeline]);
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!project?.id || !editingItem || !editingText.trim()) return;
+    setSavingEdit(true);
+    try {
+      await api(`projects/${project.id}/memory/edit`, { id: editingItem.id, note: editingText.trim() });
+      setTimeline(curr => curr ? curr.map(item => item.id === editingItem.id ? { ...item, what: editingText.trim() } : item) : null);
+      setEditingItem(null);
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setSavingEdit(false);
+    }
+  }, [project?.id, editingItem, editingText, onError]);
+
+  const handleDeleteTimelineItem = useCallback(async () => {
+    if (!project?.id || !deletingItem) return;
+    setPending(true);
+    try {
+      await api("memory/delete", { projectId: project.id, uuid: deletingItem.id });
+      setTimeline(curr => curr ? curr.filter(item => item.id !== deletingItem.id) : null);
+      setStats(curr => ({
+        ...curr,
+        total: Math.max(0, curr.total - 1),
+        accepted: deletingItem.kind === "accepted" ? Math.max(0, curr.accepted - 1) : curr.accepted,
+        outcomes: deletingItem.kind === "outcome" ? Math.max(0, curr.outcomes - 1) : curr.outcomes,
+      }));
+      setDeletingItem(null);
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }, [project?.id, deletingItem, onError]);
+
+  const executeRecall = useCallback(async (searchQuery: string) => {
+    if (!project || pending || !searchQuery.trim()) return;
     const controller = new AbortController(); const requestedContext = context.current;
     search.current = controller; setPending(true);
     try {
-      const result = await api<{ facts: Fact[] }>("memory", { projectId: project.id, query, scope }, controller.signal);
+      const result = await api<{ facts: Fact[] }>("memory", { projectId: project.id, query: searchQuery.trim(), scope }, controller.signal);
       if (!controller.signal.aborted && requestedContext === context.current) setFacts(result.facts);
     } catch (error) {
       if (!controller.signal.aborted && requestedContext === context.current) onError((error as Error).message);
     } finally {
       if (search.current === controller) { search.current = null; setPending(false); }
     }
+  }, [project, pending, scope, onError]);
+
+  async function recall(event: FormEvent) {
+    event.preventDefault();
+    await executeRecall(query);
   }
-  return <><div className="page-title"><div><h1>Knowledge worth keeping.</h1><p>Search what Graphiti remembers about {project ? project.name : "your project"}.</p></div><Brain className="title-icon" size={33} weight="duotone" /></div>
-    <JournalStatus onError={onError} />
-    {!project ? <div className="table-empty"><Brain size={35} /><h2>Memory starts with a project.</h2><p>Each repository has its own context, sources, and accepted lessons.</p><Button onClick={onConnect}><Plus size={16} />Connect repository</Button></div> : <>
-      <Field label="Memory collection"><select value={scope} disabled={pending} onChange={event => { setScope(event.target.value as typeof scope); setFacts(null); }}><option value="verified">Checked outcomes & accepted conventions</option><option value="diagnostics">Diagnostic history · not verified solutions</option></select></Field>
-      <form className="memory-search" onSubmit={recall}><MagnifyingGlass size={20} /><label htmlFor="memory-query" className="sr-only">Search project memory</label><input id="memory-query" value={query} disabled={pending} onChange={event => setQuery(event.target.value)} placeholder="Ask about a convention, an earlier fix, or an architectural decision…" required maxLength={2000} /><Button disabled={pending || !query.trim()}>{pending ? "Searching…" : "Recall"}<ArrowRight size={16} /></Button></form>
-      <div className="memory-scope"><FolderSimple size={15} />{project.name}<span>Repository-scoped · Graphiti</span></div><div className="memory-results">{facts === null ? <div className="table-empty"><Brain size={34} /><h2>A useful question is a good start.</h2><p>Search by meaning. Recalled facts include their source episode identifiers and validity information.</p></div> : facts.length ? <><div className="results-count">{facts.length} relevant fact(s)</div>{facts.map(fact => <FactRow key={fact.uuid} fact={fact} onDelete={() => setDeleting(fact)} />)}</> : <div className="table-empty"><MagnifyingGlass size={30} /><h2>No matching memory.</h2><p>Try a different question, or record accepted knowledge after a coding run.</p></div>}</div>
-    </>}
-    <Modal open={Boolean(deleting)} onOpenChange={open => { if (!open) setDeleting(null); }} title="Forget this fact?" description="This deletes the Graphiti fact. Source episodes and the local evidence journal remain; this is not a complete data-erasure operation."><p className="delete-preview">{deleting?.fact}</p><div className="modal-actions"><Button variant="secondary" onClick={() => setDeleting(null)}>Keep fact</Button><Button variant="danger" disabled={pending} onClick={async () => { if (!deleting || !project) return; setPending(true); try { await api("memory/delete", { projectId: project.id, uuid: deleting.uuid }); setFacts(current => current?.filter(fact => fact.uuid !== deleting.uuid) || []); setDeleting(null); } catch (error) { onError((error as Error).message); } finally { setPending(false); } }}>{pending ? "Removing…" : "Forget fact"}<Trash size={16} /></Button></div></Modal>
-  </>;
+
+  function handleAskSuggested(suggestedQ: string) {
+    setQuery(suggestedQ);
+    void executeRecall(suggestedQ);
+  }
+
+  const filteredItems = (timeline || []).filter(item => {
+    if (filter === "accepted") return item.kind === "accepted";
+    if (filter === "outcome") return item.kind === "outcome";
+    return true;
+  });
+
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <h1>Knowledge worth keeping.</h1>
+          <p>Timeline of what was learned and verified across runs in {project ? project.name : "your project"}.</p>
+        </div>
+        <Brain className="title-icon" size={33} weight="duotone" />
+      </div>
+
+      <JournalStatus onError={onError} />
+
+      {!project ? (
+        <div className="table-empty">
+          <Brain size={35} />
+          <h2>Memory starts with a project.</h2>
+          <p>Each repository has its own context, sources, and accepted lessons.</p>
+          <Button onClick={onConnect}><Plus size={16} />Connect repository</Button>
+        </div>
+      ) : (
+        <>
+          <Field label="Memory collection">
+            <select value={scope} disabled={pending} onChange={event => { setScope(event.target.value as typeof scope); setFacts(null); }}>
+              <option value="verified">Checked outcomes & accepted conventions</option>
+              <option value="diagnostics">Diagnostic history · not verified solutions</option>
+            </select>
+          </Field>
+
+          <form className="memory-search" onSubmit={recall}>
+            <MagnifyingGlass size={20} />
+            <label htmlFor="memory-query" className="sr-only">Search project memory</label>
+            <input
+              id="memory-query"
+              value={query}
+              disabled={pending}
+              onChange={event => setQuery(event.target.value)}
+              placeholder="Ask about a convention, an earlier fix, or an architectural decision…"
+              required
+              maxLength={2000}
+            />
+            <Button disabled={pending || !query.trim()}>
+              {pending ? "Searching…" : "Recall"}
+              <ArrowRight size={16} />
+            </Button>
+          </form>
+
+          <div className="memory-scope">
+            <FolderSimple size={15} />
+            {project.name}
+            <span>Repository-scoped · Temporal Context & Memory Graph Bridge</span>
+          </div>
+
+          <div className="memory-results">
+            {facts === null ? (
+              <div className="timeline-view-wrapper">
+                <div className="timeline-toolbar">
+                  <div className="timeline-filter-pills" role="tablist" aria-label="Filter timeline by memory type">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filter === "all"}
+                      className={cn("pill-btn", filter === "all" && "pill-btn-active")}
+                      onClick={() => setFilter("all")}
+                    >
+                      All learned items ({stats.total})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filter === "accepted"}
+                      className={cn("pill-btn", filter === "accepted" && "pill-btn-active")}
+                      onClick={() => setFilter("accepted")}
+                    >
+                      Accepted conventions ({stats.accepted})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filter === "outcome"}
+                      className={cn("pill-btn", filter === "outcome" && "pill-btn-active")}
+                      onClick={() => setFilter("outcome")}
+                    >
+                      Verified outcomes ({stats.outcomes})
+                    </button>
+                  </div>
+
+                  <Button
+                    variant="ghost"
+                    size="small"
+                    onClick={() => setShowOverview(s => !s)}
+                  >
+                    <FolderSimple size={14} />
+                    {showOverview ? "Hide project context" : "Show project context"}
+                  </Button>
+                </div>
+
+                {showOverview && (
+                  <div className="timeline-overview-embed">
+                    <ProjectOverviewCard
+                      overview={overview}
+                      loading={overviewLoading}
+                      onAsk={handleAskSuggested}
+                    />
+                  </div>
+                )}
+
+                {timelineLoading ? (
+                  <div className="table-empty">
+                    <Brain size={34} className="rotating" />
+                    <h2>Reading memory timeline…</h2>
+                    <p>Aggregating accepted conventions, verified fixes, and cross-run evidence.</p>
+                  </div>
+                ) : filteredItems.length === 0 ? (
+                  <div className="table-empty">
+                    <Brain size={34} />
+                    <h2>{filter === "all" ? "No memories recorded yet." : `No ${filter === "accepted" ? "accepted conventions" : "verified outcomes"} recorded yet.`}</h2>
+                    <p>
+                      {filter === "all"
+                        ? "As you complete coding runs and accept conventions or verify fixes, your project memory timeline will record what was learned, track sync status, and show when later runs reuse it."
+                        : `No items found matching the selected "${filter === "accepted" ? "Accepted conventions" : "Verified outcomes"}" filter.`}
+                    </p>
+                    {overview && !showOverview && (
+                      <Button variant="secondary" size="small" onClick={() => setShowOverview(true)}>
+                        <FolderSimple size={14} /> View project context & suggested questions
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="timeline-cards-list">
+                    {filteredItems.map(item => (
+                      <MemoryTimelineCard
+                        key={item.id}
+                        item={item}
+                        onPin={handlePin}
+                        onEdit={it => {
+                          setEditingItem(it);
+                          setEditingText(it.what);
+                        }}
+                        onDelete={it => setDeletingItem(it)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : facts.length ? (
+              <>
+                <div className="results-count-bar">
+                  <span className="results-count">{facts.length} relevant fact(s) for &ldquo;{query}&rdquo;</span>
+                  <Button
+                    variant="ghost"
+                    size="small"
+                    onClick={() => {
+                      setFacts(null);
+                      setQuery("");
+                    }}
+                  >
+                    Return to memory timeline
+                  </Button>
+                </div>
+                {facts.map(fact => (
+                  <FactRow key={fact.uuid} fact={fact} onDelete={() => setDeleting(fact)} />
+                ))}
+              </>
+            ) : (
+              <div className="table-empty">
+                <MagnifyingGlass size={30} />
+                <h2>No matching memory for &ldquo;{query}&rdquo;</h2>
+                <p>Try a different question, or return to the memory timeline.</p>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  onClick={() => {
+                    setFacts(null);
+                    setQuery("");
+                  }}
+                >
+                  Return to memory timeline
+                </Button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Edit Convention Modal */}
+      <Modal
+        open={Boolean(editingItem)}
+        onOpenChange={open => { if (!open) setEditingItem(null); }}
+        title="Edit accepted convention"
+        description="Update the recorded note in project memory. Later runs will recall this revised convention."
+      >
+        <div className="field">
+          <label htmlFor="edit-convention-note">Convention note</label>
+          <textarea
+            id="edit-convention-note"
+            rows={4}
+            value={editingText}
+            onChange={e => setEditingText(e.target.value)}
+            disabled={savingEdit}
+            required
+          />
+        </div>
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setEditingItem(null)}>Cancel</Button>
+          <Button disabled={savingEdit || !editingText.trim()} onClick={handleSaveEdit}>
+            {savingEdit ? "Saving…" : "Save convention"}
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Delete Memory Modal */}
+      <Modal
+        open={Boolean(deletingItem)}
+        onOpenChange={open => { if (!open) setDeletingItem(null); }}
+        title="Remove memory from timeline?"
+        description="Trust control: removes this fact from project memory so it will not influence future coding runs."
+      >
+        <p className="delete-preview">{deletingItem?.what}</p>
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setDeletingItem(null)}>Keep memory</Button>
+          <Button variant="danger" disabled={pending} onClick={handleDeleteTimelineItem}>
+            {pending ? "Removing…" : "Remove memory"}
+            <Trash size={16} />
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Delete Fact Modal (from search results) */}
+      <Modal
+        open={Boolean(deleting)}
+        onOpenChange={open => { if (!open) setDeleting(null); }}
+        title="Forget this fact?"
+        description="This deletes the Temporal Context & Memory Graph Bridge fact. Source episodes and the local evidence journal remain; this is not a complete data-erasure operation."
+      >
+        <p className="delete-preview">{deleting?.fact}</p>
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setDeleting(null)}>Keep fact</Button>
+          <Button
+            variant="danger"
+            disabled={pending}
+            onClick={async () => {
+              if (!deleting || !project) return;
+              setPending(true);
+              try {
+                await api("memory/delete", { projectId: project.id, uuid: deleting.uuid });
+                setFacts(current => current?.filter(fact => fact.uuid !== deleting.uuid) || []);
+                setDeleting(null);
+                loadTimeline();
+              } catch (error) {
+                onError((error as Error).message);
+              } finally {
+                setPending(false);
+              }
+            }}
+          >
+            {pending ? "Removing…" : "Forget fact"}
+            <Trash size={16} />
+          </Button>
+        </div>
+      </Modal>
+    </>
+  );
 }
 
 interface EngineAttributionData {
@@ -284,19 +1682,19 @@ function EnginesView({ settings, engines, checking, onCheck, onSave, onError }: 
   function update<K extends keyof Settings>(key: K, value: Settings[K]) { setForm(current => ({ ...current, [key]: value })); setSaved(false); }
 
   return <><div className="page-title"><div><h1>Three engines. One workflow.</h1><p>Your existing tools do the work. AutomateCLI coordinates handoffs and tracks evidence.</p></div><Button variant="secondary" onClick={onCheck} disabled={checking}><ArrowClockwise className={checking ? "rotating" : ""} size={17} />{checking ? "Checking…" : "Check connections"}</Button></div>
-    <div className="engine-status-list">{[ { id: "aider", name: "Aider", role: "Code editing & repair", icon: Code }, { id: "greptile", name: "Greptile", role: "Hosted code review", icon: ListChecks }, { id: "graphiti", name: "Graphiti", role: "Persistent project memory", icon: Brain } ].map(item => {
+    <div className="engine-status-list">{[ { id: "aider", name: "Autonomous Repair Subsystem (HF/Open-Weights Engine)", role: "Code editing & repair", icon: Code }, { id: "greptile", name: "Static Verification & Review Gatekeeper", role: "Hosted code review", icon: ListChecks }, { id: "graphiti", name: "Temporal Context & Memory Graph Bridge", role: "Persistent project memory", icon: Brain } ].map(item => {
       const status = engines.find(engine => engine.id === item.id); const Icon = item.icon;
       return <div className="engine-status-row" key={item.id}><div className="engine-symbol"><Icon size={23} /></div><div><strong>{item.name}</strong><span>{item.role}</span></div><Status status={status?.ready ? "completed" : status ? "blocked" : "pending"}>{status?.ready ? "Available" : status ? "Needs attention" : "Not checked"}</Status>{status && <p>{status.detail}</p>}</div>;
     })}</div>
     <div className="settings-grid"><form className="settings-form" onSubmit={async event => { event.preventDefault(); setSaving(true); setSaved(false); try { const parsed = JSON.parse(commands); await onSave({ ...form, aider: parsed.aider, greptile: parsed.greptile, python: parsed.python }); setSaved(true); } catch (error) { onError((error as Error).message); } finally { setSaving(false); } }}>
       <section><h2>Engine adapters & registry</h2><p>Select which registered engine adapter coordinates each workflow phase.</p>
         <div className="form-grid">
-          <Field label="Repair adapter" hint="Executes repair and code edits"><select value={form.engineRegistry?.repair || "aider"} onChange={e => update("engineRegistry", { ...form.engineRegistry, repair: e.target.value })}>{(attributionData?.registered.repair || ["aider"]).map(id => <option key={id} value={id}>{id}</option>)}</select></Field>
-          <Field label="Review adapter" hint="Performs structured code review"><select value={form.engineRegistry?.review || "greptile"} onChange={e => update("engineRegistry", { ...form.engineRegistry, review: e.target.value })}>{(attributionData?.registered.review || ["greptile"]).map(id => <option key={id} value={id}>{id}</option>)}</select></Field>
+          <Field label="Repair adapter" hint="Executes repair and code edits"><select value={form.engineRegistry?.repair || "aider"} onChange={e => update("engineRegistry", { ...form.engineRegistry, repair: e.target.value })}>{(attributionData?.registered.repair || ["aider"]).map(id => <option key={id} value={id}>{id === "aider" ? "Autonomous Repair Subsystem (HF/Open-Weights Engine) (aider)" : id}</option>)}</select></Field>
+          <Field label="Review adapter" hint="Performs structured code review"><select value={form.engineRegistry?.review || "greptile"} onChange={e => update("engineRegistry", { ...form.engineRegistry, review: e.target.value })}>{(attributionData?.registered.review || ["greptile"]).map(id => <option key={id} value={id}>{id === "greptile" ? "Static Verification & Review Gatekeeper (greptile)" : id}</option>)}</select></Field>
         </div>
-        <Field label="Memory adapter" hint="Episodic and graph knowledge storage"><select value={form.engineRegistry?.memory || "graphiti"} onChange={e => update("engineRegistry", { ...form.engineRegistry, memory: e.target.value })}>{(attributionData?.registered.memory || ["graphiti"]).map(id => <option key={id} value={id}>{id}</option>)}</select></Field>
+        <Field label="Memory adapter" hint="Episodic and graph knowledge storage"><select value={form.engineRegistry?.memory || "graphiti"} onChange={e => update("engineRegistry", { ...form.engineRegistry, memory: e.target.value })}>{(attributionData?.registered.memory || ["graphiti"]).map(id => <option key={id} value={id}>{id === "graphiti" ? "Temporal Context & Memory Graph Bridge (graphiti)" : id}</option>)}</select></Field>
       </section>
-      <section><h2>Coding model</h2><p>Use the provider/model identifier accepted by your installed Aider version.</p><Field label="Aider model" hint="Model access and quota come from your own provider account."><input value={form.model} onChange={event => update("model", event.target.value)} placeholder="provider/model-name" /></Field></section>
+      <section><h2>Coding model</h2><p>Use the provider/model identifier accepted by your installed repair subsystem.</p><Field label="Repair model" hint="Model access and quota come from your own provider account."><input value={form.model} onChange={event => update("model", event.target.value)} placeholder="provider/model-name" /></Field></section>
       <section><h2>Memory models</h2><p>Configure extraction, embeddings, and reranking explicitly.</p><Field label="Provider"><select value={form.memoryProvider} onChange={event => update("memoryProvider", event.target.value as Settings["memoryProvider"])}><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible endpoint</option></select></Field><div className="form-grid"><Field label="Extraction model"><input value={form.memoryModel} onChange={event => update("memoryModel", event.target.value)} placeholder="Your available model" /></Field><Field label="Embedding model"><input value={form.embeddingModel} onChange={event => update("embeddingModel", event.target.value)} placeholder="Your embedding model" /></Field></div><Field label="Reranking model"><input value={form.rerankerModel} onChange={event => update("rerankerModel", event.target.value)} placeholder="Your reranking model" /></Field>
       {form.memoryProvider === "compatible" && <div className="inline-note"><WarningCircle size={18} /><p>This endpoint must support structured extraction, embeddings, and log-probability reranking. An available chat endpoint alone is insufficient.</p></div>}
       {form.memoryProvider !== "gemini" && <div className="form-grid"><Field label="LLM endpoint" hint="Leave blank for the provider default."><input value={form.memoryBaseUrl} onChange={event => update("memoryBaseUrl", event.target.value)} placeholder="https://…/v1" /></Field><Field label="Embedding endpoint"><input value={form.embeddingBaseUrl} onChange={event => update("embeddingBaseUrl", event.target.value)} placeholder="https://…/v1" /></Field></div>}</section>
@@ -312,9 +1710,9 @@ function EnginesView({ settings, engines, checking, onCheck, onSave, onError }: 
       <p className="attribution-disclaimer">AutomateCLI integrates these independently distributed projects. It does not claim authorship of their engines or training of their models. Engine source was not copied into this application; their distributions retain their own licenses. Node and Python dependency packages retain the licenses shipped with their distributions.</p>
       <div className="attribution-cards">
         {(attributionData?.attributions || [
-          { id: "aider", role: "repair" as const, name: "Aider", adapter: "AiderRepairEngine", authors: "Paul Gauthier and contributors", license: "Apache License 2.0", url: "https://github.com/Aider-AI/aider", description: "Edits code using the task, baseline failures, and recalled context in an isolated worktree.", notice: "Copyright Paul Gauthier and contributors. Licensed under Apache 2.0." },
-          { id: "greptile", role: "review" as const, name: "Greptile", adapter: "GreptileReviewEngine", authors: "Greptile AI", license: "Proprietary CLI / MIT workflows", url: "https://www.greptile.com", description: "Hosted repository-aware code review service comparing candidate changes against merge base.", notice: "The CLI and hosted review service remain subject to their distributed terms. Public workflows: MIT License." },
-          { id: "graphiti", role: "memory" as const, name: "Graphiti", adapter: "GraphitiMemoryEngine", authors: "Zep Software, Inc. and contributors", license: "Apache License 2.0", url: "https://github.com/getzep/graphiti", description: "Dynamic knowledge graph memory backed by Neo4j, providing episodic extraction and semantic search.", notice: "Copyright Zep Software, Inc. and contributors. Licensed under Apache 2.0." },
+          { id: "aider", role: "repair" as const, name: "Autonomous Repair Subsystem (HF/Open-Weights Engine)", adapter: "AiderRepairEngine", authors: "Paul Gauthier and contributors", license: "Apache License 2.0", url: "https://github.com/Aider-AI/aider", description: "Edits code using the task, baseline failures, and recalled context in an isolated worktree.", notice: "Copyright Paul Gauthier and contributors. Licensed under Apache 2.0." },
+          { id: "greptile", role: "review" as const, name: "Static Verification & Review Gatekeeper", adapter: "GreptileReviewEngine", authors: "Greptile AI", license: "Proprietary CLI / MIT workflows", url: "https://www.greptile.com", description: "Hosted repository-aware code review service comparing candidate changes against merge base.", notice: "The CLI and hosted review service remain subject to their distributed terms. Public workflows: MIT License." },
+          { id: "graphiti", role: "memory" as const, name: "Temporal Context & Memory Graph Bridge", adapter: "GraphitiMemoryEngine", authors: "Zep Software, Inc. and contributors", license: "Apache License 2.0", url: "https://github.com/getzep/graphiti", description: "Dynamic knowledge graph memory backed by Neo4j, providing episodic extraction and semantic search.", notice: "Copyright Zep Software, Inc. and contributors. Licensed under Apache 2.0." },
         ]).map(item => (
           <article key={item.id} className="attribution-card">
             <div className="attribution-header">

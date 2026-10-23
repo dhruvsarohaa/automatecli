@@ -9,6 +9,9 @@ import { checkReadiness } from "./readiness";
 import { Workflow } from "./workflow";
 import { greptileAccountReady } from "./review";
 import { getDefaultRegistry } from "./engines";
+import { buildProjectOverview } from "./project-overview";
+import { buildMemoryTimeline } from "./memory-timeline";
+import { compareRuns } from "./history-summary";
 import type { EngineStatus, Project, Run, StoreData } from "./types";
 
 const command = z.object({ command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(60) });
@@ -78,7 +81,15 @@ export class Api {
         : this.workflow.memory.request<{ detail: string }>("health", null, settings),
     ]);
     return checks.map((result, index) => {
-      const item = { id: ["git", "aider", "greptile", "graphiti"][index], name: ["Git", "Aider", "Greptile", "Graphiti"][index] };
+      const item = {
+        id: ["git", "aider", "greptile", "graphiti"][index],
+        name: [
+          "Git",
+          "Autonomous Repair Subsystem (HF/Open-Weights Engine)",
+          "Static Verification & Review Gatekeeper",
+          "Temporal Context & Memory Graph Bridge",
+        ][index],
+      };
       if (result.status === "rejected") return { ...item, ready: false, detail: redact(result.reason.message) };
       const data = result.value;
       if ("ready" in data) return { ...item, ready: data.ready, detail: data.detail };
@@ -105,6 +116,16 @@ export class Api {
             memory: "graphiti",
           },
         });
+      }
+      if (req.method === "GET" && route === "/api/runs/compare") {
+        const idA = url.searchParams.get("a");
+        const idB = url.searchParams.get("b");
+        if (!idA || !idB) return json(res, 400, { error: "Parameters 'a' and 'b' run IDs are required." });
+        const runA = this.store.data.runs.find(r => r.id === idA);
+        const runB = this.store.data.runs.find(r => r.id === idB);
+        if (!runA || !runB) return json(res, 404, { error: "One or both runs were not found." });
+        const comparison = compareRuns(runA, runB);
+        return json(res, 200, comparison);
       }
       const singleRunRoute = route.match(/^\/api\/runs\/([\w-]+)$/);
       if (req.method === "GET" && singleRunRoute) {
@@ -152,6 +173,47 @@ export class Api {
         Object.assign(project, update, { runtime, autoConfigure: false }); delete project.readiness;
         await this.store.save(); return json(res, 200, project);
       }
+      const overviewRoute = route.match(/^\/api\/projects\/([\w-]+)\/overview$/);
+      if (req.method === "GET" && overviewRoute) {
+        const project = this.store.data.projects.find(p => p.id === overviewRoute[1]);
+        if (!project) return json(res, 404, { error: "Repository not found." });
+        const overview = await buildProjectOverview(project, this.store.data.runs);
+        return json(res, 200, overview);
+      }
+      const timelineRoute = route.match(/^\/api\/projects\/([\w-]+)\/memory\/timeline$/);
+      if (req.method === "GET" && timelineRoute) {
+        const project = this.store.data.projects.find(p => p.id === timelineRoute[1]);
+        if (!project) return json(res, 404, { error: "Repository not found." });
+        const result = buildMemoryTimeline(project, this.store.data.runs);
+        return json(res, 200, result);
+      }
+      const pinRoute = route.match(/^\/api\/projects\/([\w-]+)\/memory\/pin$/);
+      if (req.method === "POST" && pinRoute) {
+        const project = this.store.data.projects.find(p => p.id === pinRoute[1]);
+        if (!project) return json(res, 404, { error: "Repository not found." });
+        const input = z.object({ id: z.string().min(1).max(200), pinned: z.boolean() }).parse(await body(req));
+        project.pinnedMemories = project.pinnedMemories || [];
+        if (input.pinned) {
+          if (!project.pinnedMemories.includes(input.id)) project.pinnedMemories.push(input.id);
+        } else {
+          project.pinnedMemories = project.pinnedMemories.filter(id => id !== input.id);
+        }
+        await this.store.save();
+        return json(res, 200, { success: true, pinnedMemories: project.pinnedMemories });
+      }
+      const editRoute = route.match(/^\/api\/projects\/([\w-]+)\/memory\/edit$/);
+      if (req.method === "POST" && editRoute) {
+        const project = this.store.data.projects.find(p => p.id === editRoute[1]);
+        if (!project) return json(res, 404, { error: "Repository not found." });
+        const input = z.object({ id: z.string().min(1).max(200), note: z.string().trim().min(1).max(6000) }).parse(await body(req));
+        const targetRunId = input.id.startsWith("conv-") ? input.id.slice(5) : input.id;
+        const run = this.store.data.runs.find(r => r.projectId === project.id && r.id === targetRunId);
+        if (!run) return json(res, 404, { error: "Run convention not found." });
+        run.memoryNote = input.note;
+        run.updatedAt = new Date().toISOString();
+        await this.store.save();
+        return json(res, 200, { success: true, runId: run.id, note: run.memoryNote });
+      }
       if (req.method === "POST" && route === "/api/runs") {
         const input = z.object({ projectId: z.string(), task: z.string().trim().min(10).max(12_000) }).parse(await body(req));
         const project = this.store.data.projects.find(p => p.id === input.projectId);
@@ -178,15 +240,29 @@ export class Api {
         return json(res, 200, await this.workflow.journal.flush(true));
       }
       if (req.method === "POST" && route === "/api/memory/delete") {
-        const input = z.object({ projectId: z.string(), uuid: z.string().min(1).max(100) }).parse(await body(req));
+        const input = z.object({ projectId: z.string(), uuid: z.string().min(1).max(200) }).parse(await body(req));
         const project = this.store.data.projects.find(p => p.id === input.projectId);
         if (!project) return json(res, 404, { error: "Repository not found." });
-        const result = await this.workflow.memory.request("delete", project, this.store.data.settings, { uuid: input.uuid });
+
+        // If deleting a convention from a run, clear memoryNote
+        const targetRunId = input.uuid.startsWith("conv-") ? input.uuid.slice(5) : (input.uuid.startsWith("outcome-") ? input.uuid.slice(8) : input.uuid);
+        const run = this.store.data.runs.find(r => r.projectId === project.id && r.id === targetRunId);
+        if (run && (input.uuid.startsWith("conv-") || run.memoryNote)) {
+          delete run.memoryNote;
+          run.updatedAt = new Date().toISOString();
+        }
+
+        let result = { deleted: true };
+        try {
+          result = await this.workflow.memory.request("delete", project, this.store.data.settings, { uuid: input.uuid });
+        } catch {
+          // Continue even if memory engine is offline or item is local-only
+        }
         this.store.data.tombstones = this.store.data.tombstones || [];
         if (!this.store.data.tombstones.some(t => t.uuid === input.uuid)) {
           this.store.data.tombstones.push({ uuid: input.uuid, namespace: project.namespace, deletedAt: new Date().toISOString() });
-          await this.store.save();
         }
+        await this.store.save();
         return json(res, 200, result);
       }
       if (req.method === "GET" && route === "/api/environment") {

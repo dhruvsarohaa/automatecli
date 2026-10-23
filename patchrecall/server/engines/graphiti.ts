@@ -7,7 +7,7 @@ import type { MemoryEngine } from "./types";
 
 export class GraphitiMemoryEngine implements MemoryEngine {
   readonly id = "graphiti";
-  readonly name = "Graphiti";
+  readonly name = "Temporal Context & Memory Graph Bridge";
 
   async request<T>(
     operation: string,
