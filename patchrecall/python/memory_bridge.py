@@ -24,13 +24,9 @@ async def main(request):
     uri = required("NEO4J_URI")
     user = os.getenv("NEO4J_USER", "neo4j")
     password = required("NEO4J_PASSWORD")
-    database = os.getenv("NEO4J_DATABASE")
-    if not database and "databases.neo4j.io" in uri:
-        import urllib.parse
-        parsed = urllib.parse.urlparse(uri)
-        if parsed.hostname:
-            database = parsed.hostname.split(".")[0]
-    database = database or "neo4j"
+    # None lets Neo4j select the authenticated user's home database. An Aura
+    # hostname identifies an instance, not necessarily a database within it.
+    database = os.getenv("NEO4J_DATABASE") or None
     provider = settings["memoryProvider"]
     api_key = required("GOOGLE_API_KEY" if provider == "gemini" else "OPENAI_API_KEY")
     for field in ("memoryModel", "embeddingModel", "rerankerModel"):
@@ -39,11 +35,17 @@ async def main(request):
     if request["operation"] == "health":
         async with AsyncGraphDatabase.driver(uri, auth=(user, password), connection_timeout=5) as driver:
             await driver.verify_connectivity()
-            if request.get("probeWrite"):
-                async with driver.session(database=database) as session:
+            async with driver.session(database=database) as session:
+                result = await session.run("RETURN 1 AS ready")
+                await result.consume()
+                if request.get("probeWrite"):
                     probe_id = "readiness_probe_" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
-                    await session.run("CREATE (n:ReadinessProbe {id: $id, created_at: datetime()}) DELETE n", {"id": probe_id})
-        return {"detail": "Graphiti imports, provider configuration, Neo4j connectivity, and graph write verified."}
+                    result = await session.run("CREATE (n:ReadinessProbe {id: $id, created_at: datetime()}) DELETE n", {"id": probe_id})
+                    await result.consume()
+        detail = "Graphiti imports, provider configuration, and selected Neo4j database connectivity verified."
+        if request.get("probeWrite"):
+            detail += " Graph write verified."
+        return {"detail": detail + " Provider extraction, embedding, and semantic retrieval have not been tested by this health check."}
 
     config = LLMConfig(api_key=api_key, model=settings["memoryModel"], small_model=settings["memoryModel"], base_url=settings.get("memoryBaseUrl") or None)
     rerank_config = LLMConfig(api_key=api_key, model=settings["rerankerModel"], base_url=settings.get("memoryBaseUrl") or None)
@@ -143,5 +145,5 @@ if __name__ == "__main__":
         result = asyncio.run(main(json.load(sys.stdin)))
         print("PATCHRECALL_RESULT=" + json.dumps({"ok": True, "data": result}))
     except Exception as error:
-        print("PATCHRECALL_RESULT=" + json.dumps({"ok": False, "error": str(error)}))
+        print("PATCHRECALL_RESULT=" + json.dumps({"ok": False, "error": str(error) or type(error).__name__}))
         sys.exit(1)

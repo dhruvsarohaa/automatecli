@@ -36,12 +36,10 @@ export class GraphitiMemoryEngine implements MemoryEngine {
   }
 
   async checkReadiness(settings: Settings, options: { probeWrite?: boolean; signal?: AbortSignal } = {}): Promise<{ ready: boolean; detail: string }> {
-    await this.request("health", null, settings, { probeWrite: Boolean(options.probeWrite) }, options.signal);
+    const result = await this.request<{ detail: string }>("health", null, settings, { probeWrite: Boolean(options.probeWrite) }, options.signal);
     return {
       ready: true,
-      detail: options.probeWrite
-        ? "Graphiti configuration, database connectivity, and graph write verification succeeded."
-        : "Graphiti configuration and database connectivity are available. Important run outcomes also enter a durable local journal with retryable graph synchronization.",
+      detail: result.detail,
     };
   }
 }
