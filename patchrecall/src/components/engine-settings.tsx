@@ -46,9 +46,9 @@ function CredentialInput({ name, label, credentials, onSaved, onError }: { name:
   }
   return <div className="credential-field">
     <Field label={label} hint={message || (current?.present ? current.source === "environment" ? "Configured in your server environment" : "Saved locally · value stays private" : "Not configured")}>
-      <div className="credential-input"><Key size={16} weight="regular" /><input aria-label={label} type="password" autoComplete="new-password" value={value} placeholder={current?.present ? "Enter a replacement value" : `Enter ${label.toLowerCase()}`} onChange={event => { setValue(event.target.value); setMessage(""); }} disabled={pending} /><Button type="button" size="small" variant="secondary" disabled={!value.trim() || pending} onClick={() => void save(value.trim())}>{pending ? "Saving…" : "Save"}</Button></div>
+      <div className="credential-input"><Key size={16} weight="regular" /><input aria-label={label} type="password" autoComplete="new-password" value={value} placeholder={current?.present ? "Enter a replacement value" : `Enter ${label.toLowerCase()}`} onChange={event => { setValue(event.target.value); setMessage(""); }} disabled={pending} /><Button type="button" size="small" variant="secondary" aria-label={`Save ${label}`} disabled={!value.trim() || pending} onClick={() => void save(value.trim())}>{pending ? "Saving…" : "Save"}</Button></div>
     </Field>
-    {current?.source === "local" && <button className="text-link credential-remove" type="button" disabled={pending} onClick={() => void save("")}>Remove saved value</button>}
+    {current?.source === "local" && <button className="text-link credential-remove" type="button" aria-label={`Remove saved ${label}`} disabled={pending} onClick={() => void save("")}>Remove saved value</button>}
   </div>;
 }
 

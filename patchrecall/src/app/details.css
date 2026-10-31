@@ -1,0 +1,29 @@
+/* Pass 7: predictable surfaces, keyboard focus and state feedback. */
+:is(button, a, input, select, textarea, summary, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
+}
+.credential-input input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.credential-input:has(input:focus-visible) { outline: none; }
+.atlas-node:focus-visible rect { stroke: var(--accent); stroke-width: 2px; }
+
+.modal-content { border-radius: var(--radius-modal); box-shadow: var(--shadow-modal); padding: var(--panel-padding); }
+.modal-actions { gap: var(--space-4); flex-wrap: wrap; }
+.modal-actions .button-danger { margin-inline-start: var(--space-6); }
+.credential-field .credential-remove { margin-top: var(--space-4); }
+
+.insight-empty, .loading-page, .table-empty {
+  max-width: 480px;
+  margin-inline: auto;
+  gap: var(--space-4);
+}
+.insight-empty h2, .table-empty h2 { font-size: 16px; line-height: 24px; }
+.insight-empty p, .insight-empty small, .loading-page p, .table-empty p,
+.error-message, .insight-notice { font-size: 14px; line-height: 22px; }
+.insight-empty .button, .table-empty .button { min-height: 44px; }
+@media (max-width: 767px) {
+  .modal-actions .button-danger { margin-inline-start: 0; }
+}
