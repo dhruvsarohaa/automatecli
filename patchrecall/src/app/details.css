@@ -81,6 +81,12 @@ html .view-workspace .composer-heading .section-heading {
 html .view-workspace .query-modes { gap: 4px; padding: 8px 24px 0; }
 html .view-workspace .query-modes button { border-radius: var(--radius-control); }
 html body .view-workspace .composer textarea { min-height: 224px; padding: 12px 24px; line-height: 24px; }
+/* The writing area and its surrounding panel share one focus boundary. */
+html body .view-workspace .composer textarea:focus-visible { outline: none !important; }
+html body .view-workspace .composer:has(textarea:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (forced-colors: active) {
+  html body .view-workspace .composer:has(textarea:focus-visible) { outline-color: Highlight; }
+}
 html .view-workspace .composer-footer { padding: 8px 24px; background: var(--surface); }
 html .view-workspace .run-panel { margin-top: 24px; }
 html .view-workspace .workflow-panel { padding-top: 4px; }
