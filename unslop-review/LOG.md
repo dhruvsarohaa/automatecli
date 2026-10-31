@@ -56,3 +56,7 @@ Implemented D01–D04 in the consolidated Documents checkout used by port 3106. 
 ## Pass 8 — visuals
 
 Implemented V01–V02 in the consolidated checkout. The source map uses neutral nodes, a 44px node height, a 12px mono label and a selected path; its sample qualification and keyboard navigation remain. A compact candidate receipt shows only existing candidate, check and review evidence, with the success treatment gated by the existing `candidateVerified` rule. See pass-8/REPORT.md for verification and details. No generated artwork was added to the application dashboard.
+
+## Workbench refinement
+
+Reworked the task composer, progress rail and implementation phase ledger while retaining existing actions, recorded evidence and verification semantics. Captured the live Workbench in four widths, checked task mode and keyboard evidence navigation, and confirmed no page-level horizontal overflow. See workbench-unslop/REPORT.md. Kept the existing light default and did not alter the unrelated Lenis changes.

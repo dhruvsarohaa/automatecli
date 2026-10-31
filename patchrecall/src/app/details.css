@@ -44,3 +44,68 @@
 .candidate-receipt dd { margin: 0; overflow-wrap: anywhere; }
 .candidate-receipt code { font: 400 12px/16px var(--font-mono); }
 .candidate-receipt p { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: 13px; line-height: 20px; }
+
+/* Workbench: keep task entry quiet and let recorded evidence carry the detail. */
+html .view-workspace .workbench-context {
+  gap: 24px;
+  padding: 0 0 24px;
+  color: var(--text-secondary);
+}
+html .view-workspace .composer-heading { padding: 24px 24px 0; }
+html .view-workspace .composer-heading .section-heading {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: var(--weight-medium);
+}
+html .view-workspace .query-modes { gap: 4px; padding: 12px 24px 0; }
+html .view-workspace .query-modes button { border-radius: var(--radius-control); }
+html .view-workspace .composer textarea { min-height: 96px; padding: 12px 24px; }
+html .view-workspace .composer-footer { padding: 12px 24px; background: var(--surface); }
+html .view-workspace .run-panel { margin-top: 24px; }
+html .view-workspace .workflow-panel { padding-top: 4px; }
+html .view-workspace .workflow-steps { gap: 4px; }
+html .view-workspace .workflow-step { min-height: 44px; padding: 8px; }
+html .view-workspace .workflow-step .step-number { width: 24px; height: 24px; }
+html .view-workspace .evidence-tabs { gap: 24px; }
+html .view-workspace .evidence-tabs button.selected::after { background: var(--accent); }
+
+/* Each phase is a row in the evidence ledger, not a tinted card. */
+html .view-workspace .edit-phases-tracker {
+  padding: 0;
+  margin: 0 0 24px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+html .view-workspace .edit-tracker-header { gap: 8px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+html .view-workspace .edit-tracker-status { color: var(--text-secondary); font-weight: 400; }
+html .view-workspace .edit-tracker-progress-bar { height: 2px; margin-bottom: 4px; background: var(--border); }
+html .view-workspace .edit-tracker-progress-fill { background: var(--text-secondary); transition: none; }
+html .view-workspace .edit-tracker-stepper { gap: 0; }
+html .view-workspace .tracker-step-card,
+html .view-workspace .tracker-step-card[data-phase-status="verified"],
+html .view-workspace .tracker-step-card.step-card-building {
+  padding: 16px 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+}
+html .view-workspace .step-card-lead { gap: 4px 8px; }
+html .view-workspace .step-card-desc { margin: 8px 0 0 30px; }
+html .view-workspace .phase-attempts { margin: 4px 0 0 30px; }
+html .view-workspace .step-card-badge { padding: 0; background: transparent; }
+html .view-workspace .candidate-receipt { border-left: 3px solid var(--border); }
+html .view-workspace .candidate-receipt[data-verified="true"] { border-left-color: var(--success-text); }
+
+@media (max-width: 767px) {
+  html .view-workspace .workbench-context { gap: 12px 16px; }
+  html .view-workspace .composer-heading { padding: 20px 16px 0; }
+  html .view-workspace .query-modes { padding: 12px 16px 0; }
+  html .view-workspace .composer textarea { min-height: 104px; padding: 12px 16px; }
+  html .view-workspace .composer-footer { padding: 12px 16px; }
+  html .view-workspace .edit-tracker-header { align-items: flex-start; }
+  html .view-workspace .workflow-panel { padding-top: 16px; }
+}
