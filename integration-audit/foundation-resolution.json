@@ -1,0 +1,92 @@
+[
+  {
+    "file": "patchrecall/server/engines/aider.ts",
+    "conflictsResolved": 4,
+    "before": "1b1f778490dbaa8d2532597f898bddda51b4f492ed5a4ad260c2c0a6926a1790",
+    "after": "4cbbbd9dda19051c90b232bd166095e3df334b927b82e5eed59ad31e61a0092e"
+  },
+  {
+    "file": "patchrecall/server/engines/graphiti.ts",
+    "conflictsResolved": 0,
+    "before": "70cb82327838c318443fcbe373318749cbbc77998aa62086e73cef222713d7e6",
+    "after": "f231693ab72165b52df8aa1c0e3fbe5dea6536d839a57b931d188a157e98cdbc"
+  },
+  {
+    "file": "patchrecall/server/engines/index.ts",
+    "conflictsResolved": 0,
+    "before": "0f88bea8e802450bb26249f77c6750bf6d8ff106037f2e05cb97b3822e27240a",
+    "after": "c30a7da95f4fd889ad618c191cffd446e1c811307b6555218e6b2c2ae63ee379"
+  },
+  {
+    "file": "patchrecall/server/engines/registry.ts",
+    "conflictsResolved": 1,
+    "before": "2268345f566877018cd868ff942d85f910802499c38d9be9f5eb81f0c3c029de",
+    "after": "5781ed17ed95620f7d38872b532e72237db6004dd70d518cb9d4cf8618202b34"
+  },
+  {
+    "file": "patchrecall/server/engines/types.ts",
+    "conflictsResolved": 0,
+    "before": "975b5442aca86aacc5b52dd76f6be46de7f1c688369c4d597aef8f1d7f454a7a",
+    "after": "09650e9d72bdbe50b2cdd6f1a3ad0efdfb7f372d2265f91103cfd4eaa747d3d0"
+  },
+  {
+    "file": "patchrecall/server/env.ts",
+    "conflictsResolved": 5,
+    "before": "36b0c242a29f915c616f329dd3eb8a88e5ff8b7e5bd93cb3bdf9f82b17529528",
+    "after": "7c4dd525a81ae86afa7faa6b10dfbcafca0cc557ecbab49fe7f39f1720145f48"
+  },
+  {
+    "file": "patchrecall/server/history-summary.ts",
+    "conflictsResolved": 0,
+    "before": "92013c8bf27cfcb2e6781d0e1954c4b72099c4ace06ad6128dfe594737febf45",
+    "after": "f01b83b423fef5ed747d66df8e8aac449ab6599efadf1c7e58874b11b528e9c3"
+  },
+  {
+    "file": "patchrecall/server/memory-journal.ts",
+    "conflictsResolved": 4,
+    "before": "f053df8b60a6871e2b57a0ce0f8cae65901f79bde42f9a9c0d5c92bc0f0c3de7",
+    "after": "b088e31d6daeac25ede3cdfbd272e2912076313d2be4b91cae4871df81fcc023"
+  },
+  {
+    "file": "patchrecall/server/memory-timeline.ts",
+    "conflictsResolved": 4,
+    "before": "93e1d9235ba8f2e6cf2549c69605debbbb604e6b9904bb3016daaceacca0f74e",
+    "after": "d5800227f00f0e56b3a5d28d3b64d9b74f3c287bc572211f1ce25d72fe78d320"
+  },
+  {
+    "file": "patchrecall/server/project-overview.ts",
+    "conflictsResolved": 1,
+    "before": "d4461397a623a128562ab0ed0e58b5f43c1a122d6fc515b7f18c8ff4ab50de9d",
+    "after": "e6eb1d0bb657753d5b4d75c98e606ad6119a51b5c6cea4ebbc267da2e323e170"
+  },
+  {
+    "file": "patchrecall/server/projects.ts",
+    "conflictsResolved": 0,
+    "before": "ce24353ad0a0d14843c36b1e04fee7686037ebda6944c15955e42815307c8dde",
+    "after": "3b0e4400f408a219524ad32cc08b3af287fb9fa7fa5497c7afa09aaf8d0914e0"
+  },
+  {
+    "file": "patchrecall/server/status.ts",
+    "conflictsResolved": 0,
+    "before": "8e94018685bd84b2a14ffb8f4d90328c83d3329a8927eae1d7379a09df865fbe",
+    "after": "92426851a962611999348fb03a4c7caa090f7d5464d1c12c28e8bd336d77b879"
+  },
+  {
+    "file": "patchrecall/server/store.ts",
+    "conflictsResolved": 1,
+    "before": "1755ce3a09174b00036453c66f093956fd5c11ece5ea625e51fd908a52b551a1",
+    "after": "95ed9d3df42212cc73f41b5317926db93398434b3ee68bc7cd60157cd691b5e6"
+  },
+  {
+    "file": "patchrecall/server/types.ts",
+    "conflictsResolved": 4,
+    "before": "58e70f83feddab89f7f2ab95b0bfb7b62452468576124ec7dfb148f11dc96e25",
+    "after": "bfc0e2761126cbdaa75640ab62700fc12394e42d3dbe72db9ecb81ffec205c58"
+  },
+  {
+    "file": "patchrecall/tests/engines.test.ts",
+    "conflictsResolved": 1,
+    "before": "3d06c8f97f6b47438f9ed527e1c8d2587e8dc6e6b4893b948483a6bc025bc999",
+    "after": "281b6afca2cdb7350a0045a93fc70e5039a572e02273f9908fc60090ce8424ff"
+  }
+]

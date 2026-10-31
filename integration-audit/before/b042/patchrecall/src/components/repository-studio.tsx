@@ -1,0 +1,27 @@
+"use client";
+import { ArrowClockwise, Brain, GitBranch, CheckCircle, WarningCircle } from "@phosphor-icons/react";
+import type { Analysis } from "../../server/project-intelligence";
+import type { Project } from "../../server/types";
+import { Button } from "./ui/button";
+import { RepositoryAtlas } from "./repository-atlas";
+import { RepositoryGuide } from "./repository-guide";
+import { ClaimSources } from "./claim-evidence";
+
+export function RepositoryStudio({ project, analysis, error, onRefresh }: { project: Project; analysis?: Analysis; error: string; onRefresh: () => void }) {
+  const exploration = analysis?.exploration;
+  const pending = ["queued", "running"].includes(analysis?.status || "");
+  const summary = analysis?.contractVersion === 3 ? analysis.summary : undefined;
+  return <section className="repo-intelligence repository-studio" aria-label="Repository understanding">
+    <div className="studio-section-heading"><div><span className="studio-section-icon"><Brain size={18} weight="regular" /></span><div><h2>Repository intelligence</h2><p>Documentation, source connections and the context behind your next change.</p></div></div><Button size="small" variant="secondary" disabled={pending} onClick={onRefresh}><ArrowClockwise size={16} weight="regular" />{analysis?.status === "error" ? "Retry analysis" : "Refresh analysis"}</Button></div>
+    {error && <p role="alert" className="insight-notice"><WarningCircle size={16} weight="regular" />{error}</p>}
+    {!analysis && !error && <p role="status" className="insight-caption evidence-qualifier">Preparing project evidence…</p>}
+    {analysis && <>
+      <div className="studio-provenance"><span className={`studio-state studio-state-${analysis.status}`}>{analysis.status === "ready" ? <CheckCircle size={16} weight="regular" /> : <Brain size={16} weight="regular" />}{analysis.status === "ready" ? "Overview ready" : analysis.status === "local" ? "Local evidence" : analysis.status === "error" ? "Needs attention" : "Building overview"}</span><span className="evidence-kind">{analysis.model ? "Model interpretation" : "Static inspection"}</span><code className="evidence-commit" title={analysis.sha}><GitBranch size={16} weight="regular" />{analysis.sha.slice(0,12)}</code><span>{analysis.model || "Local analysis"}</span></div>
+      {analysis.status !== "ready" && analysis.detail && <p className="insight-caption evidence-qualifier">{analysis.detail}</p>}
+      <div className="repository-command-grid"><section className="repository-brief" aria-label={`What ${project.name} does`}><h3>What it does</h3>{summary ? summary.whatItDoes.map((sentence, index) => <div className="claim-statement" key={index}><p className="analysis-purpose">{sentence}</p><ClaimSources claim={analysis.claimEvidence?.find(claim => claim.path === `/whatItDoes/${index}`)} /></div>) : <p className="analysis-purpose">{pending ? "The project guide is being assembled from inspected source, configuration and documentation." : "Refresh analysis to build the structured project guide."}</p>}<div className="brief-source"><GitBranch size={16} weight="regular" /><span>Source citations describe evidence; static references do not prove runtime behavior.</span></div></section><RepositoryAtlas edges={analysis.map?.edges || []} pending={!analysis.map} /></div>
+      {summary && <RepositoryGuide summary={summary} issueEvidence={analysis.issueEvidence} claimEvidence={analysis.claimEvidence} />}
+      {exploration && <section className="exploration-panel" aria-label="Source exploration coverage"><div className="exploration-panel-heading"><span><Brain size={16} weight="regular" />Engineering exploration</span><strong>{exploration.completed}<small> / {exploration.total} segments</small></strong></div><div className="exploration-meter" role="progressbar" aria-label="Inspected source segments" aria-valuemin={0} aria-valuemax={Math.max(1,exploration.total)} aria-valuenow={Math.min(exploration.completed,Math.max(1,exploration.total))}><span style={{width:`${exploration.total ? Math.min(100,exploration.completed/exploration.total*100) : 0}%`}} /></div><div className="exploration-panel-footer"><span className="exploration-state">{exploration.status === "covered" ? "Reading complete" : exploration.status}</span><span>{exploration.files} eligible files · {exploration.skipped} omitted</span></div><details className="exploration-receipt"><summary>{exploration.current ? `Current file: ${exploration.current}` : "Reading scope & retained evidence"}</summary><p>{exploration.detail}</p><p>Coverage measures reading segments, not guaranteed understanding. Notes and unresolved questions are stored locally; foreground work takes priority.</p></details></section>}
+      {analysis.map && <details className="insight-details studio-source-receipt"><summary>Inspected structure & source connections</summary><p className="insight-caption evidence-qualifier">{analysis.map.coverage.inspected} of {analysis.map.coverage.totalSourceFiles} source files inspected · {analysis.map.edges.length} import relationships. {analysis.readmeChunks !== undefined && `${analysis.readmeChunks} readable README segment(s) processed.`}</p>{analysis.map.coverage.limits.map(limit=><p className="insight-caption evidence-qualifier" key={limit}>{limit}</p>)}<div className="relationship-list">{analysis.map.edges.slice(0,120).map((edge,index)=><p key={index}><code>{edge.from}</code><span>imports</span><code>{edge.to}</code></p>)}</div></details>}
+    </>}
+  </section>;
+}

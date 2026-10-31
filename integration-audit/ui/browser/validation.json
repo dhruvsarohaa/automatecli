@@ -1,0 +1,66 @@
+{
+  "uiUrl": "http://127.0.0.1:3106",
+  "captures": 308,
+  "errors": [],
+  "unknown": [],
+  "fixtureWrites": [
+    {
+      "endpoint": "memory",
+      "body": {
+        "projectId": "type-layout-fixture",
+        "query": "existing fact",
+        "scope": "verified",
+        "source": "graph"
+      }
+    },
+    {
+      "endpoint": "memory/delete",
+      "body": {
+        "projectId": "type-layout-fixture",
+        "uuid": "graph-fixture",
+        "source": "graph"
+      }
+    },
+    {
+      "endpoint": "folders/inspect",
+      "body": {
+        "path": "C:/fixture/original"
+      }
+    }
+  ],
+  "smallTargets": [],
+  "decorativeIcons": [],
+  "overflow": [],
+  "smallText": [],
+  "phaseLayout": {
+    "checkedCards": 112,
+    "states": [
+      "edit/verified",
+      "plan/verified",
+      "edit/applied",
+      "edit/completed",
+      "plan/applied",
+      "plan/completed"
+    ],
+    "problems": []
+  },
+  "copy": {
+    "connections": true,
+    "workbench": true,
+    "compactHistory": true,
+    "compactWorkbenchStatus": true,
+    "fullReasons": true,
+    "taskPunctuation": true
+  },
+  "restoredControls": {
+    "questions": true,
+    "learning": true,
+    "reviewCoverage": true,
+    "projectSetup": true,
+    "graphSearch": true,
+    "graphDeleteResult": true,
+    "folderExportAndApply": true,
+    "threeImportModes": true,
+    "labelledFolderCheckbox": true
+  }
+}

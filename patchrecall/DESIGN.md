@@ -123,6 +123,22 @@ components:
 
 # Design System: AutomateCLI
 
+## Phase 1: execution profile and model review
+
+The incumbent typography, palette, flat surfaces, and evidence-stage reveal remain unchanged. The project overview now includes a compact four-part execution profile: editor/model route, reviewer/endpoint, checks runtime, and memory policy. Configure leads to the existing settings view.
+
+Review choices are hosted, model endpoint, and explicitly skipped. Endpoint/model controls appear for model review; skip mode explains the unreviewed outcome. Memory policy distinguishes required graph recall, optional fallback, and local journal only. Setup guidance follows the selected reviewer instead of requiring Greptile universally. New controls have concise accessible names independent of hints and option text.
+
+The Review stage shows model, endpoint, exact candidate identity, supplied files, summary, and complete/incomplete coverage. Partial or failed review never gets a clean result. The Memory stage, journal summary, and timeline distinguish local-only records from pending or synchronized graph records. Workflow engine labels reflect the run's saved configuration; fixture demonstration records remain explicitly labeled as fixtures.
+
+## Phase 0: project connections and capability overview
+
+The existing engineering inspection desk remains the visual authority. `project-connection.tsx` owns the focused Add project dialog; `project-readiness.tsx` owns the project overview and recent connection activity. The source choices remain GitHub URL and Local Git folder until later phases implement other inputs.
+
+The overview uses a two-column definition list for source, inspected starting revision, toolchain, and configured validation. A wrapping monospace location follows it. Five aligned capability rows distinguish inspection, repair, review, graph recall, and publication, with readable state labels and relevant actions. Rows are flat, separated by fine rules, and preserve the existing Plex type, green action ink, paper surfaces, radii, and 11–14px supporting scale. Narrow layouts keep source facts compact and move row actions below the explanation; long paths wrap.
+
+Check plans, preflight evidence, and setup notes use progressive details. Source-only inspection is explicitly separate from model-consuming readiness. Connection state comes from persisted operation IDs; reopening the dialog after success restores enabled source controls. Cancel, Escape, failed inspection, interrupted imports, missing checks, unknown access, and unsupported publication have explicit states. These labels report operational evidence, not successful model-backed repairs.
+
 ## Overview
 
 **Creative North Star: "Engineering inspection desk"**
@@ -253,6 +269,12 @@ Radix dialogs supply the modal structure. The surface is centered, width-limited
 
 ## Do's and Don'ts
 
+### Folder import extension
+
+The existing Operate surface retains the Plex pairing, paper/charcoal/green palette, flat evidence panels and Radix dialog behavior. Connection now distinguishes GitHub, local Git and a folder snapshot without Git. Folder inspection presents a selected-file list, explicit exclusions and blockers, then detected checks/setup. The primary action creates a separate copy; it does not run repair. Reimport requires confirmation of the existing project identity. Small screens stack the source choices and wrap paths rather than hiding their meaning.
+
+Imported projects expose their original folder and managed copy, source revision count and reimport action. Folder results offer a changed-files ZIP and a separate apply confirmation with destination, candidate and review status. Missing checks, unreviewed candidates, conflict paths, partial apply and original backups remain explicit. Keyboard focus, Escape dismissal and the existing reduced-motion path are preserved.
+
 ### Do:
 
 - **Do** use the existing color variables and Plex type pairing for new workspace surfaces.
@@ -269,3 +291,13 @@ Radix dialogs supply the modal structure. The surface is centered, width-limited
 - **Don't** represent an unavailable engine or absent evidence as a successful result.
 - **Don't** turn every label into Mono or every informational chip into an action.
 - **Don't** introduce raster assets without a concrete role and recorded provenance.
+
+## Workspace redesign — 2026-10-28
+
+The user requested the familiar, focused interaction of ChatGPT, Claude and DeepSeek with the restraint of a finance workspace. This section supersedes the earlier workspace palette and layout. Mode: Operate.
+
+- Visual system: charcoal navigation (#161d25), cool paper (#f8f9fb), white surfaces, emerald actions (#087f65), and slate text (#172026). IBM Plex Sans remains the interface face; IBM Plex Mono identifies code and evidence. Shared visual rules live in `src/app/workspace-theme.css`; existing component and feature styles remain owned by `globals.css`.
+- The request composer leads the workbench. Project inspection, execution settings and import details sit inside an expandable Project context panel. Recorded results follow the composer. The workflow rail is concise on wide screens; evidence tabs remain available on every screen size.
+- A focused composer gains a restrained emerald outline. Control or Command + Enter submits a valid request. New request clears the draft and selected evidence without changing saved history. Answer text renders headings, inline code, emphasis, links and simple lists as React elements without raw HTML.
+- Below 760px, navigation becomes a drawer with a dismissible backdrop, Escape handling and contained keyboard focus. History and comparison content wraps to the available width. Inputs retain a 16px mobile text size. Reduced-motion preferences remove transitions and animation.
+- Setup, memory and review retain their actual status. The current Neo4j outage is operational state, not a design success; historical synchronized receipts describe previous writes. Optional graph recall retains local evidence and reports unavailable recall.

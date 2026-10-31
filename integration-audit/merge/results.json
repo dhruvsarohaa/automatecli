@@ -1,0 +1,117 @@
+[
+  {
+    "file": "patchrecall/server/api.ts",
+    "conflicts": 11,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/engines/aider.ts",
+    "conflicts": 4,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/engines/graphiti.ts",
+    "conflicts": 0,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/engines/greptile.ts",
+    "conflicts": 0,
+    "changed": false
+  },
+  {
+    "file": "patchrecall/server/engines/index.ts",
+    "conflicts": 0,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/engines/question.ts",
+    "conflicts": 0,
+    "changed": false
+  },
+  {
+    "file": "patchrecall/server/engines/registry.ts",
+    "conflicts": 1,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/engines/types.ts",
+    "conflicts": 0,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/env.ts",
+    "conflicts": 5,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/history-summary.ts",
+    "conflicts": 0,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/index.ts",
+    "conflicts": 1,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/memory-journal.ts",
+    "conflicts": 4,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/memory-timeline.ts",
+    "conflicts": 4,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/project-overview.ts",
+    "conflicts": 1,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/projects.ts",
+    "conflicts": 0,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/readiness.ts",
+    "conflicts": 3,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/status.ts",
+    "conflicts": 0,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/store.ts",
+    "conflicts": 1,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/types.ts",
+    "conflicts": 4,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/server/workflow.ts",
+    "conflicts": 9,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/tests/engines.test.ts",
+    "conflicts": 1,
+    "changed": true
+  },
+  {
+    "file": "patchrecall/tests/questions.test.ts",
+    "conflicts": 0,
+    "changed": false
+  },
+  {
+    "file": "patchrecall/tests/workflow.test.ts",
+    "conflicts": 1,
+    "changed": true
+  }
+]

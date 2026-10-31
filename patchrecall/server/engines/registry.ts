@@ -1,6 +1,9 @@
 import { AiderRepairEngine } from "./aider";
+import { AccountCliRepairEngine } from "./account-cli";
 import { GreptileReviewEngine } from "./greptile";
 import { GraphitiMemoryEngine } from "./graphiti";
+import { ModelReviewEngine, SkippedReviewEngine } from "./model-review";
+import { StructuredFixerEngine, AutomateCLIReviewEngine } from "./structured-fixer";
 import type { EngineAttribution, MemoryEngine, RepairEngine, ReviewEngine } from "./types";
 
 export class EngineRegistry {
@@ -10,7 +13,12 @@ export class EngineRegistry {
 
   constructor() {
     this.registerRepair(new AiderRepairEngine());
+    this.registerRepair(new AccountCliRepairEngine());
+    this.registerRepair(new StructuredFixerEngine());
     this.registerReview(new GreptileReviewEngine());
+    this.registerReview(new ModelReviewEngine());
+    this.registerReview(new AutomateCLIReviewEngine());
+    this.registerReview(new SkippedReviewEngine());
     this.registerMemory(new GraphitiMemoryEngine());
   }
 
@@ -44,8 +52,6 @@ export class EngineRegistry {
   getReview(id = "greptile"): ReviewEngine {
     const engine = this.reviewEngines.get(id);
     if (!engine) {
-      const fallback = this.reviewEngines.get("greptile");
-      if (fallback) return fallback;
       throw new Error(`Review engine "${id}" is not registered.`);
     }
     return engine;
@@ -90,8 +96,8 @@ export class EngineRegistry {
         authors: "Greptile AI",
         license: "Proprietary CLI / MIT workflows",
         url: "https://www.greptile.com",
-        description: "Hosted repository-aware code review service comparing candidate changes against merge base with structured findings.",
-        notice: "The CLI and hosted review service remain subject to their distributed terms. Public workflow references: MIT License, Copyright Greptile AI.",
+        description: "Repository-aware code review service comparing candidate changes against merge base with structured findings.",
+        notice: "The CLI and code review service remain subject to their distributed terms. Public workflow references: MIT License, Copyright Greptile AI.",
       },
       {
         id: "graphiti",

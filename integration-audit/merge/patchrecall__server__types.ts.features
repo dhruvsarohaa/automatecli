@@ -1,0 +1,116 @@
+export type Command = { command: string; args: string[] };
+export type EngineRegistrySettings = {
+  repair?: string;
+  review?: string;
+  memory?: string;
+};
+export type Settings = {
+  aider: Command; greptile: Command; python: Command;
+  model: string; memoryProvider: "gemini" | "openai" | "compatible";
+  memoryModel: string; embeddingModel: string; rerankerModel: string;
+  memoryBaseUrl: string; embeddingBaseUrl: string;
+  maxAttempts: number; timeoutSeconds: number;
+  reviewPolicy?: "required" | "best_effort";
+  engineRegistry?: EngineRegistrySettings;
+  codingBaseUrl?: string;
+  modelReview?: { baseUrl: string; model: string };
+  memoryPolicy?: "required" | "optional" | "local_only";
+  learning?: { enabled: boolean };
+};
+export type Project = {
+  id: string; name: string; path: string; namespace: string;
+  baseBranch: string; language: string; setup: Command[]; checks: Command[]; createdAt: string;
+  sourceUrl?: string; managed?: boolean; autoConfigure?: boolean;
+  runtime?: { mode: "host" | "container"; image?: string; toolchain: string; requirements: string[]; notes: string[] };
+  readiness?: ReadinessReport;
+  pinnedMemories?: string[];
+  source?: ProjectSource;
+  capabilities?: ProjectCapabilities;
+  folder?: { rootIdentity: string; snapshotId: string; snapshots: FolderSnapshot[] };
+};
+export type ProjectSource = {
+  kind: "local_git" | "remote_git" | "local_folder";
+  location: string;
+  ownership: "user" | "application" | "unknown";
+  provider?: "github";
+  initialRevision?: string;
+};
+export type FolderFile = { path: string; bytes: number; sha256: string; mode: number };
+export type FolderInspection = {
+  id: string; root: string; fingerprint: string; inspectedAt: string; expiresAt: string;
+  files: FolderFile[]; excluded: { path: string; reason: string }[]; blockers: string[];
+  totalBytes: number; configuration: Pick<Project, "language" | "setup" | "checks" | "runtime">;
+  existingProjectId?: string; existingProjectName?: string; existingSnapshotId?: string;
+};
+export type FolderSnapshot = { id: string; path: string; manifestPath: string; revision: string; fingerprint: string; createdAt: string };
+export type FolderManifest = {
+  version: 1; snapshotId: string; projectId: string; root: string; rootIdentity: string;
+  fingerprint: string; inspectedAt: string; createdAt: string; revision: string;
+  files: FolderFile[]; excluded: { path: string; reason: string }[];
+};
+export type FolderApplyResult = { status: "applied" | "conflict" | "partial"; candidateSha: string; snapshotId: string; at: string; applied: string[]; conflicts: { path: string; reason: string }[]; backupDirectory?: string };
+export type Capability = {
+  status: "ready" | "needs_action" | "not_checked" | "unavailable";
+  detail: string;
+  action?: "check" | "settings" | "engines";
+};
+export type ProjectCapabilities = {
+  inspection: Capability; repair: Capability; review: Capability; memory: Capability; publication: Capability;
+};
+export type ImportOperation = {
+  id: string; source: { path?: string; url?: string };
+  status: "running" | "completed" | "cancelled" | "failed" | "interrupted";
+  startedAt: string; updatedAt: string; projectId?: string; error?: string;
+  staging?: { path: string; ownership: "application" };
+};
+export type ReadinessItem = { id: string; name: string; status: "ready" | "warning" | "action_required" | "not_checked"; detail: string; action?: string; url?: string };
+export type ReadinessReport = {
+  checkedAt: string; ready: boolean; items: ReadinessItem[];
+  scope?: "inspection" | "repair";
+  inspection?: { ready: boolean; revision?: string };
+  policy?: { review: "required" | "best_effort" | "skipped"; memory: "required" | "transient_fallback" | "optional" | "local_only" };
+};
+export type MemoryReceipt = { id: string; kind: "outcome" | "accepted" | "diagnostic"; status: "pending" | "synced" | "local_only"; createdAt: string; attempts: number; episodeId?: string; error?: string; nextRetryAt?: string };
+export type PhaseId = "prepare" | "diagnose" | "recall" | "edit" | "validate" | "review" | "remember";
+export type Phase = { id: PhaseId; status: "pending" | "running" | "done" | "failed" | "skipped"; detail: string };
+export type Fact = {
+  uuid: string;
+  fact: string;
+  source: string[];
+  validAt?: string;
+  invalidAt?: string;
+  kind?: "accepted" | "checked" | "diagnostic";
+  commitSha?: string;
+  acceptance?: "explicit_user_acceptance" | "automatic_candidate_check";
+};
+export type FactTombstone = { uuid: string; namespace: string; deletedAt: string };
+export type Finding = { id: string; file: string; line?: number; severity: string; body: string };
+export type DiagnosticObservation = { message: string; file?: string; line?: number; column?: number; outputLine: number; sourceText: string };
+export type CheckResult = { command: Command; code: number | null; output: string; at: string; error?: string; observations?: DiagnosticObservation[]; commitSha?: string; treeHash?: string };
+export type RunStatus = "running" | "awaiting_fix" | "awaiting_memory" | "completed" | "blocked" | "failed" | "cancelled";
+export type Run = {
+  sourceSnapshotId?: string;
+  folderApply?: FolderApplyResult;
+  kind?: "change" | "ask";
+  answer?: string;
+  reviewError?: string;
+  reviewEvidence?: { engine: string; model?: string; endpoint?: string; commit: string; coverage: "complete" | "incomplete"; files: string[]; summary?: string; reason?: string };
+  recallStatus?: "recalled" | "unavailable" | "disabled";
+  id: string; projectId: string; projectName: string; task: string; createdAt: string; updatedAt: string;
+  status: RunStatus; phases: Phase[]; attempt: number; branch: string; worktree: string;
+  baseSha: string; candidateSha: string; reviewedSha: string; settings: Settings;
+  facts: Fact[]; findings: Finding[]; checks: CheckResult[]; diff: string; changedFiles: string[];
+  events: { at: string; phase: PhaseId; message: string }[]; error?: string; memoryNote?: string;
+  comparisonBranch?: string; originalDirty?: boolean; memoryReceipts?: MemoryReceipt[];
+  baseline?: { startedAt: string; completedAt?: string; checks: CheckResult[]; plan: Command[] };
+  validationRuntime?: Project["runtime"];
+  snapshotId?: string;
+};
+export type StoreData = { schemaVersion?: number; settings: Settings; projects: Project[]; runs: Run[]; tombstones?: FactTombstone[]; imports?: ImportOperation[] };
+export type EngineStatus = { id: string; name: string; ready: boolean; detail: string };
+export type { ProjectOverview } from "./project-overview";
+export type { MemoryTimelineItem, MemoryTimelineResult } from "./memory-timeline";
+export type { RunComparisonResult, RunSideComparison, DayGroup } from "./history-summary";
+
+
+

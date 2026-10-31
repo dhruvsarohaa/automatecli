@@ -1,0 +1,40 @@
+export function modelEndpoint(value: string): URL {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error("Set a valid model endpoint, for example http://127.0.0.1:11434/v1."); }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
+  if ((url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) || url.username || url.password || url.search || url.hash) {
+    throw new Error("Use HTTPS or a loopback HTTP model endpoint, without embedded credentials, query parameters or fragments.");
+  }
+  url.pathname = url.pathname.replace(/\/+$/, "") + "/";
+  return url;
+}
+
+export function endpointLocation(value: string): string {
+  try {
+    const url = modelEndpoint(value);
+    return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ? "Loopback endpoint" : "Remote endpoint";
+  } catch { return "Endpoint not configured"; }
+}
+
+// Bounds both successful and error bodies, including chunked responses without Content-Length.
+export async function modelJson(url: URL, init: RequestInit, signal: AbortSignal, limit = 262_144): Promise<unknown> {
+  const response = await fetch(url, { ...init, signal, redirect: "error" });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Model endpoint returned HTTP ${response.status}. Check the model, endpoint, authentication and provider availability.`);
+  }
+  if (!response.body) throw new Error("Model endpoint returned an empty response.");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new Error("Model response exceeded the bounded response limit. No complete review was recorded.");
+      chunks.push(value);
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw new Error("Model endpoint did not return valid JSON."); }
+}

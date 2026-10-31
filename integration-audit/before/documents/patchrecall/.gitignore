@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.engines/
+.patchrecall/
+.env
+.env.local
+__pycache__/
+*.tsbuildinfo
+test-results/
+models/artifacts/
+models/data/
+models/.venv/
+models/registry.local.json
+models/providers.local.json

@@ -1,0 +1,6 @@
+[
+  "patchrecall/src/components/workspace.tsx",
+  "patchrecall/src/components/project-insights.tsx",
+  "patchrecall/src/components/folder-source.tsx",
+  "patchrecall/src/components/project-connection.tsx"
+]

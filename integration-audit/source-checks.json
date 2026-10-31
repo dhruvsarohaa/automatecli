@@ -1,0 +1,19 @@
+{
+  "checkedAt": "2026-10-31T08:14:37.375Z",
+  "diffCheck": {
+    "exitCode": 0,
+    "passed": true
+  },
+  "conflictMarkers": {
+    "exitCode": 1,
+    "passed": true,
+    "matches": ""
+  },
+  "normalizedLogs": [
+    "phase-layout-tests.log",
+    "ui-check.log",
+    "final-build.log"
+  ],
+  "archivedFailure": "failure-earlier-1793432804925.json",
+  "passed": true
+}

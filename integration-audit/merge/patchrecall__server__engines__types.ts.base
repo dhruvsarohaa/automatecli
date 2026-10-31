@@ -1,0 +1,68 @@
+import type { Command, Finding, Project, ReadinessItem, Run, Settings } from "../types";
+
+export interface RepairOptions {
+  signal?: AbortSignal;
+  feedback?: string;
+  artifactsFolder?: string;
+  onOutput?: (text: string) => void;
+}
+
+export interface RepairResult {
+  code: number;
+  output: string;
+  stdout?: string;
+  logPath?: string;
+}
+
+export interface RepairEngine {
+  readonly id: string;
+  readonly name: string;
+  repair(run: Run, project: Project, options?: RepairOptions): Promise<RepairResult>;
+  checkReadiness?(settings: Settings, signal?: AbortSignal): Promise<{ ready: boolean; detail: string }>;
+}
+
+export interface ReviewOptions {
+  signal?: AbortSignal;
+  artifactsFolder?: string;
+}
+
+export interface ReviewResult {
+  findings: Finding[];
+  raw: unknown;
+  reviewedSha: string;
+  contractVersion?: string;
+  stdout?: string;
+  output?: string;
+}
+
+export interface ReviewEngine {
+  readonly id: string;
+  readonly name: string;
+  review(run: Run, project: Project, options?: ReviewOptions): Promise<ReviewResult>;
+  checkReadiness?(project: Project, settings: Settings, signal?: AbortSignal): Promise<ReadinessItem>;
+}
+
+export interface MemoryEngine {
+  readonly id?: string;
+  readonly name?: string;
+  request<T>(operation: string, project: Project | null, settings: Settings, payload?: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
+  checkReadiness?(settings: Settings, options?: { probeWrite?: boolean; signal?: AbortSignal }): Promise<{ ready: boolean; detail: string }>;
+}
+
+export interface EngineAttribution {
+  id: string;
+  role: "repair" | "review" | "memory";
+  name: string;
+  adapter: string;
+  authors: string;
+  license: string;
+  url: string;
+  description: string;
+  notice: string;
+}
+
+export interface EngineRegistrySettings {
+  repair?: string;
+  review?: string;
+  memory?: string;
+}

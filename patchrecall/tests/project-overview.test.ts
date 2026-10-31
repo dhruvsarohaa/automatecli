@@ -34,6 +34,13 @@ test("cleanReadmeExcerpt handles null, empty, or undefined input safely", () => 
   assert.equal(cleanReadmeExcerpt(undefined as any), "");
 });
 
+test("escaped README headings do not become a project description", () => {
+  const text = cleanReadmeExcerpt('\\# TruthLens\n\nA fact-checking research project.\n\n\\- \\*\\*Features\\*\\*');
+  assert.ok(text.startsWith('# TruthLens'));
+  assert.ok(!text.includes('\\#'));
+  assert.equal(text.split(/\n\n/).find(line => !/^(#|[-*] )/.test(line)), 'A fact-checking research project.');
+});
+
 test("buildProjectOverview builds full overview with README, detected repo facts, and accepted conventions", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "overview-test-"));
   try {
@@ -184,8 +191,14 @@ test("Api exposes GET /api/projects/:id/overview endpoint", async () => {
     };
 
     await api.handle(mockReq, mockRes);
+    await api.intelligence.wait("proj-123");
     assert.equal(status, 200);
     const data = JSON.parse(payload);
+    assert.equal(typeof data.summary, "object");
+    assert.equal(data.summary.whatItDoes.length, 2);
+    assert.ok(Array.isArray(data.claimEvidence));
+    assert.ok(data.claimEvidence.some((claim: { path: string; basis: string[] }) => claim.path === "/whatItDoes/0" && claim.basis.includes("inspection")));
+    assert.deepEqual(Object.keys(data.summary).sort(), ["whatItDoes", "coreFeatures", "mainWorkflows", "architecture", "gettingStarted", "contributionStartingPoints", "unknowns"].sort());
     assert.equal(data.projectId, "proj-123");
     assert.equal(data.readme.present, true);
     assert.match(data.readme.excerpt, /API Overview Test/);

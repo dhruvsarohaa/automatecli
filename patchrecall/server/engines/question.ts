@@ -1,14 +1,17 @@
-import { readFile, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { git, redact } from "../process";
+import { allowedContextFile } from "../context-policy";
+import type { Project } from "../types";
 
 // Bound the source supplied to the model. A repository map alone contains
 // signatures, which is insufficient evidence for questions about behavior.
-export async function repositoryQuestionContext(worktree: string, question: string) {
+export async function repositoryQuestionContext(worktree: string, question: string, project?: Project) {
   const files = (await git(worktree, ["ls-files", "-z"])).split("\0").filter(Boolean);
   const tokens = question.toLowerCase().match(/[a-z][a-z0-9_]{2,}/g) || [];
   const allowed = files.filter(file =>
-    /\.(?:[cm]?[jt]sx?|py|java|kt|go|rs|rb|php|c|cpp|h|cs|swift|md|json|toml|ya?ml|sql|sh)$/i.test(file)
+    (!project || allowedContextFile(project, file))
+    && /\.(?:[cm]?[jt]sx?|py|java|kt|go|rs|rb|php|c|cpp|h|cs|swift|md|json|toml|ya?ml|sql|sh)$/i.test(file)
     && !/(?:^|\/)(?:\.env[^/]*|node_modules|vendor|dist|build|\.next|\.engines|\.patchrecall)(?:\/|$)|(?:lock|credentials|secrets?)(?:\.|\/|$)/i.test(file));
   const score = (file: string) => tokens.reduce((n, token) => n + (file.toLowerCase().includes(token) ? 4 : 0), /readme/i.test(file) ? 2 : 0);
   const ranked = [...allowed].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
@@ -16,9 +19,14 @@ export async function repositoryQuestionContext(worktree: string, question: stri
   let budget = 80_000;
   const sections: string[] = [];
   for (const file of ranked.slice(0, 24)) {
-    const resolved = await realpath(path.join(worktree, file)).catch(() => "");
+    const candidate = path.join(root, file);
+    const stat = await lstat(candidate).catch(() => null);
+    if (!stat?.isFile() || stat.isSymbolicLink()) continue;
+    const resolved = await realpath(candidate).catch(() => "");
     const relative = resolved && path.relative(root, resolved);
     if (!resolved || path.isAbsolute(relative || "") || relative === ".." || relative?.startsWith(".." + path.sep)) continue;
+    const samePath = process.platform === "win32" ? resolved.toLowerCase() === candidate.toLowerCase() : resolved === candidate;
+    if (!samePath || project && !allowedContextFile(project, relative.replaceAll(path.sep, "/"))) continue;
     const contents = await readFile(resolved, "utf8").catch(() => "");
     if (!contents || contents.includes("\0")) continue;
     const excerpt = contents.slice(0, Math.min(12_000, budget));

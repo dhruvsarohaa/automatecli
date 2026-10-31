@@ -25,7 +25,7 @@ export function parseDiffStats(diff?: string | null): DiffStats {
 
 export function formatRunOutcome(run?: Partial<Run> | null): string {
   if (run?.kind === "ask") return run.answer ? "Repository answer saved; no code changes or checks claimed." : "Read-only repository question.";
-  if (run?.reviewError) return "Checks captured; hosted review unavailable. Candidate retained as unreviewed evidence.";
+  if (run?.reviewError) return "Checks captured; review skipped or unavailable. Candidate retained as unreviewed evidence.";
   if (!run || typeof run !== "object") {
     return "No run data available";
   }

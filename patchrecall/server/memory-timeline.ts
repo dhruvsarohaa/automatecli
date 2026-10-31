@@ -1,4 +1,4 @@
-import type { Project, Run } from "./types";
+import type { FactTombstone, MemoryReceipt, Project, Run } from "./types";
 import { checkPassed } from "./diagnostics";
 
 export interface MemoryTimelineItem {
@@ -10,7 +10,7 @@ export interface MemoryTimelineItem {
   runId: string;
   runTask: string;
   commitSha?: string;
-  syncStatus: "synced" | "pending";
+  syncStatus: MemoryReceipt["status"];
   syncError?: string;
   usedInLaterRunsCount: number;
   usedInRunIds: string[];
@@ -28,7 +28,7 @@ export interface MemoryTimelineResult {
   };
 }
 
-export function buildMemoryTimeline(project: Project, runs: Run[] = []): MemoryTimelineResult {
+export function buildMemoryTimeline(project: Project, runs: Run[] = [], tombstones: FactTombstone[] = []): MemoryTimelineResult {
   if (!project || !project.id) {
     return {
       timeline: [],
@@ -38,6 +38,7 @@ export function buildMemoryTimeline(project: Project, runs: Run[] = []): MemoryT
 
   const projectRuns = (runs || []).filter(r => r && r.projectId === project.id);
   const pinnedIds = new Set(project.pinnedMemories || []);
+  const deleted = new Set(tombstones.filter(item => item.namespace === project.namespace).map(item => item.uuid));
 
   const items: MemoryTimelineItem[] = [];
 
@@ -52,10 +53,10 @@ export function buildMemoryTimeline(project: Project, runs: Run[] = []): MemoryT
     });
 
     // 1. Accepted convention item
-    if (run.memoryNote && typeof run.memoryNote === "string" && run.memoryNote.trim()) {
+    if (run.memoryNote && typeof run.memoryNote === "string" && run.memoryNote.trim() && !deleted.has(`conv-${run.id}`)) {
       const convId = `conv-${run.id}`;
       const acceptedReceipt = (run.memoryReceipts || []).find(r => r && r.kind === "accepted");
-      const syncStatus: "synced" | "pending" = acceptedReceipt?.status === "synced" ? "synced" : "pending";
+      const syncStatus = acceptedReceipt?.status || "local";
 
       const noteText = run.memoryNote.trim();
 
@@ -101,10 +102,10 @@ export function buildMemoryTimeline(project: Project, runs: Run[] = []): MemoryT
     const findingsZero = !run.findings || run.findings.length === 0;
     const isCompleted = run.status === "completed";
 
-    if (isCompleted && checksPassedAll && findingsZero && run.reviewedSha && !run.reviewError) {
+    if (isCompleted && checksPassedAll && findingsZero && run.reviewedSha && !run.reviewError && run.reviewedSha === run.candidateSha && !deleted.has(`outcome-${run.id}`)) {
       const outcomeId = `outcome-${run.id}`;
       const outcomeReceipt = (run.memoryReceipts || []).find(r => r && r.kind === "outcome");
-      const syncStatus: "synced" | "pending" = outcomeReceipt?.status === "synced" ? "synced" : "pending";
+      const syncStatus = outcomeReceipt?.status || "local";
 
       const usedInRuns = laterRuns.filter(laterRun => {
         if (!laterRun.facts || !Array.isArray(laterRun.facts) || laterRun.facts.length === 0) return false;

@@ -116,7 +116,7 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
     case "awaiting_memory": {
       if (run?.reviewError) return {
         status, label: "Checks passed · unreviewed", shortLabel: "Unreviewed", iconName: "awaiting_fix",
-        explanation: "Hosted review did not complete. Finish to keep the checked candidate and diagnostic evidence; no clean review or approved convention is claimed.",
+        explanation: "Review did not complete. Finish to keep the checked candidate and diagnostic evidence; no clean review or approved convention is claimed.",
         actions: [{ label: "Finish (keep evidence)", kind: "discard" }],
       };
       return {

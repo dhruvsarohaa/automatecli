@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { gitEnvironment } from "./env";
 import type { Command } from "./types";
+import { redactCredentials } from "./credentials";
 
 export function findExecutable(name: string): string | null {
   const folders = path.isAbsolute(name) ? [""] : (process.env.PATH || "").split(path.delimiter);
@@ -25,7 +26,7 @@ export class CommandExecutionError extends Error {
 }
 
 export function redact(text: string) {
-  let clean = text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
+  let clean = redactCredentials(text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, ""));
   for (const [name, value] of Object.entries(process.env)) {
     if (/(KEY|TOKEN|SECRET|PASSWORD)/i.test(name) && value && value.length >= 6) {
       clean = clean.split(value).join("[redacted]");

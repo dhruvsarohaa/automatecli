@@ -1,0 +1,100 @@
+import { existsSync } from "node:fs";
+import { loadEnvFile } from "node:process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { credentialValue, localCredential } from "./credentials";
+import type { CodingConnection } from "./types";
+
+const serverDir = path.dirname(fileURLToPath(import.meta.url));
+const searchDirs = [
+  process.cwd(),
+  path.join(process.cwd(), "patchrecall"),
+  path.resolve(serverDir, ".."),
+];
+
+for (const dir of searchDirs) {
+  for (const file of [".env", ".env.local"]) {
+    const full = path.resolve(dir, file);
+    if (existsSync(full)) {
+      try {
+        loadEnvFile(full);
+      } catch {
+        // ignore parse errors in optional local env files
+      }
+    }
+  }
+}
+
+if (!process.env.GEMINI_API_KEY && process.env.GOOGLE_API_KEY) {
+  process.env.GEMINI_API_KEY = process.env.GOOGLE_API_KEY;
+}
+
+export function projectEnvironment(): Record<string, string> {
+  const allowed = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|COMMONPROGRAMFILES|LANG|LC_ALL|JAVA_HOME|JDK_HOME|CARGO_HOME|RUSTUP_HOME|GOPATH|GOROOT|UV_CACHE_DIR|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
+  return Object.fromEntries(
+    Object.entries(process.env).filter((entry): entry is [string, string] => allowed.test(entry[0]) && entry[1] !== undefined)
+  );
+}
+
+export function gitEnvironment(): Record<string, string> {
+  return {
+    ...projectEnvironment(),
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+  };
+}
+
+export function aiderEnvironment(model?: string, connection?: CodingConnection): Record<string, string> {
+  const env: Record<string, string> = {
+    ...projectEnvironment(),
+    CI: "true",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  const googleKey = credentialValue("GOOGLE_API_KEY");
+  const geminiKey = localCredential("GEMINI_API_KEY") || localCredential("GOOGLE_API_KEY") || credentialValue("GEMINI_API_KEY");
+  if (geminiKey) env.GEMINI_API_KEY = geminiKey;
+  if (googleKey) env.GOOGLE_API_KEY = googleKey;
+  if (!env.GEMINI_API_KEY && googleKey) env.GEMINI_API_KEY = googleKey;
+  if (!env.GOOGLE_API_KEY && geminiKey) env.GOOGLE_API_KEY = geminiKey;
+  for (const name of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"] as const) {
+    const value = credentialValue(name); if (value) env[name] = value;
+  }
+  if (connection?.baseUrl) {
+    if (connection.provider === "ollama") env.OLLAMA_API_BASE = connection.baseUrl;
+    else if (connection.provider === "compatible") env.OPENAI_API_BASE = connection.baseUrl;
+  }
+  if (connection?.mode === "local") {
+    delete env.GOOGLE_API_KEY; delete env.GEMINI_API_KEY; delete env.ANTHROPIC_API_KEY; delete env.OPENROUTER_API_KEY;
+    env.OPENAI_API_KEY = "local-not-required";
+  }
+  return env;
+}
+
+export function greptileEnvironment(): Record<string, string> {
+  const env: Record<string, string> = {
+    ...projectEnvironment(),
+    CI: "true",
+    GIT_TERMINAL_PROMPT: "0",
+    GREPTILE_TELEMETRY_DISABLED: "1",
+  };
+  const key = credentialValue("GREPTILE_API_KEY"); if (key) env.GREPTILE_API_KEY = key;
+  return env;
+}
+
+export function memoryEnvironment(settings?: { memoryProvider?: string }): Record<string, string> {
+  const env: Record<string, string> = {
+    ...projectEnvironment(),
+    PYTHONUNBUFFERED: "1",
+    GRAPHITI_TELEMETRY_ENABLED: "false",
+  };
+  for (const name of ["NEO4J_URI", "NEO4J_USER", "NEO4J_PASSWORD", "NEO4J_DATABASE"] as const) {
+    const value = credentialValue(name); if (value) env[name] = value;
+  }
+  const provider = settings?.memoryProvider || "gemini";
+  if (provider === "gemini") {
+    const key = credentialValue("GOOGLE_API_KEY") || credentialValue("GEMINI_API_KEY"); if (key) env.GOOGLE_API_KEY = key;
+  } else {
+    const key = credentialValue("OPENAI_API_KEY"); if (key) env.OPENAI_API_KEY = key;
+  }
+  return env;
+}

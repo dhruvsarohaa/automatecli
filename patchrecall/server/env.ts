@@ -2,6 +2,9 @@ import { existsSync } from "node:fs";
 import { loadEnvFile } from "node:process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { credentialValue, localCredential } from "./credentials";
+import type { CodingConnection } from "./types";
+import { modelEndpoint } from "./model-endpoint";
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const searchDirs = [
@@ -42,21 +45,36 @@ export function gitEnvironment(): Record<string, string> {
   };
 }
 
-export function aiderEnvironment(model?: string): Record<string, string> {
+export function aiderEnvironment(model?: string, connectionOrUrl?: CodingConnection | string): Record<string, string> {
+  const connection = typeof connectionOrUrl === "string" ? undefined : connectionOrUrl;
+  const baseUrl = typeof connectionOrUrl === "string" ? connectionOrUrl : connection?.baseUrl;
   const env: Record<string, string> = {
     ...projectEnvironment(),
     CI: "true",
     GIT_TERMINAL_PROMPT: "0",
   };
-  const googleKey = process.env.GOOGLE_API_KEY;
-  const geminiKey = process.env.GEMINI_API_KEY;
+  const googleKey = credentialValue("GOOGLE_API_KEY");
+  const geminiKey = localCredential("GEMINI_API_KEY") || localCredential("GOOGLE_API_KEY") || credentialValue("GEMINI_API_KEY");
   if (geminiKey) env.GEMINI_API_KEY = geminiKey;
   if (googleKey) env.GOOGLE_API_KEY = googleKey;
   if (!env.GEMINI_API_KEY && googleKey) env.GEMINI_API_KEY = googleKey;
   if (!env.GOOGLE_API_KEY && geminiKey) env.GOOGLE_API_KEY = geminiKey;
-  if (process.env.OPENAI_API_KEY) env.OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-  if (process.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-  if (process.env.OPENROUTER_API_KEY) env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
+  for (const name of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"] as const) {
+    const value = credentialValue(name); if (value) env[name] = value;
+  }
+  if (model?.startsWith("ollama")) {
+    const endpoint = baseUrl || process.env.OLLAMA_API_BASE || "http://127.0.0.1:11434";
+    env.OLLAMA_API_BASE = modelEndpoint(endpoint).href.replace(/\/$/, "");
+    if (process.env.OLLAMA_API_KEY) env.OLLAMA_API_KEY = process.env.OLLAMA_API_KEY;
+  } else if (baseUrl) {
+    if (!model?.startsWith("openai/")) throw new Error("A custom coding endpoint requires an openai/ or ollama_chat/ model identifier.");
+    env.OPENAI_API_BASE = modelEndpoint(baseUrl).href.replace(/\/$/, "");
+    if (!env.OPENAI_API_KEY && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseUrl).hostname)) env.OPENAI_API_KEY = "local-endpoint";
+  }
+  if (connection?.mode === "local") {
+    delete env.GOOGLE_API_KEY; delete env.GEMINI_API_KEY; delete env.ANTHROPIC_API_KEY; delete env.OPENROUTER_API_KEY;
+    env.OPENAI_API_KEY = "local-not-required";
+  }
   return env;
 }
 
@@ -67,10 +85,11 @@ export function greptileEnvironment(): Record<string, string> {
     GIT_TERMINAL_PROMPT: "0",
     GREPTILE_TELEMETRY_DISABLED: "1",
   };
+  const key = credentialValue("GREPTILE_API_KEY"); if (key) env.GREPTILE_API_KEY = key;
   // The CLI resolves settings through XDG_CONFIG_HOME and
   // binds authentication to the configured deployment. Use the same inputs
   // for readiness and review without inheriting unrelated provider secrets.
-  for (const name of ["GREPTILE_API_KEY", "GREPTILE_API_BASE_URL", "GREPTILE_AUTH_BASE_URL", "GREPTILE_WEB_BASE_URL", "XDG_CONFIG_HOME"]) {
+  for (const name of ["GREPTILE_API_BASE_URL", "GREPTILE_AUTH_BASE_URL", "GREPTILE_WEB_BASE_URL", "XDG_CONFIG_HOME"]) {
     if (process.env[name]) env[name] = process.env[name];
   }
   return env;
@@ -82,16 +101,14 @@ export function memoryEnvironment(settings?: { memoryProvider?: string }): Recor
     PYTHONUNBUFFERED: "1",
     GRAPHITI_TELEMETRY_ENABLED: "false",
   };
-  if (process.env.NEO4J_URI) env.NEO4J_URI = process.env.NEO4J_URI;
-  if (process.env.NEO4J_USER) env.NEO4J_USER = process.env.NEO4J_USER;
-  if (process.env.NEO4J_PASSWORD) env.NEO4J_PASSWORD = process.env.NEO4J_PASSWORD;
-  if (process.env.NEO4J_DATABASE) env.NEO4J_DATABASE = process.env.NEO4J_DATABASE;
+  for (const name of ["NEO4J_URI", "NEO4J_USER", "NEO4J_PASSWORD", "NEO4J_DATABASE"] as const) {
+    const value = credentialValue(name); if (value) env[name] = value;
+  }
   const provider = settings?.memoryProvider || "gemini";
   if (provider === "gemini") {
-    const googleKey = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
-    if (googleKey) env.GOOGLE_API_KEY = googleKey;
+    const key = credentialValue("GOOGLE_API_KEY") || credentialValue("GEMINI_API_KEY"); if (key) env.GOOGLE_API_KEY = key;
   } else {
-    if (process.env.OPENAI_API_KEY) env.OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+    const key = credentialValue("OPENAI_API_KEY"); if (key) env.OPENAI_API_KEY = key;
   }
   return env;
 }

@@ -1,0 +1,12 @@
+[
+  "patchrecall/.impeccable/surfaces/workspace-focus.md",
+  "patchrecall/CONNECTIONS.md",
+  "patchrecall/CURRENT_AUDIT.md",
+  "patchrecall/ENGINE_STATUS.md",
+  "patchrecall/IMPLEMENTATION_RELIABILITY_PLAN.md",
+  "patchrecall/REPOSITORY_PREPARATION.md",
+  "patchrecall/SMART_CONTEXT.md",
+  "patchrecall/TRUTHLENS_VALIDATION.md",
+  "patchrecall/python/gemini_scoring.py",
+  "patchrecall/scripts/benchmark-repository-context.ts"
+]

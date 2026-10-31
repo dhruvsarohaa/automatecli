@@ -1,0 +1,32 @@
+[
+  {
+    "file": "patchrecall/server/readiness.ts",
+    "conflictsResolved": 3,
+    "before": "9e458bbc3c3a721ca3d8cdd486c12d2fadab08d20a7b964bae9a842cc55a691f",
+    "after": "0c2bdca57aa309c663764cb3c78855fbaa8cc4c483407da87b0adda73c618475"
+  },
+  {
+    "file": "patchrecall/server/workflow.ts",
+    "conflictsResolved": 9,
+    "before": "8d7192f53de54d3eedbd30bb192d0c42011963df72eeb0e17bded312ce0c3ac9",
+    "after": "df5dcff2d6172e89dd34a299c83155befc7eceafe93de40a738e0504f8114bb7"
+  },
+  {
+    "file": "patchrecall/server/api.ts",
+    "conflictsResolved": 11,
+    "before": "c2b5f3d365388587d9d977ca0959a9fa3cb0d6babcca409e5f156762efd76047",
+    "after": "c2862d76909faf637169b73906d7e4ff9e31860bfae27ada88f197e6dce87db4"
+  },
+  {
+    "file": "patchrecall/server/index.ts",
+    "conflictsResolved": 1,
+    "before": "a097538907a0ab293ee2ed076b07bcec72c8e3d48d5aa93a14759a8a2b248da9",
+    "after": "7e35083cabc04f4946c2d31a1e4f05ed3a2d69551cec78c5a582a7a167164ae8"
+  },
+  {
+    "file": "patchrecall/tests/workflow.test.ts",
+    "conflictsResolved": 1,
+    "before": "4161a3b8253bc6770701e2bc125cca3bf1be509c5146e09161f80528a9715bd6",
+    "after": "c5a230d5f66b245d77ff683f20fd47a69fde725c83a904147c38a72b52cf5858"
+  }
+]

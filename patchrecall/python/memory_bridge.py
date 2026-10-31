@@ -53,9 +53,11 @@ async def main(request):
         from graphiti_core.llm_client.gemini_client import GeminiClient
         from graphiti_core.embedder.gemini import GeminiEmbedder, GeminiEmbedderConfig
         from graphiti_core.cross_encoder.gemini_reranker_client import GeminiRerankerClient
+        from google import genai
+        from gemini_scoring import GeminiScoringClient
         llm = GeminiClient(config=config)
         embedder = GeminiEmbedder(config=GeminiEmbedderConfig(api_key=api_key, embedding_model=settings["embeddingModel"], embedding_dim=768))
-        reranker = GeminiRerankerClient(config=rerank_config)
+        reranker = GeminiRerankerClient(config=rerank_config, client=GeminiScoringClient(genai.Client(api_key=api_key)))
     else:
         from graphiti_core.llm_client.openai_client import OpenAIClient
         from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient

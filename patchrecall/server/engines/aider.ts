@@ -8,6 +8,7 @@ import { baselineContext } from "../diagnostics";
 import { dataRoot } from "../store";
 import type { Project, Run, Settings } from "../types";
 import type { RepairEngine, RepairOptions, RepairResult } from "./types";
+import { localModels } from "../connections";
 import { questionAnswer, repositoryQuestionContext } from "./question";
 
 export class AiderRepairEngine implements RepairEngine {
@@ -27,13 +28,14 @@ export class AiderRepairEngine implements RepairEngine {
     const asking = run.kind === "ask";
     const taskText = [
       run.task,
+      run.implementationPlan ? `Implementation plan:\n${run.implementationPlan}` : "",
       asking ? "\nAnswer this question using the provided repository source. Cite relative file paths and distinguish facts from hypotheses. This is read-only: do not edit, create, delete or commit any repository files. No tests were run for this question." : baselineContext(run),
       options.feedback ? `\nFeedback for this attempt:\n${options.feedback}` : "",
       "\nWork only on this task. Preserve unrelated code. Do not commit, push, or modify credentials.",
     ].join("\n");
     await writeFile(taskFile, taskText);
     const sourceFile = path.join(folder, "repository-source.md");
-    if (asking) await writeFile(sourceFile, await repositoryQuestionContext(run.worktree, run.task));
+    if (asking) await writeFile(sourceFile, await repositoryQuestionContext(run.worktree, run.task, project));
 
     const aiderCmd = run.settings.aider?.command || "aider";
     const aiderArgs = run.settings.aider?.args || [];
@@ -45,6 +47,9 @@ export class AiderRepairEngine implements RepairEngine {
       "--no-auto-lint",
       "--no-auto-test",
       "--model", run.settings.model,
+      "--weak-model", run.settings.model,
+      ...(run.contextPacket ? ["--map-tokens", "0", ...run.contextPacket.files] : []),
+      ...(!asking && run.settings.aiderArchitect ? ["--architect", "--editor-model", run.settings.editorModel || run.settings.model, "--auto-accept-architect"] : []),
       "--message-file", taskFile,
       "--read", contextFile,
       "--chat-history-file", path.join(folder, "aider-history.md"),
@@ -69,7 +74,7 @@ export class AiderRepairEngine implements RepairEngine {
       signal: options.signal,
       timeoutMs: run.settings.timeoutSeconds * 1000,
       inheritEnv: false,
-      env: aiderEnvironment(run.settings.model),
+      env: aiderEnvironment(run.settings.model, run.settings.codingConnection || run.settings.codingBaseUrl),
       onOutput: options.onOutput,
     });
 
@@ -93,6 +98,11 @@ export class AiderRepairEngine implements RepairEngine {
 
   async checkReadiness(settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean } = {}): Promise<{ ready: boolean; detail: string }> {
     if (!settings.model.trim()) return { ready: false, detail: "Choose a coding model in Engines." };
+    if (settings.codingConnection?.mode === "local") {
+      const models = await localModels(settings.codingConnection, signal);
+      const model = settings.model.replace(/^(ollama_chat|ollama|openai)\//, "");
+      if (!models.includes(model)) return { ready: false, detail: "The selected model is not loaded on your local server. Load it or choose an available model in Engines." };
+    }
     const result = await execute({
       command: settings.aider.command || "aider",
       args: [...(settings.aider.args || []), "--version"],
@@ -100,7 +110,7 @@ export class AiderRepairEngine implements RepairEngine {
       timeoutMs: 20_000,
       signal,
       inheritEnv: false,
-      env: aiderEnvironment(settings.model),
+      env: aiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl),
     });
     if (result.code !== 0) return { ready: false, detail: result.output.trim().slice(-700) || "The coding executable did not report a version." };
     if (!options.probeModel) return { ready: true, detail: `${result.output.trim().slice(-700)}. Coding model request access has not been checked through Aider/LiteLLM.` };
@@ -138,7 +148,7 @@ export class AiderRepairEngine implements RepairEngine {
         signal,
         timeoutMs: Math.min(settings.timeoutSeconds * 1000, 60_000),
         inheritEnv: false,
-        env: aiderEnvironment(settings.model),
+        env: aiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl),
       });
       const ready = probe.code === 0 && probe.stdout.includes(expected);
       const providerStatus = probe.output.match(/"status"\s*:\s*"([A-Z_]+)"/)?.[1];

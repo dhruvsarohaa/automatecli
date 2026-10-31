@@ -1,0 +1,9 @@
+node_modules/
+.next/
+.engines/
+.patchrecall/
+.env
+.env.local
+__pycache__/
+*.tsbuildinfo
+test-results/

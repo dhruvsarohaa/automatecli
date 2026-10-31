@@ -28,6 +28,7 @@ export interface ReviewOptions {
 }
 
 export interface ReviewResult {
+  evidence?: Run["reviewEvidence"];
   findings: Finding[];
   raw: unknown;
   reviewedSha: string;
@@ -40,7 +41,7 @@ export interface ReviewEngine {
   readonly id: string;
   readonly name: string;
   review(run: Run, project: Project, options?: ReviewOptions): Promise<ReviewResult>;
-  checkReadiness?(project: Project, settings: Settings, signal?: AbortSignal): Promise<ReadinessItem>;
+  checkReadiness?(project: Project, settings: Settings, signal?: AbortSignal, options?: { probeModel?: boolean }): Promise<ReadinessItem>;
 }
 
 export interface MemoryEngine {

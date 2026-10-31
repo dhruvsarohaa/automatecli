@@ -7,6 +7,11 @@ import type { Command, Project } from "./types";
 
 export { findExecutable };
 
+export function filesystemIdentity(input: string): string {
+  const resolved = path.resolve(input);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 export function githubUrl(input: string): { url: string; owner: string; repository: string } {
   let value = input.trim();
   if (value.startsWith("git@github.com:")) value = "https://github.com/" + value.slice("git@github.com:".length);
@@ -25,17 +30,18 @@ export function githubUrl(input: string): { url: string; owner: string; reposito
 export class RepositoryConnector {
   private clones = new Map<string, Promise<Project>>();
   constructor(public directory: string, private run = execute) {}
-  async connect(input: { path?: string; url?: string }, signal?: AbortSignal) {
-    if (input.path && !input.url) return inspectProject(input.path);
+  async connect(input: { path?: string; url?: string }, signal?: AbortSignal, onStaging?: (path: string) => Promise<void>) {
+    signal?.throwIfAborted();
+    if (input.path && !input.url) return inspectProject(input.path, signal);
     if (!input.url || input.path) throw new Error("Choose either a GitHub URL or a local repository directory.");
     const source = githubUrl(input.url);
-    const key = source.url.toLowerCase();
+    const key = source.url;
     if (this.clones.has(key)) return this.clones.get(key)!;
-    const pending = this.clone(source, signal);
+    const pending = this.clone(source, signal, onStaging);
     this.clones.set(key, pending);
     try { return await pending; } finally { this.clones.delete(key); }
   }
-  private async clone(source: ReturnType<typeof githubUrl>, signal?: AbortSignal): Promise<Project> {
+  private async clone(source: ReturnType<typeof githubUrl>, signal?: AbortSignal, onStaging?: (path: string) => Promise<void>): Promise<Project> {
     const root = path.resolve(this.directory, "repositories");
     await mkdir(root, { recursive: true });
     const suffix = createHash("sha256").update(source.url.toLowerCase()).digest("hex").slice(0, 10);
@@ -43,7 +49,9 @@ export class RepositoryConnector {
     if (!existsSync(destination)) {
       const temporary = path.join(root, `.clone-${randomUUID()}`);
       try {
-        const result = await this.run({ command: "git", args: ["-c", "protocol.file.allow=never", "clone", "--progress", "--", source.url, temporary] }, {
+        await onStaging?.(temporary);
+        signal?.throwIfAborted();
+        const result = await this.run({ command: "git", args: ["-c", "protocol.file.allow=never", "-c", "core.longpaths=true", "clone", "--progress", "--", source.url, temporary] }, {
           timeoutMs: 300_000, signal, env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
         });
         if (result.code !== 0) throw new Error(`GitHub clone failed. Check the URL and your Git credentials/repository access. ${result.output.slice(-1000)}`);
@@ -55,8 +63,10 @@ export class RepositoryConnector {
     }
     const remote = await git(destination, ["remote", "get-url", "origin"]);
     if (githubUrl(remote).url.toLowerCase() !== source.url.toLowerCase()) throw new Error("The managed clone has a different origin. Inspect it before reconnecting.");
-    const project = await inspectProject(destination);
-    return { ...project, name: `${source.owner}/${source.repository}`, sourceUrl: source.url, managed: true };
+    signal?.throwIfAborted();
+    const project = await inspectProject(destination, signal);
+    return { ...project, name: `${source.owner}/${source.repository}`, sourceUrl: source.url, managed: true,
+      source: { ...project.source!, kind: "remote_git", location: source.url, provider: "github", ownership: "application" } };
   }
 }
 
@@ -156,16 +166,20 @@ export async function detectToolchain(folder: string, files: string[], readText?
   return { language, setup, checks, runtime: { mode: container ? "container" : "host", image: container ? image : undefined, toolchain, requirements, notes } };
 }
 
-export async function inspectProject(input: string): Promise<Project> {
+export async function inspectProject(input: string, signal?: AbortSignal): Promise<Project> {
+  signal?.throwIfAborted();
   const folder = await realpath(input).catch(error => { if (error.code === "ENOENT") throw new Error("That directory does not exist. Enter an existing repository directory or choose GitHub URL."); throw error; });
   if (!(await stat(folder)).isDirectory()) throw new Error("Choose a repository directory.");
-  const repository = await realpath(await git(folder, ["rev-parse", "--show-toplevel"]));
-  if (repository.toLowerCase() !== folder.toLowerCase()) throw new Error(`Use the repository root: ${repository}`);
-  const files = (await git(folder, ["ls-files"])).split("\n");
+  const repository = await realpath(await git(folder, ["rev-parse", "--show-toplevel"], signal));
+  if (filesystemIdentity(repository) !== filesystemIdentity(folder)) throw new Error(`Use the repository root: ${repository}`);
+  const files = (await git(folder, ["ls-files"], signal)).split("\n");
   const configuration = await detectToolchain(folder, files);
-  const branch = await git(folder, ["branch", "--show-current"]);
+  const branch = await git(folder, ["branch", "--show-current"], signal);
+  const initialRevision = await git(folder, ["rev-parse", "--verify", "HEAD^{commit}"], signal).catch(() => undefined);
+  signal?.throwIfAborted();
   return { id: randomUUID(), name: path.basename(folder), path: folder,
-    namespace: `repo_${createHash("sha256").update(folder.toLowerCase()).digest("hex").slice(0, 20)}`,
+    namespace: `repo_${createHash("sha256").update(filesystemIdentity(folder)).digest("hex").slice(0, 20)}`,
+    source: { kind: "local_git", location: folder, ownership: "user", initialRevision },
     baseBranch: branch || "HEAD", ...configuration, autoConfigure: true, createdAt: new Date().toISOString() };
 }
 

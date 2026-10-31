@@ -30,8 +30,8 @@ test("EngineRegistry manages adapters, defaults, and attribution metadata", () =
 
   // Defaults are registered
   const registered = registry.listRegistered();
-  assert.deepEqual(registered.repair, ["aider"]);
-  assert.deepEqual(registered.review, ["greptile"]);
+  assert.deepEqual(registered.repair, ["aider", "account-cli", "automatecli-fixer"]);
+  assert.deepEqual(registered.review, ["greptile", "local-model", "automatecli-reviewer", "none"]);
   assert.deepEqual(registered.memory, ["graphiti"]);
 
   assert.ok(registry.getRepair("aider") instanceof AiderRepairEngine);
@@ -53,7 +53,7 @@ test("EngineRegistry manages adapters, defaults, and attribution metadata", () =
 
   // Fallback to default when unknown id is requested
   assert.ok(registry.getRepair("unknown") instanceof AiderRepairEngine);
-  assert.ok(registry.getReview("unknown") instanceof GreptileReviewEngine);
+  assert.throws(() => registry.getReview("unknown"), /not registered/);
   assert.ok(registry.getMemory("unknown") instanceof GraphitiMemoryEngine);
 
   // Attributions include upstream licenses and notices

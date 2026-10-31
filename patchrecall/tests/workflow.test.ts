@@ -26,15 +26,16 @@ async function fixture(review = "clean", maxAttempts = 3) {
   const directory = await mkdtemp(path.join(tmpdir(), "patchrecall-test-"));
   const repo = path.join(directory, "repository"); const { mkdir } = await import("node:fs/promises"); await mkdir(repo);
   await git(repo, ["init", "-b", "main"]);
+  await writeFile(path.join(repo, "README.md"), "# Sum fixture\n\nUse named exports and preserve arithmetic regression checks.\n");
   await writeFile(path.join(repo, "sum.mjs"), "export const sum = (a,b) => a - b;\n");
   await writeFile(path.join(repo, "check.mjs"), "import { sum } from './sum.mjs'; if(sum(2,3)!==5) { console.error('sum.mjs:1:14: AssertionError: sum(2,3) must equal 5'); process.exit(1); }\n");
   await git(repo, ["add", "."]); await git(repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "Initial fixture"]);
   await git(repo, ["remote", "add", "origin", "https://github.com/example/fixture.git"]);
-  const project = await inspectProject(repo); project.autoConfigure = false; project.checks = [{ command: process.execPath, args: ["check.mjs"] }];
+  const project = await inspectProject(repo); project.autoConfigure = false; project.visibility = "public"; project.contextPolicy = "public"; project.smartContext = false; project.checks = [{ command: process.execPath, args: ["check.mjs"] }];
   const store = new Store(path.join(directory, "data")); await store.load();
   const script = path.resolve("tests/fixture-engine.mjs");
   store.data.projects = [project]; store.data.settings = { ...defaults(), model: "fixture-model", memoryModel: "fixture", embeddingModel: "fixture", rerankerModel: "fixture", maxAttempts,
-    aider: { command: process.execPath, args: [script, "aider"] }, greptile: { command: process.execPath, args: [script, "greptile", review] } };
+    reviewMode: "greptile", aider: { command: process.execPath, args: [script, "aider"] }, greptile: { command: process.execPath, args: [script, "greptile", review] } };
   const memory = new FixtureMemory(); const workflow = new Workflow(store, memory);
   getDefaultRegistry().registerRepair({ id: "process-fixture", name: "Process fixture",
     repair: (run, project, options) => new AiderRepairEngine().repair(run, project, options),
@@ -47,6 +48,47 @@ async function settled(workflow: Workflow, run: Run) {
   while (workflow.controllers.has(run.id)) { if (Date.now() > deadline) throw new Error("Workflow fixture timed out."); await new Promise(resolve => setTimeout(resolve, 25)); }
 }
 
+test("structured phases apply sequentially and become verified only after candidate checks and review", async () => {
+  const f = await fixture(); f.project.smartContext = true;
+  f.workflow.edit = async () => { throw Error("Phased execution must not launch autonomous repair"); };
+  f.workflow.textGenerator = async (_settings, prompt) => {
+    if (prompt.startsWith("Create a concise")) return JSON.stringify({ phases: [
+      { id: "sum-fix", title: "Fix arithmetic", description: "Correct sum.mjs arithmetic", dependencies: [], permittedFiles: ["sum.mjs"], acceptanceCriteria: ["sum(2,3) equals 5"] },
+      { id: "docs", title: "Check documentation", description: "Check existing README exports guidance", dependencies: ["sum-fix"], permittedFiles: ["README.md"], acceptanceCriteria: ["Named exports documented"] },
+    ] });
+    const run = f.store.data.runs[0], phase = run.implementationPhases![run.currentPhaseIndex!];
+    if (phase.id === "docs") {
+      assert.equal(run.implementationPhases![0].status, "applied");
+      return JSON.stringify({ noChangeNeeded: true, reason: "The existing README already documents named exports.", evidence: ["README.md says Use named exports and preserve arithmetic regression checks."] });
+    }
+    const context = JSON.parse(await readFile(path.join(f.workflow.artifacts(run), `phase-${run.attempt}-${phase.number}-context.json`), "utf8"));
+    return JSON.stringify({ edits: [{ path: "sum.mjs", baseHash: context.targets[0].baseHash, changes: [{ search: "a - b", replace: "a + b" }] }] });
+  };
+  const run = await f.workflow.create(f.project, "Correct arithmetic with a bounded implementation plan."); await settled(f.workflow, run);
+  assert.equal(run.status, "awaiting_memory", run.error); assert.equal(run.implementationPhases?.[0].status, "verified"); assert.equal(run.implementationPhases?.[1].status, "no-change-needed");
+  assert.equal(run.checks[0].code, 0); assert.equal(run.candidateSha, run.reviewedSha); assert.ok(run.implementationPhases?.[0].validation?.passed);
+  assert.equal(run.metrics?.outcome, "candidate-ready"); assert.equal(run.metrics?.active, false);
+  assert.ok(run.metrics!.operations.context!.calls >= 1); assert.ok(run.metrics!.operations.model!.calls >= 3);
+  assert.equal(run.metrics!.operations.apply!.calls, 1); assert.equal(run.metrics!.operations.validation!.calls, 2);
+  assert.equal(run.metrics!.operations.review!.calls, 1); assert.ok(run.metrics!.operations.persistence!.calls > 0);
+  assert.equal(run.metrics!.counters.editExecutions, 2); assert.equal(run.metrics!.counters.fallbacks, 0);
+});
+
+test("phase repair attempts remain bounded and retain earlier operation receipts", async () => {
+  const f = await fixture("clean", 2); f.project.smartContext = true;
+  f.workflow.edit = async () => { throw Error("Phased repair must not launch autonomous repair"); };
+  f.workflow.textGenerator = async (_settings, prompt) => {
+    if (prompt.startsWith("Create a concise")) return JSON.stringify({ phases: [{ id: "sum-fix", title: "Arithmetic", description: "Correct sum.mjs", dependencies: [], permittedFiles: ["sum.mjs"], acceptanceCriteria: ["Sum regression passes"] }] });
+    const run = f.store.data.runs[0];
+    const context = JSON.parse(await readFile(path.join(f.workflow.artifacts(run), `phase-${run.attempt}-1-context.json`), "utf8"));
+    return JSON.stringify({ edits: [{ path: "sum.mjs", baseHash: context.targets[0].baseHash, changes: [{ search: run.attempt === 1 ? "a - b" : "a * b", replace: run.attempt === 1 ? "a * b" : "a + b" }] }] });
+  };
+  const run = await f.workflow.create(f.project, "Correct arithmetic and repair any observed regression."); await settled(f.workflow, run);
+  assert.equal(run.status, "awaiting_memory", run.error); assert.equal(run.attempt, 2);
+  assert.deepEqual(run.implementationPhases?.[0].attempts?.map(attempt => attempt.attempt), [1, 2]);
+  assert.equal(run.implementationPhases?.[0].status, "verified");
+  assert.match(await readFile(path.join(f.workflow.artifacts(run), "candidate-checks-1.json"), "utf8"), /must equal 5/);
+});
 test("repository questions do not require checks or external memory/review and preserve source", async () => {
   const f = await fixture();
   f.project.checks = [];
@@ -96,17 +138,17 @@ test("required hosted review still blocks when the real reviewer is unavailable"
   const f = await fixture();
   f.workflow.customReviewEngine = { id: "required-review", name: "Required review", async review() { throw new Error("Hosted review is unavailable."); } };
   const run = await f.workflow.create(f.project, "Correct sum without bypassing required review."); await settled(f.workflow, run);
-  assert.equal(run.status, "blocked"); assert.equal(run.reviewedSha, ""); assert.equal(run.reviewError, undefined);
+  assert.equal(run.status, "blocked"); assert.equal(run.reviewedSha, ""); assert.match(run.reviewError!, /Hosted review is unavailable/);
 });
 function allowEmptyMemoryRepair(f: Awaited<ReturnType<typeof fixture>>) {
-  // The existing process fixture intentionally requires recalled facts. This fixture
-  // checks the empty-memory workflow boundary without changing that separate test file.
+  // Graph failure must not erase committed local context.
   f.workflow.customRepairEngine = {
     id: "empty-memory-fixture", name: "Empty-memory fixture",
     async repair(run) {
-      assert.deepEqual(run.facts, []);
+      assert.ok(!run.facts.some(fact => fact.uuid === "f1"));
+      assert.ok(run.facts.some(fact => fact.kind === "context"));
       await writeFile(path.join(run.worktree, "sum.mjs"), "export const sum = (a,b) => a + b;\n");
-      return { code: 0, output: "Fixture repair with no recalled facts." };
+      return { code: 0, output: "Fixture repair with local context during graph failure." };
     },
   };
 }
@@ -123,8 +165,9 @@ test("real Git worktree, process adapters, review repair, and accepted memory ar
   assert.equal(run.checks[0].code, 0); assert.equal(run.findings.length, 0);
   await f.workflow.action(run, "remember", "Use named exports and retain regression evidence."); await settled(f.workflow, run);
   assert.equal(run.status, "completed"); assert.equal(run.phases.find(phase => phase.id === "remember")?.status, "done");
-  const accepted = f.memory.operations.find(operation => operation.operation === "remember" && JSON.stringify(operation.payload).includes("explicit_user_acceptance"))!;
-  assert.equal(accepted.namespace, f.project.namespace); assert.ok(JSON.stringify(accepted.payload).includes(run.reviewedSha));
+  const accepted = f.workflow.local.search(f.project.id, "named exports", "accepted");
+  assert.equal(accepted.total, 1); assert.equal(accepted.documents[0].commitSha, run.reviewedSha);
+  assert.equal(f.memory.operations.length, 0);
   const saved = JSON.parse(await readFile(path.join(f.store.directory, "state.json"), "utf8")); assert.equal(saved.runs[0].status, "completed");
 });
 test("failed validation feeds another coding attempt before review", async () => {
@@ -154,21 +197,43 @@ test("dirty original checkouts are preserved while coding uses committed HEAD", 
   assert.equal(await git(f.repo, ["branch", "--show-current"]), "main");
   assert.equal(await git(f.repo, ["rev-parse", run.comparisonBranch!]), run.baseSha);
 });
-test("memory service errors stop the full workflow explicitly", async () => {
+test("graph service errors do not block local recall or verified work", async () => {
   const f = await fixture(); f.workflow.memory = { async request() { throw new Error("Graphiti unavailable"); } };
   const run = await f.workflow.create(f.project, "Correct the sum implementation."); await settled(f.workflow, run);
-  assert.equal(run.status, "blocked"); assert.match(run.error!, /Graphiti unavailable/); assert.equal(run.candidateSha, "");
+  assert.equal(run.status, "awaiting_memory"); assert.ok(run.candidateSha);
+  assert.ok(f.workflow.local.search(f.project.id, "sum", "context").total > 0);
+  assert.equal(run.memoryReceipts?.[0].status, "local");
+});
+
+test("recall stays on the captured baseline if the original checkout advances during a task", async () => {
+  const f = await fixture();
+  const phase = f.workflow.phase.bind(f.workflow);
+  f.workflow.phase = async (run, id, status, detail) => {
+    await phase(run, id, status, detail);
+    if (id === "recall" && status === "running") {
+      await writeFile(path.join(f.repo, "README.md"), "# New unrelated checkout context\nThis is from a later commit, outside the captured baseline.");
+      await git(f.repo, ["add", "README.md"]);
+      await git(f.repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "Advance original fixture"]);
+    }
+  };
+  const run = await f.workflow.create(f.project, "Correct the sum implementation with committed context."); await settled(f.workflow, run);
+  assert.equal(run.status, "awaiting_memory");
+  assert.notEqual(await git(f.repo, ["rev-parse", "HEAD"]), run.baseSha);
+  assert.ok(run.facts.some(fact => fact.kind === "context"));
+  assert.ok(run.facts.filter(fact => fact.kind === "context").every(fact => fact.commitSha === run.baseSha));
 });
 
 test("transient search retries twice before recovering on the third attempt", async () => {
   const f = await fixture(); const original = f.memory.request.bind(f.memory);
+  Object.assign(f.store.data.settings, { memoryMode: "hybrid", graphRecall: true, memoryPolicy: "required" });
   let searches = 0;
   f.memory.request = async (operation, project, settings, payload) => {
     if (operation === "search" && ++searches < 3) throw new Error(searches === 1 ? "HTTP 429 RESOURCE_EXHAUSTED" : "HTTP 503 UNAVAILABLE");
     return original(operation, project, settings, payload);
   };
   const run = await f.workflow.create(f.project, "Correct sum after transient memory failures."); await settled(f.workflow, run);
-  assert.equal(searches, 3); assert.equal(run.status, "awaiting_memory"); assert.equal(run.facts.length, 1);
+  assert.equal(searches, 3); assert.equal(run.status, "awaiting_memory");
+  assert.ok(run.facts.some(fact => fact.uuid === "f1")); assert.ok(run.facts.some(fact => fact.kind === "context"));
 });
 
 test("exhausted transient search blocks by default and empty memory requires exact opt-in", async () => {
@@ -177,13 +242,15 @@ test("exhausted transient search blocks by default and empty memory requires exa
     for (const flag of [undefined, "true", "1"]) {
       if (flag === undefined) delete process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; else process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = flag;
       const f = await fixture(); const original = f.memory.request.bind(f.memory); let searches = 0;
+      Object.assign(f.store.data.settings, { memoryMode: "hybrid", graphRecall: true, memoryPolicy: "required" });
       if (flag === "1") allowEmptyMemoryRepair(f);
       f.memory.request = async (operation, project, settings, payload) => {
         if (operation === "search") { searches++; throw new Error("HTTP 503 UNAVAILABLE"); }
         return original(operation, project, settings, payload);
       };
       const run = await f.workflow.create(f.project, "Correct sum during transient memory outage."); await settled(f.workflow, run);
-      assert.equal(searches, 3); assert.deepEqual(run.facts, []);
+      assert.equal(searches, 3); assert.ok(!run.facts.some(fact => fact.uuid === "f1"));
+      assert.ok(run.facts.some(fact => fact.kind === "context"));
       assert.equal(run.status, flag === "1" ? "awaiting_memory" : "blocked");
       assert.equal(run.events.some(event => event.message.includes("EMPTY MEMORY")), flag === "1");
       if (flag !== "1") assert.equal(run.attempt, 0);
@@ -196,6 +263,7 @@ test("credentials, bad models, and unknown memory failures remain permanent with
   try {
     for (const message of ["HTTP 401 UNAUTHENTICATED", "HTTP 403 PERMISSION_DENIED", "HTTP 404 model not found", "Unexpected malformed memory response"]) {
       const f = await fixture(); const original = f.memory.request.bind(f.memory); let searches = 0;
+      Object.assign(f.store.data.settings, { memoryMode: "hybrid", graphRecall: true, memoryPolicy: "required" });
       f.memory.request = async (operation, project, settings, payload) => {
         if (operation === "search") { searches++; throw new Error(message); }
         return original(operation, project, settings, payload);
@@ -211,6 +279,7 @@ test("memory readiness retries and opt-in skips search while unrelated readiness
   const previous = process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY; process.env.PATCHRECALL_ALLOW_EMPTY_MEMORY = "1";
   try {
     const f = await fixture(); let health = 0;
+    Object.assign(f.store.data.settings, { memoryMode: "hybrid", graphRecall: true, memoryPolicy: "required" });
     allowEmptyMemoryRepair(f);
     const memory: MemoryEngine = {
       async checkReadiness() { health++; return { ready: false, detail: "Memory health timed out" }; },
@@ -218,7 +287,8 @@ test("memory readiness retries and opt-in skips search while unrelated readiness
     };
     f.workflow.memory = memory;
     const run = await f.workflow.create(f.project, "Correct sum with an explicitly degraded memory service."); await settled(f.workflow, run);
-    assert.equal(health, 3); assert.equal(run.status, "awaiting_memory"); assert.deepEqual(run.facts, []);
+    assert.equal(health, 3); assert.equal(run.status, "awaiting_memory");
+    assert.ok(!run.facts.some(fact => fact.uuid === "f1")); assert.ok(run.facts.some(fact => fact.kind === "context"));
     assert.ok(!f.memory.operations.some(item => item.operation === "search"));
     assert.ok(run.events.some(item => item.message.includes("EMPTY MEMORY")));
     f.project.checks = [];
@@ -316,6 +386,7 @@ test("the HTTP interface connects a repository and starts the same bounded workf
     assert.equal(forbidden.status, 403);
     const connected = await post("projects", { path: f.repo }); assert.equal(connected.status, 201);
     const project = await connected.json() as typeof f.project;
+    Object.assign(f.store.data.projects.find(p=>p.id===project.id)!, { visibility: "public", contextPolicy: "public", smartContext: false });
     const configured = await post(`projects/${project.id}`, { name: project.name, baseBranch: "main", setup: [], checks: f.project.checks }); assert.equal(configured.status, 200);
     const created = await post("runs", { projectId: project.id, task: "Correct sum through the application HTTP interface." }); assert.equal(created.status, 201);
     const id = (await created.json() as Run).id; const run = f.store.data.runs.find(run => run.id === id)!;
@@ -325,11 +396,16 @@ test("the HTTP interface connects a repository and starts the same bounded workf
     const state = await fetch(`${origin}/api/state`).then(response => response.json());
     assert.equal(state.runs[0].status, "completed"); assert.equal(state.runs[0].phases.find((phase: { id: string }) => phase.id === "remember").status, "done");
     assert.ok(state.runs[0].memoryReceipts.length > 0);
+    const metrics = await fetch(`${origin}/api/metrics`).then(response => response.json());
+    assert.equal(metrics.measuredRuns, 1); assert.equal(metrics.verifiedCandidates, 1); assert.equal(metrics.completedRuns, 1);
+    assert.equal(metrics.fallbacks, 0); assert.ok(metrics.operations.validation.calls >= 2);
+    assert.equal((await fetch(`${origin}/api/metrics?projectId=unknown`).then(response => response.json())).measuredRuns, 0);
   } finally { server.close(); await once(server, "close"); }
 });
 
 test("memory is automatic and Graphiti outages retain replayable records across restart", async () => {
   const f = await fixture();
+  f.store.data.settings.memoryMode = "hybrid";
   const original = f.memory.request.bind(f.memory);
   f.memory.request = async (operation, project, settings, payload) => {
     if (operation === "remember") throw new Error("graph write temporarily unavailable");
@@ -338,6 +414,8 @@ test("memory is automatic and Graphiti outages retain replayable records across 
   const run = await f.workflow.create(f.project, "Correct sum with automatic durable memory."); await settled(f.workflow, run);
   assert.equal(run.status, "awaiting_memory"); assert.equal(run.memoryReceipts?.[0].status, "pending");
   assert.equal(run.phases.find(phase => phase.id === "remember")?.status, "pending");
+  await f.workflow.journal.flush(true);
+  assert.match(run.memoryReceipts![0].error || "", /graph write temporarily unavailable/);
   const summary = await f.workflow.journal.summary(); assert.equal(summary.saved, 1); assert.equal(summary.pending, 1);
   const stored = JSON.parse(await readFile(path.join(f.store.directory, "memory-journal", `${run.memoryReceipts![0].id}.json`), "utf8"));
   assert.equal(stored.payload.episode.commit, run.reviewedSha); assert.equal(stored.payload.episode.merged, false);
@@ -376,7 +454,7 @@ test("interrupted legacy-compatible runs recover a diagnostic journal without ch
   assert.equal(restored.data.runs[0].status, "blocked");
   const recovery = new Workflow(restored, f.memory); await recovery.recoverInterrupted();
   const entries = await recovery.journal.entries();
-  assert.ok(entries.some(entry => entry.receipt.kind === "diagnostic" && entry.receipt.status === "pending"));
+  assert.ok(entries.some(entry => entry.receipt.kind === "diagnostic" && entry.receipt.status === "local"));
   assert.equal(restored.data.projects[0].namespace, f.project.namespace);
   assert.equal(restored.data.runs[0].worktree, run.worktree);
   assert.deepEqual(restored.data.settings.aider, f.store.data.settings.aider);
@@ -393,8 +471,8 @@ test("baseline diagnostics run after setup and before recall/coding, with immuta
   assert.equal(run.baseline!.checks[1].observations![0].line, 1);
   const prompt = await readFile(path.join(f.workflow.artifacts(run), "task.md"), "utf8");
   assert.match(prompt, /Observed baseline evidence/); assert.match(prompt, /AssertionError: sum\(2,3\) must equal 5/);
-  const recall = f.memory.operations.find(item => item.operation === "search")!;
-  assert.match(JSON.stringify(recall.payload), /Observed baseline failures/);
+  assert.ok(run.facts.some(fact => fact.kind === "context"));
+  assert.equal(f.memory.operations.length, 0);
   const order = ["prepare", "diagnose", "recall", "edit", "validate", "review"].map(id => run.events.findIndex(event => event.phase === id));
   assert.deepEqual([...order].sort((a, b) => a - b), order); assert.ok(order.every(index => index >= 0));
   const baseline = JSON.stringify(run.baseline);
@@ -438,4 +516,24 @@ test("baseline commands that rewrite committed source are blocked with their act
   assert.equal(run.baseline!.checks[0].code, 0); assert.match(run.baseline!.checks[0].output, /rewrote tracked source/);
   assert.equal(run.baseline!.completedAt, undefined);
   assert.equal(await readFile(path.join(f.repo, "sum.mjs"), "utf8"), "export const sum = (a,b) => a - b;\n");
+});
+
+ test("smart context creates implementation phases and sends passing and failing evidence to coding", async () => {
+  const f = await fixture(); f.project.smartContext = true; f.store.data.settings.reviewMode = "selected-model";
+  let reviews = 0;
+  f.workflow.textGenerator = async (_settings, prompt) => {
+    if (prompt.startsWith("Review this candidate")) { reviews++; return '{"findings":[]}'; }
+    assert.match(prompt, /Historical validation ledger/); assert.match(prompt, /Current task/);
+    if (prompt.startsWith("Create a concise")) return JSON.stringify({ phases: [{ id: "arithmetic", title: "Correct arithmetic", description: "Fix sum.mjs and preserve checks", dependencies: [], permittedFiles: ["sum.mjs"], acceptanceCriteria: ["sum(2,3) equals 5"] }] });
+    const run = f.store.data.runs[0];
+    const context = JSON.parse(await readFile(path.join(f.workflow.artifacts(run), "phase-1-1-context.json"), "utf8"));
+    return JSON.stringify({ edits: [{ path: "sum.mjs", baseHash: context.targets[0].baseHash, changes: [{ search: "a - b", replace: "a + b" }] }] });
+  };
+  const run = await f.workflow.create(f.project, "Correct the sum implementation with phased validation."); await settled(f.workflow, run);
+  assert.equal(run.status, "awaiting_memory"); assert.equal(run.phases.find(phase => phase.id === "plan")?.status,"done");
+  assert.match(run.implementationPlan || "", /Correct arithmetic/);
+  assert.equal(reviews, 1, "coding-model review completes without Greptile");
+  const packet = JSON.parse(await readFile(path.join(f.workflow.artifacts(run), "phase-1-1-context.json"), "utf8"));
+  assert.match(packet.packet.text, /Historical validation ledger/); assert.ok(run.contextPacket);
+  assert.equal(run.implementationPhases?.[0].status, "verified");
 });
