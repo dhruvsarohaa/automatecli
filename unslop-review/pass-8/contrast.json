@@ -1,0 +1,92 @@
+[
+  {
+    "theme": "light",
+    "samples": [
+      {
+        "text": "Candidate evidence",
+        "ratio": 5.87
+      },
+      {
+        "text": "Checks passed · review clear",
+        "ratio": 6.49
+      },
+      {
+        "text": "Candidate",
+        "ratio": 5.87
+      },
+      {
+        "text": "fbf0fb896663",
+        "ratio": 14.08
+      },
+      {
+        "text": "fbf0fb896663",
+        "ratio": 14.08
+      },
+      {
+        "text": "Checks",
+        "ratio": 5.87
+      },
+      {
+        "text": "2 of 2 recorded passed",
+        "ratio": 14.08
+      },
+      {
+        "text": "Review",
+        "ratio": 5.87
+      },
+      {
+        "text": "0 review findings · fbf0fb896663",
+        "ratio": 14.08
+      },
+      {
+        "text": "fbf0fb896663",
+        "ratio": 14.08
+      }
+    ]
+  },
+  {
+    "theme": "dark",
+    "samples": [
+      {
+        "text": "Candidate evidence",
+        "ratio": 7.58
+      },
+      {
+        "text": "Checks passed · review clear",
+        "ratio": 7.59
+      },
+      {
+        "text": "Candidate",
+        "ratio": 7.58
+      },
+      {
+        "text": "fbf0fb896663",
+        "ratio": 11.93
+      },
+      {
+        "text": "fbf0fb896663",
+        "ratio": 11.93
+      },
+      {
+        "text": "Checks",
+        "ratio": 7.58
+      },
+      {
+        "text": "2 of 2 recorded passed",
+        "ratio": 11.93
+      },
+      {
+        "text": "Review",
+        "ratio": 7.58
+      },
+      {
+        "text": "0 review findings · fbf0fb896663",
+        "ratio": 11.93
+      },
+      {
+        "text": "fbf0fb896663",
+        "ratio": 11.93
+      }
+    ]
+  }
+]

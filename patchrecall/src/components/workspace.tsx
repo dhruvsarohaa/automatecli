@@ -12,6 +12,7 @@ import { ConnectProjectDialog } from "./project-connection";
 import { FolderSource, FolderRunActions } from "./folder-source";
 import { ProjectReadiness, ImportActivity } from "./project-readiness";
 import { ReviewCoverage } from "./execution-profile";
+import { CandidateReceipt } from "./candidate-receipt";
 import { candidateVerified, historyReason, historyStatusLabel } from "@/lib/evidence-presentation";
 import { cn } from "@/lib/utils";
 import { RunPerformance, PerformanceReport } from "./run-performance";
@@ -886,6 +887,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
     <h2 className="run-task">{run.task}</h2><div className="run-meta"><span><GitBranch size={16} weight="regular" />{run.branch}</span><span>{dateLabel(run.createdAt)}</span>{run.status === "running" && <button className="text-link" onClick={() => onAction("cancel")} disabled={pending === "cancel"}><Stop size={16} weight="regular" />Stop run</button>}</div>
     {run.error && run.status !== "blocked" && <ErrorMessage message={run.error} />}
     {run.phaseResume && ["blocked", "failed", "cancelled"].includes(run.status) && <div className="run-action-bar"><p>Completed phase work is preserved. Resume checks that this candidate is unchanged before continuing.</p><Button size="small" disabled={Boolean(pending)} onClick={() => onAction("resume")}>Resume phase {run.implementationPhases?.[run.phaseResume.index]?.number ?? run.phaseResume.index + 1}<ArrowRight size={16} weight="regular" /></Button></div>}
+    <CandidateReceipt run={run} />
     <div className="evidence-tabs" role="tablist" aria-label="Run evidence">{evidenceStages.map((item, index) => <button role="tab" tabIndex={stage === item.id ? 0 : -1} aria-selected={stage === item.id} aria-controls={`evidence-${item.id}`} id={`tab-${item.id}`} key={item.id} onClick={() => setStage(item.id)} onKeyDown={event => { const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0; if (offset) { event.preventDefault(); const next = evidenceStages[(index + offset + evidenceStages.length) % evidenceStages.length].id; setStage(next); document.getElementById(`tab-${next}`)?.focus(); } }} className={cn(stage === item.id && "selected")}>{({ prepare: "Prepare", diagnose: "Diagnose", plan: "Implementation plan", recall: "Context", edit: "Patch", validate: "Checks", review: "Review", remember: "Memory" })[item.id]}{item.id === "review" && run.findings.length > 0 && <span>{run.findings.length}</span>}</button>)}</div>
     <motion.div key={stage} className="evidence-content" role="tabpanel" id={`evidence-${stage}`} aria-labelledby={`tab-${stage}`} initial={{ opacity: .75 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? .08 : .16 }}>
       <div className="evidence-label"><strong>{stages.find(item => item.id === stage)?.title}</strong><span className={cn("phase-state", `phase-${phase.status}`)}>{phase.status}</span></div>

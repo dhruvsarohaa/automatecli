@@ -83,6 +83,8 @@ D01–D04 implemented in the consolidated Documents checkout serving port 3106. 
 
 ## Pass 8 — visuals
 
+V01–V02 implemented in the consolidated project serving port 3106. See [Pass 8 report](pass-8/REPORT.md) for evidence, checks and limitations.
+
 | ID | Screen / files | Wrong now | Exact change | Why | Priority / risk |
 |---|---|---|---|---|---|
 | V01 | Source map; repository-atlas.tsx; studio-workspace.css atlas rules | Small tinted nodes spread multiple hues across the graph | Neutral surface for all nodes; selected node/path uses accent; inspected/unresolved states retain meaningful text. Node labels12px mono, min44px interactive height; edges1px neutral, selected2px accent. Keep limited/sample captions | Gives the product one distinctive, truthful visual | P2 / Medium |

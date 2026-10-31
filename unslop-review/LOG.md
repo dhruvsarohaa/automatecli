@@ -52,3 +52,7 @@ Method credit: Unslop by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)),
 ## Pass 7 — details
 
 Implemented D01–D04 in the consolidated Documents checkout used by port 3106. Radius tokens, modal shadow, keyboard focus, credential action names and state feedback are documented in pass-7/REPORT.md. Browser verification covered six views, four widths and both existing themes; TypeScript passed. The lint script is absent, and the production build could not complete because of filesystem permissions. The design keeps the existing light default and preserves each save scope. No backend or stored-data behavior was changed.
+
+## Pass 8 — visuals
+
+Implemented V01–V02 in the consolidated checkout. The source map uses neutral nodes, a 44px node height, a 12px mono label and a selected path; its sample qualification and keyboard navigation remain. A compact candidate receipt shows only existing candidate, check and review evidence, with the success treatment gated by the existing `candidateVerified` rule. See pass-8/REPORT.md for verification and details. No generated artwork was added to the application dashboard.

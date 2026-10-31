@@ -1,0 +1,209 @@
+{
+  "url": "http://127.0.0.1:3106/",
+  "captures": 32,
+  "metrics": [
+    {
+      "name": "project",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light"
+    },
+    {
+      "name": "project",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light"
+    },
+    {
+      "name": "project",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light"
+    },
+    {
+      "name": "project",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light"
+    },
+    {
+      "name": "project",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark"
+    },
+    {
+      "name": "project",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark"
+    },
+    {
+      "name": "project",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark"
+    },
+    {
+      "name": "project",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark"
+    },
+    {
+      "name": "project-selected",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light"
+    },
+    {
+      "name": "project-selected",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light"
+    },
+    {
+      "name": "project-selected",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light"
+    },
+    {
+      "name": "project-selected",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light"
+    },
+    {
+      "name": "project-selected",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark"
+    },
+    {
+      "name": "project-selected",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark"
+    },
+    {
+      "name": "project-selected",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark"
+    },
+    {
+      "name": "project-selected",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light"
+    },
+    {
+      "name": "candidate",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light"
+    },
+    {
+      "name": "candidate",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light"
+    },
+    {
+      "name": "candidate",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light"
+    },
+    {
+      "name": "candidate",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark"
+    },
+    {
+      "name": "candidate-unverified",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark"
+    }
+  ],
+  "nodeCount": 5,
+  "graph": {
+    "height": 44,
+    "fill": "rgb(37, 45, 50)",
+    "stroke": "rgb(124, 188, 167)",
+    "strokeWidth": "2px"
+  },
+  "receipt": "Candidate evidence\nChecks passed · review clear\nCandidate\nfbf0fb896663\nChecks\n2 of 2 recorded passed\nReview\n0 review findings · fbf0fb896663",
+  "verified": "true",
+  "unverifiedReceipt": "Candidate evidence\nEvidence not verified\nCandidate\ndd4607b62b3e\nChecks\n2 of 2 recorded passed\nReview\nReview not recorded",
+  "errors": []
+}
