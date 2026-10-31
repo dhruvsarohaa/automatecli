@@ -45,22 +45,43 @@
 .candidate-receipt code { font: 400 12px/16px var(--font-mono); }
 .candidate-receipt p { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: 13px; line-height: 20px; }
 
+/* Theme choices use the same controls and surfaces as the rest of the app. */
+html body .theme-control { position: relative; height: auto; padding: 0; border: 0; background: transparent; }
+html body .theme-trigger {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--surface); color: var(--text-primary); font: inherit; font-size: var(--text-meta);
+}
+html body .theme-trigger:hover, html body .theme-trigger[aria-expanded="true"] { background: var(--surface-raised); }
+html body .theme-options {
+  position: absolute; z-index: 50; top: calc(100% + 8px); right: 0; width: 152px;
+  padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .12);
+}
+html body .theme-options button {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px;
+  border: 0; border-radius: 4px; background: transparent; color: var(--text-primary);
+  text-align: left; font: inherit; font-size: var(--text-support);
+}
+html body .theme-options button span { flex: 1; }
+html body .theme-options button:hover, html body .theme-options button[aria-pressed="true"] { background: var(--surface-raised); }
+
 /* Workbench: keep task entry quiet and let recorded evidence carry the detail. */
 html .view-workspace .workbench-context {
   gap: 24px;
   padding: 0 0 24px;
   color: var(--text-secondary);
 }
-html .view-workspace .composer-heading { padding: 24px 24px 0; }
+html .view-workspace .composer-heading { padding: 16px 24px 0; }
 html .view-workspace .composer-heading .section-heading {
   font-size: 16px;
   line-height: 24px;
   font-weight: var(--weight-medium);
 }
-html .view-workspace .query-modes { gap: 4px; padding: 12px 24px 0; }
+html .view-workspace .query-modes { gap: 4px; padding: 8px 24px 0; }
 html .view-workspace .query-modes button { border-radius: var(--radius-control); }
-html .view-workspace .composer textarea { min-height: 96px; padding: 12px 24px; }
-html .view-workspace .composer-footer { padding: 12px 24px; background: var(--surface); }
+html body .view-workspace .composer textarea { min-height: 224px; padding: 12px 24px; line-height: 24px; }
+html .view-workspace .composer-footer { padding: 8px 24px; background: var(--surface); }
 html .view-workspace .run-panel { margin-top: 24px; }
 html .view-workspace .workflow-panel { padding-top: 4px; }
 html .view-workspace .workflow-steps { gap: 4px; }
@@ -102,10 +123,10 @@ html .view-workspace .candidate-receipt[data-verified="true"] { border-left-colo
 
 @media (max-width: 767px) {
   html .view-workspace .workbench-context { gap: 12px 16px; }
-  html .view-workspace .composer-heading { padding: 20px 16px 0; }
-  html .view-workspace .query-modes { padding: 12px 16px 0; }
-  html .view-workspace .composer textarea { min-height: 104px; padding: 12px 16px; }
-  html .view-workspace .composer-footer { padding: 12px 16px; }
+  html .view-workspace .composer-heading { padding: 16px 16px 0; }
+  html .view-workspace .query-modes { padding: 8px 16px 0; }
+  html body .view-workspace .composer textarea { min-height: 200px; padding: 12px 16px; }
+  html .view-workspace .composer-footer { padding: 8px 16px; }
   html .view-workspace .edit-tracker-header { align-items: flex-start; }
   html .view-workspace .workflow-panel { padding-top: 16px; }
 }

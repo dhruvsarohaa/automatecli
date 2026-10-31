@@ -60,3 +60,7 @@ Implemented V01–V02 in the consolidated checkout. The source map uses neutral 
 ## Workbench refinement
 
 Reworked the task composer, progress rail and implementation phase ledger while retaining existing actions, recorded evidence and verification semantics. Captured the live Workbench in four widths, checked task mode and keyboard evidence navigation, and confirmed no page-level horizontal overflow. See workbench-unslop/REPORT.md. Kept the existing light default and did not alter the unrelated Lenis changes.
+
+## Workbench input and theme menu correction
+
+In response to feedback, gave the task input a 224px minimum height on desktop and 200px on mobile. A higher-specificity general touch-target rule had previously reduced it to 44px, so verified the actual computed height on the live app. The input remains manually resizable, and changing task mode keeps its text. Replaced the native theme select with a styled button and choice panel, preserving light, dark and system preferences, keyboard access, Escape dismissal and persistence. Verified the live UI at 375, 768, 1280 and 1440px and checked the menu at desktop and mobile sizes.
