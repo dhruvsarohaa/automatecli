@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 /** Reveal explanatory illustrations once, without hiding content before hydration. */
-export function WorkflowReveal({ children, className }: { children: ReactNode; className?: string }) {
+export function WorkflowReveal({ children, className, scroll }: { children: ReactNode; className?: string; scroll?: "rise" }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -19,5 +19,5 @@ export function WorkflowReveal({ children, className }: { children: ReactNode; c
     return () => observer.disconnect();
   }, []);
 
-  return <div className={className} ref={ref}>{children}</div>;
+  return <div className={className} ref={ref} data-scroll={scroll}>{children}</div>;
 }

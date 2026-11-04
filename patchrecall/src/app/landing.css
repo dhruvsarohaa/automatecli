@@ -33,8 +33,8 @@
 .stamp svg { color:var(--ink-3); }
 
 /* Hero: one scene, text on the calm sky, the workbench rising from the bottom edge */
-.landing-hero { position:relative; height:max(880px, 100vh); max-height:1040px; overflow:hidden; background:#0d1418; isolation:isolate; }
-.hero-scene { position:absolute; z-index:-1; top:0; left:0; width:100%; height:1200px; object-fit:cover; object-position:100% 0; user-select:none; }
+.landing-hero { position:relative; padding-bottom:160px; background:var(--paper); isolation:isolate; }
+.hero-scene { position:absolute; z-index:-1; top:0; left:0; width:100%; height:100%; min-height:960px; object-fit:cover; object-position:72% 0; user-select:none; -webkit-mask-image:linear-gradient(#000 0, #000 62%, transparent 96%); mask-image:linear-gradient(#000 0, #000 62%, transparent 96%); }
 .landing-nav { display:flex; align-items:center; justify-content:space-between; gap:32px; max-width:1312px; height:72px; margin:0 auto; padding:0 32px; box-sizing:content-box; }
 .landing-brand { display:inline-flex; align-items:center; gap:8px; font-size:16px; font-weight:500; line-height:1; }
 .landing-nav-links { display:flex; align-items:center; gap:32px; font-size:14px; }
@@ -59,7 +59,7 @@
 .window-dots { display:flex; gap:8px; }
 .window-dots i { width:12px; height:12px; border-radius:50%; background:rgba(22,32,43,.14); }
 .window-bar-meta { margin-left:auto; color:var(--ink-3); font-size:12px; }
-.window-body { display:grid; grid-template-columns:200px minmax(0,1fr) 220px; min-height:520px; }
+.window-body { display:grid; grid-template-columns:200px minmax(0,1fr) 220px; min-height:0; }
 .window-rail { display:flex; flex-direction:column; gap:4px; padding:16px 12px; border-right:1px solid var(--line); background:#f8f6f1; color:var(--ink-2); font-size:14px; }
 .window-rail span { display:flex; align-items:center; gap:10px; height:32px; padding:0 8px; border-radius:8px; }
 .window-rail svg { color:var(--ink-3); }
@@ -94,7 +94,7 @@
 .window-progress [data-state="active"] i { border:4px solid var(--ember); background:#fff; }
 
 /* Sections */
-.landing-intro, .landing-approach { display:grid; grid-template-columns:1fr 2fr; gap:32px; max-width:1312px; margin:0 auto; padding:128px 32px 96px; box-sizing:content-box; }
+.landing-intro, .landing-approach { display:grid; grid-template-columns:1fr 2fr; gap:32px; max-width:1312px; margin:0 auto; padding:64px 32px 96px; box-sizing:content-box; }
 .section-kicker, .step-index { color:var(--ink-3); font-size:13px; }
 .section-kicker span, .step-index { font-family:var(--mono); }
 .section-kicker span { margin-right:12px; color:var(--pine); }
@@ -177,12 +177,18 @@
 .landing-footer .landing-brand { color:var(--ink); }
 .landing-footer a:hover { color:var(--ink); }
 
-/* One entrance: copy then window, a short fade and rise */
+/* One entrance on load, then scroll scenes driven by Lenis (see smooth-scroll.tsx).
+   Scroll motion uses the individual translate/scale properties so it composes with the entrance transform.
+   --scroll is 0..1; without JS or with reduced motion it is unset and everything sits at rest. */
 @media (prefers-reduced-motion:no-preference) {
-  .landing-hero-copy { animation:landing-arrive .5s var(--ease) both; }
-  .hero-window { animation:landing-arrive .6s var(--ease) .12s both; }
-  .preview[data-revealed="true"] { animation:landing-arrive .5s var(--ease) both; }
+  .landing-hero-copy { animation:landing-arrive .6s var(--ease) backwards; }
+  .hero-window { animation:landing-arrive .7s var(--ease) .12s backwards; }
   @keyframes landing-arrive { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
+
+  .hero-scene { translate:0 calc(var(--scroll, 0) * 220px); scale:calc(1 + var(--scroll, 0) * .06); will-change:translate; }
+  .landing-hero-copy { translate:0 calc(var(--scroll, 0) * -96px); opacity:calc(1 - var(--scroll, 0) * 1.4); }
+  .hero-window[data-scroll] { translate:0 calc((1 - var(--scroll, 1)) * 72px); scale:calc(.94 + var(--scroll, 1) * .06); transform-origin:50% 0; will-change:translate, scale; }
+  .preview[data-scroll] { translate:0 calc((1 - var(--scroll, 1)) * 56px); scale:calc(.97 + var(--scroll, 1) * .03); opacity:calc(.35 + var(--scroll, 1) * .65); transform-origin:50% 100%; }
 }
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion:no-preference) {
@@ -205,14 +211,14 @@
   .landing-intro h2, .landing-approach h2 { font-size:44px; }
 }
 @media (max-width:700px) {
-  .landing-hero { height:auto; max-height:none; padding-bottom:0; }
-  .hero-scene { height:760px; object-position:72% 0; }
+  .landing-hero { padding-bottom:80px; }
+  .hero-scene { min-height:0; object-position:72% 0; }
   .landing-nav { height:64px; padding:0 16px; }
   .landing-nav-links { display:none; }
   .landing-hero-copy { padding:48px 16px 0; }
   .landing .landing-hero-copy h1 { font-size:40px; line-height:1.08; }
   .landing-hero-copy > p { font-size:16px; line-height:26px; }
-  .hero-window { margin:48px 16px 0; border-radius:12px 12px 0 0; border-bottom:0; }
+  .hero-window { margin:48px 16px 0; border-radius:12px; }
   .window-body { grid-template-columns:1fr; min-height:0; }
   .window-progress { display:none; }
   .window-main { padding:20px 16px 24px; }

@@ -11,7 +11,7 @@ function Stamp({ sha }: { sha: string }) {
 
 export default function HomePage() {
   return <main className="landing">
-    <section className="landing-hero" id="top">
+    <section className="landing-hero" id="top" data-scroll="leave">
       <img className="hero-scene" src="/landing-dawn.png" alt="Sunrise over a range of mountains with valleys of cloud" width={1672} height={941} fetchPriority="high" />
       <nav className="landing-nav" aria-label="Main navigation">
         <a className="landing-brand" href="#top"><Stack size={20} />AutomateCLI</a>
@@ -24,7 +24,7 @@ export default function HomePage() {
         <div className="landing-actions"><a className="landing-primary" href="/workspace">Open workspace <ArrowRight size={16} /></a><a className="landing-secondary" href="#how-it-works">See how it works <ArrowDown size={16} /></a></div>
       </div>
 
-      <WorkflowReveal className="hero-window">
+      <WorkflowReveal className="hero-window" scroll="rise">
         <div className="window-bar"><span className="window-dots" aria-hidden="true"><i /><i /><i /></span><span>calculator / Workbench</span><span className="window-bar-meta">Example run</span></div>
         <div className="window-body">
           <aside className="window-rail" aria-hidden="true">
@@ -71,7 +71,7 @@ export default function HomePage() {
         <article className="workflow-step" id="workflow-understand">
           <div className="step-index">01<span>Understand</span></div>
           <div className="step-content"><h3>Start with the repository</h3><p>Connect a project and explore its structure, available checks and recorded context. Ask questions about the committed source.</p><a href="/workspace">Explore a project <ArrowUpRight size={16} /></a></div>
-          <WorkflowReveal className="preview">
+          <WorkflowReveal className="preview" scroll="rise">
             <div className="preview-head"><span>Source map</span><span>Example</span></div>
             <div className="source-map">
               <svg viewBox="0 0 560 220" role="img" aria-label="Source map with the path from the CLI entry point to the add function highlighted">
@@ -96,7 +96,7 @@ export default function HomePage() {
         <article className="workflow-step" id="workflow-change">
           <div className="step-index">02<span>Work</span></div>
           <div className="step-content"><h3>Give the task room to work</h3><p>Describe a fix or feature. The workbench tracks its phases and keeps the proposed patch separate for inspection.</p><a href="/workspace">Open the workbench <ArrowUpRight size={16} /></a></div>
-          <WorkflowReveal className="preview">
+          <WorkflowReveal className="preview" scroll="rise">
             <div className="preview-head"><span>Describe a change</span><span>Example</span></div>
             <div className="composer">
               <p>Fix the addition function so <code>add(2, 3)</code> returns 5, and keep the existing tests passing</p>
@@ -111,7 +111,7 @@ export default function HomePage() {
         <article className="workflow-step" id="workflow-review">
           <div className="step-index">03<span>Review</span></div>
           <div className="step-content"><h3>See what supports the result</h3><p>Inspect the patch, recorded checks and reviewer findings alongside the candidate. Decide what to keep and what to do next.</p><a href="/workspace">Review your runs <ArrowUpRight size={16} /></a></div>
-          <WorkflowReveal className="preview">
+          <WorkflowReveal className="preview" scroll="rise">
             <div className="preview-head"><span>Candidate evidence</span><Stamp sha="a41c9e2" /></div>
             <dl className="ledger">
               <div><dt>Patch</dt><dd>1 file · <b>+1</b> <i>−1</i></dd></div>
