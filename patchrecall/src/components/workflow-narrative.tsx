@@ -1,34 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown } from "@phosphor-icons/react/dist/ssr";
 
 const stages = [
   { id: "workflow-understand", label: "Understand", detail: "Explore the repository" },
-  { id: "workflow-change", label: "Work", detail: "Run in a worktree" },
+  { id: "workflow-change", label: "Change", detail: "Work through a task" },
   { id: "workflow-review", label: "Review", detail: "Inspect the evidence" },
 ];
 
 export function WorkflowNarrative({ children }: { children: ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
-
-  useEffect(() => {
-    const landing = container.current?.closest(".landing");
-    if (!landing) return;
-    // Let Lenis own anchor motion without a competing native fragment jump.
-    // With reduced motion (or no Lenis), links retain their browser behavior.
-    const navigate = (event: Event) => {
-      if (!(event instanceof MouseEvent) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (!document.documentElement.classList.contains("lenis")) return;
-      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
-      if (!link || !landing.contains(link) || !document.getElementById(link.hash.slice(1))) return;
-      event.preventDefault();
-      if (window.location.hash !== link.hash) window.history.pushState(null, "", link.hash);
-    };
-    landing.addEventListener("click", navigate);
-    return () => landing.removeEventListener("click", navigate);
-  }, []);
 
   useEffect(() => {
     const root = container.current;
@@ -50,14 +32,14 @@ export function WorkflowNarrative({ children }: { children: ReactNode }) {
 
   return <div className="workflow-story" ref={container}>
     <aside className="workflow-guide" aria-label="Workflow stages">
-      <span className="workflow-guide-label">The run, step by step</span>
-      <p>Source to<br /> candidate commit</p>
+      <span className="workflow-guide-label">A connected workflow</span>
+      <p>One task,<br />a clearer path</p>
       <nav className="workflow-guide-list" aria-label="Jump to a workflow stage">
         {stages.map((stage, index) => <a href={`#${stage.id}`} key={stage.id} aria-current={active === index ? "step" : undefined}>
           <span className="guide-number">0{index + 1}</span><span><strong>{stage.label}</strong><small>{stage.detail}</small></span>
         </a>)}
       </nav>
-      <span className="workflow-guide-foot">Scroll to explore <ArrowDown size={16} aria-hidden="true" /></span>
+      <span className="workflow-guide-foot">Scroll to explore <span aria-hidden="true">↓</span></span>
     </aside>
     <div className="workflow-chapters">{children}</div>
   </div>;
