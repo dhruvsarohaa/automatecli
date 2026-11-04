@@ -1,0 +1,23 @@
+"use client";
+
+import { useEffect, useRef, type ReactNode } from "react";
+
+/** Reveal explanatory illustrations once, without hiding content before hydration. */
+export function WorkflowReveal({ children, className }: { children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        element.dataset.revealed = "true";
+        observer.disconnect();
+      }
+    }, { threshold: 0.2 });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return <div className={className} ref={ref}>{children}</div>;
+}

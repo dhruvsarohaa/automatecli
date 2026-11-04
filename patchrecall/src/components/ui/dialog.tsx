@@ -15,7 +15,7 @@ export function Modal({ open, onOpenChange, title, description, children }: { op
     return () => document.removeEventListener("focusin", remember);
   }, [open]);
   return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal>
-    <Dialog.Overlay className="modal-overlay" />
-    <Dialog.Content className="modal-content" onCloseAutoFocus={event => { if (previousFocus.current?.isConnected) { event.preventDefault(); previousFocus.current.focus(); } }}><div className="modal-heading"><div><Dialog.Title>{title}</Dialog.Title><Dialog.Description>{description}</Dialog.Description></div><Dialog.Close className="icon-button" aria-label="Close dialog"><X size={18} weight="regular" /></Dialog.Close></div>{children}</Dialog.Content>
+    <Dialog.Overlay className="modal-overlay" data-lenis-prevent />
+    <Dialog.Content className="modal-content" data-lenis-prevent onCloseAutoFocus={event => { if (previousFocus.current?.isConnected) { event.preventDefault(); previousFocus.current.focus(); } }}><div className="modal-heading"><div><Dialog.Title>{title}</Dialog.Title><Dialog.Description>{description}</Dialog.Description></div><Dialog.Close className="icon-button" aria-label="Close dialog"><X size={18} weight="regular" /></Dialog.Close></div>{children}</Dialog.Content>
   </Dialog.Portal></Dialog.Root>;
 }

@@ -1,0 +1,65 @@
+/* Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
+   Workspace skin for the "first light" direction: a quiet neutral ramp, IBM Plex Sans,
+   serif page titles, pine for action and selection only. Imported last so it wins. */
+:root {
+  --font-interface: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Newsreader", Georgia, serif;
+  --ease-feedback: cubic-bezier(.22, 1, .36, 1);
+}
+html[data-theme="light"] {
+  --page: #f7f6f3; --rail: #f1efeb; --surface: #ffffff; --surface-raised: #eeebe6;
+  --border: #e2ded7; --control-border: #c9c4bb;
+  --text-primary: #16202b; --text-secondary: #4d5662; --text-muted: #666e7a;
+  --accent: #17634f; --accent-dark: #114c3c; --action-fill: #16202b; --action-hover: #24303d; --action-ink: #f7f6f3;
+  --selection-surface: #dcebe3;
+  --shadow-small: 0 1px 2px rgba(22,32,43,.05);
+  --shadow-floating: 0 8px 24px rgba(22,32,43,.07);
+}
+html[data-theme="light"]:has(.app-shell) { --page:#f7f6f3; --rail:#f1efeb; --surface:#ffffff; --surface-raised:#eeebe6; --border:#e2ded7; --text-primary:#16202b; --text-secondary:#4d5662; --text-muted:#666e7a; --accent:#17634f; --accent-dark:#114c3c; }
+html[data-theme="dark"] {
+  --page: #11161b; --rail: #0d1115; --surface: #171d23; --surface-raised: #212932;
+  --border: #2a333d; --control-border: #46515d;
+  --text-primary: #eceff2; --text-secondary: #aab2bc; --text-muted: #8c95a1;
+  --action-fill: #eceff2; --action-hover: #d5dae0; --action-ink: #11161b;
+}
+html body { font-family: var(--font-interface); }
+
+/* Page titles carry the serif from the landing */
+html body .page-title h1 { font-family: var(--font-display); font-size: 36px; line-height: 44px; font-weight: 400; letter-spacing: -.01em; }
+
+/* Rail: flat wordmark, card-step selection, sentence-case labels */
+html body .brand { font-size: 16px; line-height: 24px; font-weight: 500; gap: 8px; }
+html[data-theme] body .brand-mark { width: 24px; height: 24px; background: none; color: var(--text-primary); border-radius: 0; }
+html body .brand-mark svg { width: 20px; height: 20px; }
+html body .brand-caption { font-size: 12px; line-height: 16px; color: var(--text-muted); }
+html[data-theme] body .nav-item { color: var(--text-secondary); }
+html[data-theme] body .nav-item.active { color: var(--text-primary); font-weight: 500; }
+html body .nav-item.active svg { color: var(--text-primary); }
+html[data-theme] body .nav-selection { background: var(--surface); border: 0; box-shadow: 0 0 0 1px var(--border), var(--shadow-small); }
+html[data-theme="dark"] body .nav-selection { background: var(--surface-raised); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+html body .repository-label { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--text-muted); }
+html body .repository-item.selected, html[data-theme] body .repository-item.selected { background: var(--surface); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border); }
+html body .topbar { background: var(--page); border-bottom: 1px solid var(--border); }
+
+/* Controls: radius by size, no glass, no pills */
+html body :is(.button, .icon-button, .theme-trigger, .query-modes button, .insight-tabs button, .source-switch button, .history-filter-pills button) {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  transition: transform 160ms var(--ease-feedback), background-color 160ms var(--ease-feedback), border-color 160ms var(--ease-feedback), color 160ms var(--ease-feedback);
+}
+html body :is(.button, .theme-trigger) { border-radius: 8px; }
+html body :is(.button-secondary, .theme-trigger) { background-color: var(--surface); border-color: var(--border); box-shadow: var(--shadow-small); }
+html body .button-primary:not(:disabled) { background-color: var(--action-fill); color: var(--action-ink); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
+html body .button-primary:hover:not(:disabled) { background-color: var(--action-hover); }
+html body :is(.query-modes button[aria-pressed="true"], .insight-tabs button[aria-pressed="true"], .source-switch button[aria-pressed="true"], .history-filter-pills button[aria-selected="true"]) { background-color: var(--surface-raised); color: var(--text-primary); box-shadow: none; }
+html body .pill-btn, html body .suggested-q-btn { transition: background-color 160ms var(--ease-feedback), border-color 160ms var(--ease-feedback); }
+html body .pill-btn { border-radius: 8px; }
+html body .history-search-wrap { border-radius: 8px; }
+
+/* Panels: one hairline, one soft shadow for the composer only */
+html body .composer { border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-floating); }
+html body .composer:focus-within { border-color: var(--control-border); box-shadow: var(--shadow-floating), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+html body .composer textarea { font-size: 16px; line-height: 26px; }
+html body .composer-footer { background: var(--surface); }
+
+/* Signature: commit stamps stay mono, hairlined, the same everywhere */
+html body :is(.commit-tag, .run-id, .branch-tag) { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text-secondary); }
