@@ -23,6 +23,12 @@ const handle = app.getRequestHandler();
 const server = createServer((req, res) => {
   const started = Date.now();
   res.once("finish", () => { if (Date.now() - started > 2000) console.warn("Slow local request:", req.method, req.url?.split("?")[0], res.statusCode, `${Date.now() - started}ms`); });
+  // The API only trusts its exact origin, so send localhost pages to it instead of loading a page whose calls are refused.
+  if (req.headers.host === `localhost:${port}` && !req.url?.startsWith("/api/") && (req.method === "GET" || req.method === "HEAD")) {
+    res.writeHead(307, { location: `${origin}${req.url || "/"}` });
+    res.end();
+    return;
+  }
   if (req.url?.startsWith("/api/")) void api.handle(req, res);
   else void handle(req, res);
 });
