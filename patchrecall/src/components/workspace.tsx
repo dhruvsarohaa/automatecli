@@ -64,7 +64,7 @@ function Status({ status, run, children, compact = false }: { status: string; ru
   } else if (iconName === "running") {
     iconNode = <span className="status-icon"><ArrowClockwise className="rotating" size={16} weight="regular" /></span>;
   } else if (iconName === "awaiting_memory") {
-    iconNode = <span className="status-icon"><Brain size={16} weight="regular" /></span>;
+    iconNode = <span className="status-icon"><CheckCircle size={16} weight="regular" /></span>;
   } else if (iconName === "awaiting_fix") {
     iconNode = <span className="status-icon"><ListChecks size={16} weight="regular" /></span>;
   } else if (iconName === "blocked") {
@@ -150,15 +150,15 @@ export function Workspace() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <a className="brand" href="/" aria-label="AutomateCLI home"><span className="brand-mark"><Stack size={25} weight="regular" /></span><span>AutomateCLI<span className="brand-caption">Your code, considered.</span></span></a>
-      <div className="workspace-label"><span className="local-indicator" />Personal workspace</div>
+      <a className="brand" href="/" aria-label="AutomateCLI home"><span className="brand-mark"><Stack size={20} weight="regular" /></span><span>AutomateCLI</span></a>
+      <div className="workspace-label">Personal workspace</div>
       <nav aria-label="Main navigation">{([
         ["overview", FolderSimple, "Project"], ["workspace", Code, "Workbench"], ["memory", Brain, "Memory"], ["history", ClockCounterClockwise, "History"], ["performance", ListChecks, "Performance"], ["engines", Cpu, "Engines"],
       ] as const).map(([id, Icon, label]) => <button key={id} className={cn("nav-item", view === id && "active")} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{view === id && <motion.span className="nav-selection" layoutId="workspace-navigation" transition={reducedMotion ? { duration: 0 } : { type: "spring", bounce: 0, duration: .3 }} />}<Icon size={18} weight="regular" /><span>{label}</span></button>)}</nav>
       <div className="repository-label"><span>Projects</span><button className="rail-icon" onClick={() => setConnectOpen(true)} aria-label="Connect repository"><Plus size={16} weight="regular" /></button></div>
       <div className="repository-list">{state?.projects.map(repository => <button key={repository.id} title={repository.name} onClick={() => { selectProject(repository.id); setProjectTab("overview"); setView("overview"); }} className={cn("repository-item", repository.id === projectId && "selected")}><FolderSimple size={16} weight="regular" /><span>{repository.name.split("/").at(-1)}</span></button>)}{state && !state.projects.length && <button className="rail-empty rail-connect" onClick={() => setConnectOpen(true)}>Add your first project<Plus size={16} weight="regular" /></button>}</div>
       <button className="sidebar-add" onClick={() => setConnectOpen(true)}><Plus size={16} weight="regular" />Connect repository</button>
-      <div className="sidebar-footer"><span className="local-indicator" /><div><strong>Runs on your machine</strong><p>You control the connections.</p></div></div>
+      <div className="sidebar-footer"><div><strong>Runs on your machine</strong><p>You control the connections</p></div></div>
     </aside>
     <main className="main-shell">
       <header className="topbar"><div className="breadcrumb"><span>{project?.name.split("/").at(-1) || "Workspace"}</span><span className="slash">/</span><strong>{{ overview: "Project", workspace: "Workbench", memory: "Memory", history: "History", performance: "Performance", engines: "Connections" }[view]}</strong></div><div className="topbar-right"><ThemeControl /><span className="local-badge" data-connection={connection.reconnecting ? "reconnecting" : connection.lastSuccess ? "connected" : "connecting"} role="status" title={connection.lastSuccess ? `Last connected ${new Date(connection.lastSuccess).toLocaleTimeString()}` : "Connecting to your local workspace"}><span />{connection.reconnecting ? "Reconnecting" : connection.lastSuccess ? "Connected locally" : "Connecting"}</span><button className="icon-button" aria-label="Open engine settings" onClick={() => setView("engines")}><GearSix size={18} weight="regular" /></button></div></header>
@@ -176,7 +176,7 @@ export function Workspace() {
             <button className="welcome-tools" onClick={() => setView("engines")}><Cpu size={18} weight="regular" /><span><strong>Bring your own intelligence</strong><small>Local models, API keys, Codex, Claude Code & Antigravity</small></span><ArrowRight size={18} weight="regular" /></button>
           </div> : <><div className={cn("workbench-grid", !run && "workbench-idle")}><div className="primary-column">
             <section className="composer" aria-label="New repository task"><div className="composer-heading"><span className="section-heading">{taskKind === "ask" ? "Ask about this repository" : "Describe a change"}</span></div>
-              <div className="query-modes" role="group" aria-label="Task mode"><button type="button" aria-pressed={taskKind === "change"} disabled={running} onClick={() => setTaskKind("change")}><Code size={18} weight="regular" />Change code</button><button type="button" aria-pressed={taskKind === "ask"} disabled={running} onClick={() => setTaskKind("ask")}><MagnifyingGlass size={18} weight="regular" />Ask repository</button></div><form onSubmit={startTask}><label htmlFor="task" className="sr-only">{taskKind === "ask" ? "Ask a repository question" : "Describe your coding task"}</label><textarea id="task" value={task} onChange={event => setTask(event.target.value)} placeholder={taskKind === "ask" ? "Ask how the committed source works, or where a behavior is implemented…" : "Describe a fix, a feature, or a better way to do something…"} disabled={running} minLength={taskKind === "ask" ? 3 : 10} maxLength={12000} /><div className="composer-footer"><span><GitBranch size={16} weight="regular" />{taskKind === "ask" ? "Committed source · no edits or checks" : "Changes use a separate branch"}</span><Button type="submit" disabled={task.trim().length < (taskKind === "ask" ? 3 : 10) || running || pending === "run"}>{pending === "run" ? "Starting…" : taskKind === "ask" ? "Ask repository" : "Run task"}<ArrowRight size={16} weight="regular" /></Button></div></form>
+              <div className="query-modes" role="group" aria-label="Task mode"><button type="button" aria-pressed={taskKind === "change"} disabled={running} onClick={() => setTaskKind("change")}><Code size={18} weight="regular" />Change code</button><button type="button" aria-pressed={taskKind === "ask"} disabled={running} onClick={() => setTaskKind("ask")}><MagnifyingGlass size={18} weight="regular" />Ask repository</button></div><form onSubmit={startTask}><label htmlFor="task" className="sr-only">{taskKind === "ask" ? "Ask a repository question" : "Describe your coding task"}</label><textarea id="task" value={task} onChange={event => setTask(event.target.value)} placeholder={taskKind === "ask" ? "Ask how the committed source works, or where a behavior is implemented…" : "Describe a fix or a feature"} disabled={running} minLength={taskKind === "ask" ? 3 : 10} maxLength={12000} /><div className="composer-footer"><span><GitBranch size={16} weight="regular" />{taskKind === "ask" ? "Committed source · no edits or checks" : "Changes use a separate branch"}</span><Button type="submit" disabled={task.trim().length < (taskKind === "ask" ? 3 : 10) || running || pending === "run"}>{pending === "run" ? "Starting…" : taskKind === "ask" ? "Ask repository" : "Run task"}<ArrowRight size={16} weight="regular" /></Button></div></form>
             </section>
             {run && <><RunPanel run={run} stage={stage} setStage={setStage} pending={pending} onAction={action} /><FolderRunActions run={run} project={project} /></>}
             {!run && <div className="ready-workbench"><CheckCircle size={18} weight="regular" /><div><h2>Describe your next task</h2><p>Describe one change above. Your patch, checks and review will appear here.</p></div><button className="text-link" onClick={() => setView("engines")}>Configure engines<ArrowRight size={16} weight="regular" /></button></div>}
@@ -555,7 +555,7 @@ function HistoryView({
             className="history-search-input"
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search by task, repo, branch, or SHA…"
+            placeholder="Search runs, branches or SHAs"
             aria-label="Search run history"
           />
           {search && (
@@ -852,7 +852,6 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
               }
             }}>
               Add convention
-              <Brain size={16} weight="regular" />
             </Button>
           </span>
         )}

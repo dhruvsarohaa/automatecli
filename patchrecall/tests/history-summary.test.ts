@@ -142,6 +142,10 @@ test("formatRunDuration formats elapsed run time safely and handles edge cases",
   const end45s = "2026-10-23T10:00:45.000Z";
   assert.equal(formatRunDuration(start, end45s, "completed"), "45s");
 
+  // Long runs read in hours and minutes
+  assert.equal(formatRunDuration(start, "2026-10-23T18:06:25.000Z", "completed"), "8h 6m");
+  assert.equal(formatRunDuration(start, "2026-10-23T12:00:10.000Z", "completed"), "2h");
+
   // 1 minute 24 seconds duration
   const end84s = "2026-10-23T10:01:24.000Z";
   assert.equal(formatRunDuration(start, end84s, "completed"), "1m 24s");

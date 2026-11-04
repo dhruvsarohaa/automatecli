@@ -63,3 +63,86 @@ html body .composer-footer { background: var(--surface); }
 
 /* Signature: commit stamps stay mono, hairlined, the same everywhere */
 html body :is(.commit-tag, .run-id, .branch-tag) { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text-secondary); }
+
+/* Rail: one icon column, even 44px targets, labels close to their own items */
+html[data-theme] body .sidebar { padding: 20px 12px 16px; }
+html[data-theme] body .brand { height: 40px; padding: 0 12px; }
+html[data-theme] body .workspace-label { margin: 24px 12px 8px; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+html[data-theme] body .sidebar nav { gap: 0; }
+html[data-theme] body :is(.nav-item, .repository-item, .sidebar-add) { min-height: 44px; padding: 0 12px; gap: 12px; font-size: 14px; line-height: 20px; }
+html[data-theme] body .repository-item { font-size: 13px; }
+html[data-theme] body .repository-label { margin: 24px 0 4px; padding: 0 4px 0 12px; }
+html[data-theme] body .sidebar-add { color: var(--text-secondary); }
+html[data-theme] body .sidebar-footer { padding: 16px 12px 0; border-top: 1px solid var(--border); }
+html[data-theme] body .sidebar-footer strong { font-size: 13px; font-weight: 500; }
+html[data-theme] body .sidebar-footer p { margin-top: 2px; color: var(--text-muted); font-size: 12px; }
+
+/* Workbench: a shorter composer once a run exists, so the evidence leads */
+html[data-theme] body .workbench-grid:not(.workbench-idle) .composer textarea { min-height: 112px; }
+html[data-theme] body .workbench-context { color: var(--text-secondary); }
+html[data-theme] body .status { gap: 6px; padding: 2px 8px; border-radius: 6px; font-size: 12px; line-height: 20px; }
+html[data-theme] body .status svg { width: 14px; height: 14px; }
+html[data-theme] body .run-panel { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+html[data-theme] body .run-task { font-family: var(--font-display); font-size: 24px; line-height: 32px; font-weight: 400; }
+html[data-theme] body .run-status-cluster { gap: 12px; }
+
+/* Progress rail: done is a pine check, running an ember ring, selection a card step */
+html[data-theme] body .workflow-panel { border: 0; background: none; box-shadow: none; }
+html[data-theme] body .view-workspace .workflow-step { border: 0; border-radius: 8px; background: none; box-shadow: none; }
+html[data-theme] body .view-workspace .workflow-step:hover { background: var(--surface-raised); }
+html[data-theme] body .view-workspace .workflow-step.step-selected { background: var(--surface); box-shadow: 0 0 0 1px var(--border), var(--shadow-small); }
+html[data-theme] body .view-workspace .workflow-step::before { display: none; }
+html[data-theme] body .view-workspace .workflow-step .step-number { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--control-border); border-radius: 50%; background: var(--surface); color: var(--text-muted); font: 11px/1 var(--font-mono); }
+html[data-theme] body .view-workspace .workflow-step.step-done .step-number { border-color: var(--accent); background: var(--accent); color: #fff; }
+html[data-theme] body .view-workspace .workflow-step.step-done .step-number svg { width: 12px; height: 12px; }
+html[data-theme] body .view-workspace .workflow-step.step-running .step-number { border: 4px solid #b4641c; background: var(--surface); color: transparent; }
+
+/* The moment: candidate evidence as a receipt with a verdict, three figures and the commit stamp */
+html[data-theme] body .candidate-receipt { overflow: hidden; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+html[data-theme] body .candidate-receipt-heading { align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--page); }
+html[data-theme] body .candidate-receipt-heading span { color: var(--text-secondary); font-size: 13px; }
+html[data-theme] body .candidate-receipt-heading strong { display: inline-flex; align-items: center; gap: 8px; color: var(--warning-text); font-size: 13px; font-weight: 500; }
+html[data-theme] body .candidate-receipt-heading strong::before { width: 8px; height: 8px; border-radius: 50%; background: currentColor; content: ""; }
+html[data-theme] body .candidate-receipt[data-verified="true"] .candidate-receipt-heading strong { color: var(--success-text); }
+html[data-theme] body .candidate-receipt dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; }
+html[data-theme] body .candidate-receipt dl > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 16px; }
+html[data-theme] body .candidate-receipt dl > div + div { border-left: 1px solid var(--border); }
+html[data-theme] body .candidate-receipt dt { color: var(--text-muted); font-size: 12px; line-height: 16px; }
+html[data-theme] body .candidate-receipt dd { margin: 0; color: var(--text-primary); font-size: 15px; line-height: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+html[data-theme] body .candidate-receipt dd code { display: inline-flex; align-items: center; height: 22px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--page); color: var(--text-secondary); font: 12px/16px var(--font-mono); }
+html[data-theme] body .candidate-receipt > p { margin: 0; padding: 12px 16px; border-top: 1px solid var(--border); color: var(--warning-text); font-size: 13px; }
+@media (width < 768px) {
+  html[data-theme] body .candidate-receipt dl { grid-template-columns: 1fr; }
+  html[data-theme] body .candidate-receipt dl > div + div { border-left: 0; border-top: 1px solid var(--border); }
+}
+
+/* History: no grey trays, quiet mono meta */
+html[data-theme] body .history-filter-pills { gap: 4px; padding: 0; border: 0; background: none; }
+html[data-theme] body .history-filter-pills button { min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--text-secondary); font-size: 13px; }
+html[data-theme] body .history-filter-pills button[aria-selected="true"] { background: var(--surface); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border), var(--shadow-small); }
+html[data-theme] body .history-table { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+html[data-theme] body .history-table-head { border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 12px; font-weight: 400; }
+html[data-theme] body .history-day-header { background: var(--page); color: var(--text-muted); font: 12px/16px var(--font-mono); }
+html[data-theme] body .row-metric-badge { padding: 0; background: none; color: var(--text-secondary); font: 12px/16px var(--font-mono); }
+html[data-theme] body .history-row strong { font-weight: 500; }
+
+/* Performance: one lead figure, quiet secondary figures, a plain table */
+html[data-theme] body .performance-disclosure { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: none; }
+html[data-theme] body .performance-facts { grid-template-columns: 1.3fr repeat(4, minmax(0, 1fr)); gap: 24px 32px; }
+html[data-theme] body .performance-facts > div:first-child { grid-row: span 2; padding-right: 32px; border-right: 1px solid var(--border); }
+html[data-theme] body .performance-facts dt { color: var(--text-muted); font-size: 12px; line-height: 16px; }
+html[data-theme] body .performance-facts dd { margin-top: 4px; font-size: 20px; line-height: 28px; font-weight: 500; font-variant-numeric: tabular-nums; }
+html[data-theme] body .performance-facts > div:first-child dd { font-family: var(--font-display); font-size: 56px; line-height: 64px; font-weight: 400; }
+html[data-theme] body .performance-table th { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+html[data-theme] body .performance-table td { font-variant-numeric: tabular-nums; }
+@media (width < 1100px) {
+  html[data-theme] body .performance-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html[data-theme] body .performance-facts > div:first-child { grid-row: auto; grid-column: 1 / -1; padding: 0 0 24px; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+
+/* Project, Memory, Engines: one card language */
+html[data-theme] body .insight-tabs { gap: 4px; }
+html[data-theme] body .insight-tabs button { min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--text-secondary); }
+html[data-theme] body .insight-tabs button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text-primary); }
+html[data-theme] body .studio-section-icon { background: none; color: var(--text-muted); }
+html[data-theme] body .page-title p { color: var(--text-secondary); }
