@@ -102,7 +102,7 @@
 .landing-intro h2, .landing-approach h2 { max-width:760px; font-size:56px; line-height:1.06; }
 .landing-intro p, .landing-approach p { max-width:560px; margin:24px 0 0; color:var(--ink-2); font-size:17px; line-height:28px; }
 
-.landing-steps { max-width:1312px; margin:0 auto; padding:0 32px 128px; box-sizing:content-box; }
+.landing-steps { max-width:1312px; margin:0 auto; padding:0 32px 64px; box-sizing:content-box; }
 .workflow-story { display:grid; grid-template-columns:240px minmax(0,1fr); gap:96px; border-top:1px solid var(--line-strong); }
 .workflow-guide { position:sticky; top:48px; align-self:start; padding-top:64px; }
 .workflow-guide-label { color:var(--ink-3); font-size:13px; }
@@ -167,7 +167,12 @@
 .decision-keep { background:var(--ink); color:#f6f3ee; }
 
 /* Approach: night ink before the sunrise */
-.landing-approach { max-width:none; padding:128px max(32px, calc((100vw - 1312px) / 2)); background:#121a22; color:#eef0f2; }
+/* Approach: an inset night panel; the same range rises along its foot as it scrolls in */
+.landing-approach { position:relative; isolation:isolate; overflow:hidden; max-width:1312px; margin:0 auto 32px; padding:128px 64px 320px; box-sizing:border-box; width:calc(100% - 64px); border-radius:24px; background:#121a22; color:#eef0f2; }
+.landing-approach > div:not(.section-kicker) { position:relative; }
+.landing-approach h2 span { display:block; }
+.approach-scene { position:absolute; z-index:-1; left:0; bottom:0; width:100%; height:78%; object-fit:cover; object-position:50% 88%; opacity:.62; pointer-events:none; user-select:none; -webkit-mask-image:linear-gradient(transparent, #000 55%); mask-image:linear-gradient(transparent, #000 55%); }
+.landing-approach:after { position:absolute; z-index:-1; inset:0; background:linear-gradient(#121a22 30%, rgba(18,26,34,.35) 100%); content:""; pointer-events:none; }
 .landing-approach .section-kicker { color:#98a2ae; }
 .landing-approach .section-kicker span { color:#86c9ad; }
 .landing-approach p { color:#b4bcc6; }
@@ -188,6 +193,8 @@
   .hero-scene { translate:0 calc(var(--scroll, 0) * 220px); scale:calc(1 + var(--scroll, 0) * .06); will-change:translate; }
   .landing-hero-copy { translate:0 calc(var(--scroll, 0) * -96px); opacity:calc(1 - var(--scroll, 0) * 1.4); }
   .hero-window[data-scroll] { translate:0 calc((1 - var(--scroll, 1)) * 72px); scale:calc(.94 + var(--scroll, 1) * .06); transform-origin:50% 0; will-change:translate, scale; }
+  .approach-scene { translate:0 calc((1 - var(--scroll, 1)) * 96px); scale:calc(1.06 - var(--scroll, 1) * .06); transform-origin:50% 100%; }
+  .landing-approach > div:not(.section-kicker) { translate:0 calc((1 - var(--scroll, 1)) * 48px); opacity:calc(.2 + var(--scroll, 1) * .8); }
   .preview[data-scroll] { translate:0 calc((1 - var(--scroll, 1)) * 56px); scale:calc(.97 + var(--scroll, 1) * .03); opacity:calc(.35 + var(--scroll, 1) * .65); transform-origin:50% 100%; }
 }
 @supports (animation-timeline: view()) {
@@ -207,7 +214,7 @@
 @media (max-width:900px) {
   .landing .landing-hero-copy h1 { font-size:56px; }
   .landing-intro, .landing-approach { grid-template-columns:1fr; padding-block:96px 64px; }
-  .landing-approach { padding-block:96px; }
+  .landing-approach { padding:96px 40px 280px; }
   .landing-intro h2, .landing-approach h2 { font-size:44px; }
 }
 @media (max-width:700px) {
@@ -227,7 +234,7 @@
   .receipt { grid-template-columns:1fr; }
   .receipt > div + div { border-left:0; border-top:1px solid var(--line); }
   .landing-intro, .landing-approach { padding:80px 16px 48px; }
-  .landing-approach { padding-block:80px; }
+  .landing-approach { width:calc(100% - 32px); margin-bottom:16px; padding:72px 24px 220px; border-radius:16px; }
   .landing-intro h2, .landing-approach h2 { font-size:36px; }
   .landing-steps { padding:0 16px 80px; }
   .workflow-story { display:block; }
