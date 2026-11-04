@@ -33,7 +33,7 @@ export function WorkflowNarrative({ children }: { children: ReactNode }) {
   return <div className="workflow-story" ref={container}>
     <aside className="workflow-guide" aria-label="Workflow stages">
       <span className="workflow-guide-label">A connected workflow</span>
-      <p>One task.<br />A clearer path.</p>
+      <p>One task,<br />a clearer path</p>
       <nav className="workflow-guide-list" aria-label="Jump to a workflow stage">
         {stages.map((stage, index) => <a href={`#${stage.id}`} key={stage.id} aria-current={active === index ? "step" : undefined}>
           <span className="guide-number">0{index + 1}</span><span><strong>{stage.label}</strong><small>{stage.detail}</small></span>

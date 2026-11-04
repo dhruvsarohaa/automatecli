@@ -62,7 +62,7 @@ export default function HomePage() {
     </section>
 
     <section className="landing-intro" id="how-it-works">
-      <div className="section-kicker"><span>01</span>The workflow</div>
+      <div className="section-kicker">The workflow</div>
       <div><h2>From context to a considered change</h2><p>A coding tool can propose a change. AutomateCLI brings the repository context, the candidate and its evidence into one place for your review.</p></div>
     </section>
 
@@ -128,7 +128,7 @@ export default function HomePage() {
 
     <section className="landing-approach" id="approach" data-scroll="rise">
       <img className="approach-scene" src="/landing-dawn.png" alt="" aria-hidden="true" width={1672} height={941} loading="lazy" />
-      <div className="section-kicker"><span>02</span>The approach</div>
+      <div className="section-kicker">The approach</div>
       <div><h2><span>Context that carries forward</span> <span>Decisions that stay yours</span></h2><p>Project memory keeps useful context and run evidence available for future work. AutomateCLI is a working prototype: inspect the evidence and review each change before accepting it.</p><a className="landing-primary" href="/workspace">Go to your workspace <ArrowRight size={16} /></a></div>
     </section>
     <footer className="landing-footer"><a className="landing-brand" href="#top"><Stack size={18} />AutomateCLI</a><span>Understand, change, review</span><a href="#top">Back to top</a></footer>
