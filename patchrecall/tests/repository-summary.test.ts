@@ -79,6 +79,15 @@ test("local fallbacks retain seven sections, honest empty states and specific ev
   for (const area of ["Setup", "Validation", "Existing issues"]) assert.ok(empty.unknowns.some(unknown => unknown.area === area));
 });
 
+test("local overview uses documented purpose without inventing execution results", () => {
+  const text = "# TruthLens\n\nTruthLens helps users investigate textual claims using retrieved evidence.\n\nIt presents explanations alongside a verdict.\n\n## Features\n\n- Other details.";
+  const result = localRepositorySummary(audit, commands, issues, { path: "README.md", text });
+  assert.deepEqual(result.whatItDoes, ["README describes: TruthLens helps users investigate textual claims using retrieved evidence.", "README describes: It presents explanations alongside a verdict."]);
+  const uncited = localRepositorySummary(audit, commands, issues, { path: "not-inspected.md", text });
+  assert.ok(!uncited.whatItDoes.some(sentence => sentence.includes("TruthLens")));
+  assert.ok(!uncited.whatItDoes.join(" ").includes("passed"));
+});
+
 test("README commands with unknown working directories and multi-line fragments are not offered", () => {
   const text = "```sh\ncd ../../outside\nnpm ci\n```\n```sh\nnpm install \\\n  some-package\n```\n```sh\npytest\n```";
   const values = declaredCommands({ ...audit, modules: [] }, { path: "README.md", text });

@@ -55,7 +55,10 @@ type ClaimSpec = { path: string; text: string; files: string[]; forced?: ClaimRe
 function claimSpecs(summary: RepositorySummary, catalog: ClaimReference[], inspection?: ClaimReference): ClaimSpec[] {
   const specs: ClaimSpec[] = [];
   const add = (path: string, text: string, files: string[] = [], forced?: ClaimReference[]) => specs.push({ path, text, files, forced });
-  summary.whatItDoes.forEach((text, i) => add(`/whatItDoes/${i}`, text, [], inspection ? [inspection] : undefined));
+  summary.whatItDoes.forEach((text, i) => {
+    const documented = inspection && text.startsWith("README describes: ") ? catalog.find(reference => reference.basis === "documented_intent") : undefined;
+    add(`/whatItDoes/${i}`, text, [], documented ? [documented] : inspection ? [inspection] : undefined);
+  });
   summary.coreFeatures.forEach((feature, i) => add(`/coreFeatures/${i}/description`, feature.description, feature.files));
   summary.mainWorkflows.forEach((flow, i) => {
     add(`/mainWorkflows/${i}/input`, flow.input, flow.files);
@@ -80,7 +83,7 @@ function claimSpecs(summary: RepositorySummary, catalog: ClaimReference[], inspe
   return specs;
 }
 
-export function attributeSummary(summary: RepositorySummary, audit: RepositoryAudit, catalog: ClaimReference[], annotations: ClaimAnnotation[] = [], localInventory = false) {
+export function attributeSummary(summary: RepositorySummary, audit: RepositoryAudit, catalog: ClaimReference[], annotations: ClaimAnnotation[] = [], localInventory = false, requireExplicitCitations = false) {
   const allowedPaths = new Set(audit.files.map(file => file.path));
   const safeCatalog = catalog.filter(reference => reference.commitSha === audit.sha && reference.file && allowedPaths.has(reference.file) && reference.basis !== "recorded_test");
   const byId = new Map(safeCatalog.map(reference => [reference.id, reference]));
@@ -89,7 +92,7 @@ export function attributeSummary(summary: RepositorySummary, audit: RepositoryAu
   const claimEvidence: ClaimEvidence[] = claimSpecs(summary, safeCatalog, inspection).map(claim => {
     const requested = annotationMap.get(claim.path);
     // An explicitly invalid citation never silently turns into another source.
-    const references = claim.forced || (requested ? requested.map(ref => byId.get(ref)).filter((ref): ref is ClaimReference => Boolean(ref)) : claim.files.map(file => safeCatalog.find(ref => ref.file === file && ref.startLine === undefined)).filter((ref): ref is ClaimReference => Boolean(ref)));
+    const references = claim.forced || (requested ? requested.map(ref => byId.get(ref)).filter((ref): ref is ClaimReference => Boolean(ref)) : requireExplicitCitations ? [] : claim.files.map(file => safeCatalog.find(ref => ref.file === file && ref.startLine === undefined)).filter((ref): ref is ClaimReference => Boolean(ref)));
     const invalid = requested?.some(ref => !byId.has(ref));
     const valid = invalid ? [] : [...new Map(references.map(ref => [ref.id, ref])).values()].slice(0, 4);
     return { path: claim.path, text: claim.text, status: valid.length ? "referenced" : "unverified", basis: [...new Set(valid.map(reference => reference.basis))], references: valid };

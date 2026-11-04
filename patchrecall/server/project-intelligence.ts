@@ -101,7 +101,8 @@ export class ProjectIntelligence {
     const settings = structuredClone(this.store.data.settings);
     const fingerprint = fingerprintFor(sha, settings, project);
     const previous = await this.get(project.id);
-    const cached = !force && previous?.fingerprint === fingerprint && ["ready", "error", "local"].includes(previous.status);
+    const legacyFallback = Boolean(previous?.summary && !previous.model && previous.summary.whatItDoes.some(text => text.startsWith("Static inspection found")));
+    const cached = !force && !legacyFallback && previous?.fingerprint === fingerprint && ["ready", "error", "local"].includes(previous.status);
     const evidenceUpgrade = cached && previous?.summary && previous.claimVersion !== 1;
     if (cached && !evidenceUpgrade) {
       if (previous?.summary) {
@@ -116,7 +117,7 @@ export class ProjectIntelligence {
     }
     if (!sha || project.smartContext === false) return previous;
     const controller = new AbortController(); this.active.set(project.id, controller);
-    const retained = previous?.fingerprint === fingerprint && previous.sha === sha ? { summary: previous.summary, map: previous.map, model: previous.model, generatedAt: previous.generatedAt, issueEvidence: previous.issueEvidence, claimVersion: previous.claimVersion, claimEvidence: previous.claimEvidence, evidenceUpdatedAt: previous.evidenceUpdatedAt, evidenceRevision: previous.evidenceRevision } : {};
+    const retained = !legacyFallback && previous?.fingerprint === fingerprint && previous.sha === sha ? { summary: previous.summary, map: previous.map, model: previous.model, generatedAt: previous.generatedAt, issueEvidence: previous.issueEvidence, claimVersion: previous.claimVersion, claimEvidence: previous.claimEvidence, evidenceUpdatedAt: previous.evidenceUpdatedAt, evidenceRevision: previous.evidenceRevision } : {};
     const queued: Analysis = { ...retained, contractVersion: 3, status: "queued", sha, fingerprint, detail: "Inspecting committed source, manifests, checks and available documentation locally." };
     await this.save(project.id, queued);
     const task = this.tail.catch(() => {}).then(async () => {
@@ -134,8 +135,8 @@ export class ProjectIntelligence {
         const audit = await collectRepositoryEvidence(snapshot, project, map, controller.signal);
         const catalog = buildEvidenceCatalog(audit, map.readmePath ? { path: map.readmePath, text: map.readme } : undefined);
         const records = new LocalMemory(this.store.directory).recordedEvidence(project.id, sha);
-        const attribute = (summary: RepositorySummary, annotations: Parameters<typeof attributeSummary>[3] = [], local = false) => {
-          const attributed = attributeSummary(summary, audit, catalog, annotations, local);
+        const attribute = (summary: RepositorySummary, annotations: Parameters<typeof attributeSummary>[3] = [], local = false, requireExplicitCitations = false) => {
+          const attributed = attributeSummary(summary, audit, catalog, annotations, local, requireExplicitCitations);
           return { ...attachRecordedChecks(attributed.summary, attributed.claimEvidence, records, sha), claimVersion: 1 as const, evidenceRevision: recordedEvidenceRevision(records), evidenceUpdatedAt: new Date().toISOString() };
         };
         if (evidenceUpgrade && previous?.summary) {
@@ -146,7 +147,7 @@ export class ProjectIntelligence {
         const existingIssues = await this.issues.github(project);
         const offeredIssues = { ...existingIssues, issues: existingIssues.issues.slice(0, 12) };
         queued.issueEvidence = issueEvidence(existingIssues);
-        fallback = { map, ...attribute(localRepositorySummary(audit, commands, offeredIssues), [], true), generatedAt: new Date().toISOString() };
+        fallback = { map, ...attribute(localRepositorySummary(audit, commands, offeredIssues, map.readmePath ? { path: map.readmePath, text: map.readme } : undefined), [], true), generatedAt: new Date().toISOString() };
         const local = loopbackModel(settings.codingConnection);
         let published = false;
         if (project.visibility === "public") {
@@ -181,14 +182,21 @@ export class ProjectIntelligence {
         let cachedDraft: unknown;
         if (!force) try { cachedDraft = JSON.parse(await readFile(draftFile, "utf8")); } catch { /* No structured draft cached for this evidence/model/policy. */ }
         const evidencePrompt = `${prompt}\nEvidence attribution metadata:\n${claimEvidenceContract}\nEvidence catalog (recorded checks and private run metadata are intentionally absent):\n${JSON.stringify(catalog.map(({ id, basis, file, startLine, endLine, symbol }) => ({ id, basis, file, startLine, endLine, symbol })))}`;
-        const parsed = attributedSummarySchema.safeParse(cachedDraft ?? jsonResponse(await this.generate(settings, evidencePrompt, controller.signal, { timeoutMs: 180000 })));
+        const raw = cachedDraft ?? jsonResponse(await this.generate(settings, evidencePrompt, controller.signal, { timeoutMs: 180000 }));
+        let parsed = attributedSummarySchema.safeParse(raw);
+        let citationsDiscarded = false;
+        if (!parsed.success && parsed.error.issues.every(issue => issue.path[0] === "claimEvidence") && raw && typeof raw === "object" && !Array.isArray(raw)) {
+          const { claimEvidence: _invalidCitations, ...guide } = raw as Record<string, unknown>;
+          parsed = attributedSummarySchema.safeParse(guide);
+          citationsDiscarded = parsed.success;
+        }
         if (!parsed.success) throw new Error(`Generated guide did not match the seven-section format. Invalid sections: ${[...new Set(parsed.error.issues.map(issue => String(issue.path[0] || "overview")))].join(", ")}. Refresh analysis to retry.`);
-        await writeFile(draftFile, JSON.stringify(parsed.data), { mode: 0o600 });
+        if (!citationsDiscarded) await writeFile(draftFile, JSON.stringify(parsed.data), { mode: 0o600 });
         const { claimEvidence: suppliedAnnotations, ...overviewDraft } = parsed.data;
         const summary = resolveRepositorySummary(overviewDraft, audit, commands, offeredIssues, map.readmePath);
         const annotations = unchangedClaimAnnotations(overviewDraft, summary, suppliedAnnotations);
         controller.signal.throwIfAborted();
-        const ready: Analysis = { ...queued, status: "ready", map, ...attribute(summary, annotations), generatedAt: new Date().toISOString(), model: settings.codingConnection?.mode === "account" ? `${settings.codingConnection.tool} / ${settings.model || "CLI default"}` : settings.model, readmeChunks: chunks.length, durationMs: Math.round(performance.now() - started), detail: "Claims carry source provenance. Static citations do not establish runtime behavior; recorded checks apply only to their saved commit attribution." };
+        const ready: Analysis = { ...queued, status: "ready", map, ...attribute(summary, annotations, false, citationsDiscarded), generatedAt: new Date().toISOString(), model: settings.codingConnection?.mode === "account" ? `${settings.codingConnection.tool} / ${settings.model || "CLI default"}` : settings.model, readmeChunks: chunks.length, durationMs: Math.round(performance.now() - started), detail: citationsDiscarded ? "The guide was generated from source, but its citations were invalid; its claims are marked unverified. Retry analysis for citations." : "Claims carry source provenance. Static citations do not establish runtime behavior; recorded checks apply only to their saved commit attribution." };
         this.index(project, ready);
         await this.save(project.id, ready);
       } catch (error) {

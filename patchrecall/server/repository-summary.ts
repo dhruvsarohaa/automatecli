@@ -126,7 +126,27 @@ export function resolveRepositorySummary(draft: OverviewDraft, audit: Repository
   return result;
 }
 
-export function localRepositorySummary(audit: RepositoryAudit, commands = declaredCommands(audit), issues: GithubIssues = { status: "not_connected", issues: [] }): RepositorySummary {
+export function documentedPurpose(readme: string): string[] {
+  // Only take prose before the first substantive section; never execute or
+  // reinterpret documentation, and make its status explicit to the reader.
+  const lines = readme.split(/\r?\n/);
+  const paragraphs: string[] = []; let paragraph: string[] = []; let inFence = false;
+  const flush = () => { if (paragraph.length) paragraphs.push(paragraph.join(" ")); paragraph = []; };
+  for (const raw of lines) {
+    const line = raw.trim().replace(/\\([#*_\-])/g, "$1");
+    if (/^(```|~~~)/.test(line)) { flush(); inFence = !inFence; continue; }
+    if (inFence) continue;
+    if (/^#{1,6}\s/.test(line)) { flush(); if (paragraphs.length) break; continue; }
+    if (!line) { flush(); continue; }
+    if (/^(?:[-*+>]\s|!\[|\[!|<|\||https?:\/\/)/.test(line)) { flush(); continue; }
+    paragraph.push(line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, ""));
+  }
+  flush();
+  return paragraphs.flatMap(text => [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)].map(part => part.segment.trim()))
+    .filter(text => text.length >= 30 && text.length <= 300 && /[.!?]$/.test(text)).slice(0, 2);
+}
+
+export function localRepositorySummary(audit: RepositoryAudit, commands = declaredCommands(audit), issues: GithubIssues = { status: "not_connected", issues: [] }, readme?: { path: string; text: string }): RepositorySummary {
   const source = audit.files.filter(file => ["entrypoint", "source"].includes(file.kind));
   const configurations = audit.files.filter(file => ["manifest", "configuration"].includes(file.kind));
   const tests = audit.files.filter(file => file.kind === "test");
@@ -136,8 +156,12 @@ export function localRepositorySummary(audit: RepositoryAudit, commands = declar
     { name: "Build and configuration", responsibility: "Declared dependencies, scripts and configuration are inspected without executing them.", files: configurations.slice(0, 12).map(file => file.path), connections: [] },
     { name: "Tests", responsibility: "Test source is present; passing or failing execution has not been established by this inspection.", files: tests.slice(0, 12).map(file => file.path), connections: [] },
   ].filter(component => component.files.length);
+  const documented = readme && audit.files.some(file => file.path === readme.path) ? documentedPurpose(readme.text) : [];
+  const whatItDoes = documented.map(text => `README describes: ${text}`);
+  if (whatItDoes.length < 2) whatItDoes.push(documented.length ? "The documentation describes intent; implementation and runtime behavior have not been verified by this overview." : audit.files.length ? `Static inspection of ${languages || "project"} source found ${source.slice(0, 3).map(file => file.path).join(", ") || "no selected source files"}.` : "No readable committed source was found within the permitted scope.");
+  if (whatItDoes.length < 2) whatItDoes.push("The project purpose and user workflows are not established by the selected source excerpts alone.");
   const draft: OverviewDraft = {
-    whatItDoes: [audit.files.length ? `Static inspection found ${languages ? `a ${languages} repository` : "a repository"} with ${source.length} source excerpts, ${configurations.length} configuration excerpts and ${tests.length} test excerpts.` : "No readable committed source was found within the permitted scope.", "The intended users and product capabilities still need source interpretation."],
+    whatItDoes,
     coreFeatures: [], mainWorkflows: [], architecture,
     gettingStarted: { prerequisites: [], commands: commands.filter(command => command.purpose !== "other").slice(0, 16).map(command => ({ id: command.id, reason: `Declared ${command.purpose} command; it was not executed by this inspection.` })) },
     contributionStartingPoints: source.slice(0, 3).map(file => ({ title: `Inspect ${path.posix.basename(file.path)}`, description: `Start at ${file.path} and follow its dependencies before changing behavior.`, files: [file.path], issues: [], checks: commands.filter(command => command.purpose === "validation").slice(0, 3).map(command => command.id) })),

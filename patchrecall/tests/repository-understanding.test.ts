@@ -219,6 +219,19 @@ test("paragraph responses are rejected with a useful structured fallback", async
   } finally { await rm(f.directory, { recursive: true, force: true }); }
 });
 
+test("a source guide survives malformed citation metadata but its claims stay unverified", async () => {
+  const f = await fixture();
+  try {
+    const service = new ProjectIntelligence(f.store, async () => JSON.stringify({ ...modelSummary, claimEvidence: "invalid" }), publicFetch);
+    await service.ensure(f.project); const result = await service.wait(f.project.id);
+    assert.equal(result?.status, "ready");
+    assert.match(result?.detail || "", /citations were invalid/);
+    assert.deepEqual(result?.summary?.whatItDoes, modelSummary.whatItDoes);
+    assert.ok(result?.claimEvidence?.length);
+    assert.ok(result?.claimEvidence?.filter(claim => claim.path.startsWith("/whatItDoes/") || claim.path.startsWith("/coreFeatures/")).every(claim => claim.status === "unverified"));
+  } finally { await rm(f.directory, { recursive: true, force: true }); }
+});
+
 test("a valid structured draft survives loss of the final guide cache without another model request", async () => {
   const f = await fixture(); let calls = 0;
   try {
