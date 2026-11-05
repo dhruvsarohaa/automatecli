@@ -2,7 +2,7 @@ import "./env";
 import { createServer } from "node:http";
 import next from "next";
 import { Store } from "./store";
-import { Api } from "./api";
+import { Api, applySecurityHeaders } from "./api";
 import { loadCredentials } from "./credentials";
 import { redact } from "./process";
 
@@ -23,6 +23,7 @@ const handle = app.getRequestHandler();
 const server = createServer((req, res) => {
   const started = Date.now();
   res.once("finish", () => { if (Date.now() - started > 2000) console.warn("Slow local request:", req.method, req.url?.split("?")[0], res.statusCode, `${Date.now() - started}ms`); });
+  applySecurityHeaders(res);
   // The API only trusts its exact origin, so send localhost pages to it instead of loading a page whose calls are refused.
   if (req.headers.host === `localhost:${port}` && !req.url?.startsWith("/api/") && (req.method === "GET" || req.method === "HEAD")) {
     res.writeHead(307, { location: `${origin}${req.url || "/"}` });

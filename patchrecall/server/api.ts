@@ -33,21 +33,18 @@ import { summarizeMetrics } from "./run-metrics";
 import { candidateVerified } from "./verification";
 
 const command = z.object({ command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(60) });
-const endpoint = z.string().max(1000).refine(value => {
-  if (!value) return true;
-  try { const url = new URL(value); return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash; } catch { return false; }
-}, "Use an HTTP(S) endpoint without credentials, query parameters, or a fragment.");
-const codingConnectionSchema = z.object({ mode: z.enum(["api", "local", "account"]), provider: z.enum(["openai", "anthropic", "gemini", "openrouter", "compatible", "ollama"]), baseUrl: endpoint.optional(), tool: z.enum(["codex", "claude", "antigravity"]).optional(), executable: command.optional() }).refine(value => value.mode !== "local" || ["ollama", "compatible"].includes(value.provider), "Local connections require Ollama or an OpenAI-compatible server.").refine(value => value.mode !== "api" || value.provider !== "ollama", "Use the local model connection for Ollama.");
+// Keys can be sent to any of these endpoints, so plain HTTP is only accepted on loopback.
+const endpointSchema = z.string().max(1000).refine(value => { if (!value) return true; try { modelEndpoint(value); return true; } catch { return false; } }, "Use HTTPS or loopback HTTP, without credentials or query parameters.");
+const codingConnectionSchema = z.object({ mode: z.enum(["api", "local", "account"]), provider: z.enum(["openai", "anthropic", "gemini", "openrouter", "compatible", "ollama"]), baseUrl: endpointSchema.optional(), tool: z.enum(["codex", "claude", "antigravity"]).optional(), executable: command.optional() }).refine(value => value.mode !== "local" || ["ollama", "compatible"].includes(value.provider), "Local connections require Ollama or an OpenAI-compatible server.").refine(value => value.mode !== "api" || value.provider !== "ollama", "Use the local model connection for Ollama.");
 const engineRegistrySchema = z.object({
   repair: z.string().max(100).optional(),
   review: z.string().max(100).optional(),
   memory: z.string().max(100).optional(),
 }).optional();
-const endpointSchema = z.string().max(1000).refine(value => { if (!value) return true; try { modelEndpoint(value); return true; } catch { return false; } }, "Use HTTPS or loopback HTTP, without credentials or query parameters.");
 const modelId = z.string().max(200).regex(/^[\w./:-]*$/, "Use a model identifier without spaces or shell characters.");
 const settingsSchema = z.object({ reviewMode: z.enum(["selected-model", "greptile"]).optional(), planningModel: modelId.optional(), aiderArchitect: z.boolean().optional(), editorModel: modelId.optional(), memoryMode: z.enum(["local", "hybrid"]).optional(), graphRecall: z.boolean().optional(), aider: command, greptile: command, python: command, model: z.string().max(200),
   memoryProvider: z.enum(["gemini", "openai", "compatible"]), memoryModel: z.string().max(200), embeddingModel: z.string().max(200), rerankerModel: z.string().max(200),
-  memoryBaseUrl: z.string().max(1000), embeddingBaseUrl: z.string().max(1000),
+  memoryBaseUrl: endpointSchema, embeddingBaseUrl: endpointSchema,
   maxAttempts: z.number().int().min(1).max(5), timeoutSeconds: z.number().int().min(30).max(1800),
   phaseTimeoutSeconds: z.record(z.string().regex(/^[a-z0-9-]{1,60}$/), z.number().int().min(1).max(1800)).optional(),
   engineRegistry: engineRegistrySchema, reviewPolicy: z.enum(["required", "best_effort"]).optional(), codingBaseUrl: endpointSchema.optional(), modelReview: z.object({ baseUrl: endpointSchema.refine(value => !!value, "Set a reviewer endpoint."), model: z.string().trim().max(200) }).optional(), memoryPolicy: z.enum(["required", "optional", "local_only"]).optional(), learning: z.object({ enabled: z.boolean() }).optional(), codingConnection: codingConnectionSchema.optional(), accountExecutables: z.object({ codex: command.optional(), claude: command.optional(), antigravity: command.optional() }).optional() }).refine(value => !value.codingConnection || /^[\w./:-]*$/.test(value.model), "Use a model identifier without spaces or shell characters.");
@@ -64,8 +61,15 @@ async function body(req: IncomingMessage) {
   for await (const chunk of req) { text += chunk; if (text.length > 100_000) throw new Error("Request is too large."); }
   return JSON.parse(text || "{}");
 }
+// Every response refuses to be framed, so another page can't overlay the workspace and steer clicks.
+export const SECURITY_HEADERS = { "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'", "X-Content-Type-Options": "nosniff" } as const;
+export function applySecurityHeaders(res: Pick<ServerResponse, "setHeader">) {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+}
 export function localRequestAllowed(req: Pick<IncomingMessage, "headers" | "method">, origin: string) {
   if (req.headers.host !== new URL(origin).host) return false;
+  // Browsers send no Origin on a plain cross-site GET such as an <img>, but they do label it here.
+  if (["cross-site", "same-site"].includes(String(req.headers["sec-fetch-site"] || ""))) return false;
   if (req.method === "GET") return !req.headers.origin || req.headers.origin === origin;
   return req.headers.origin === origin && Boolean(req.headers["content-type"]?.startsWith("application/json"));
 }

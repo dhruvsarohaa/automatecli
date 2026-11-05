@@ -206,4 +206,9 @@ test("HTTP connection, capability state and inspection remain available with eng
   assert.equal((await post("/api/settings", settings)).status, 200);
   const updated = await (await fetch(origin + "/api/state")).json();
   assert.equal(updated.projects[0].readiness, undefined, "changing engine policy invalidates previous readiness");
+  // Provider keys can travel to these endpoints, so plain HTTP is only accepted on loopback.
+  for (const unsafe of [{ memoryBaseUrl: "http://memory.example/v1" }, { embeddingBaseUrl: "http://192.168.1.20:8080/v1" }, { codingConnection: { mode: "api", provider: "compatible", baseUrl: "http://provider.example/v1" } }]) {
+    assert.equal((await post("/api/settings", { ...settings, ...unsafe })).status, 400, JSON.stringify(unsafe));
+  }
+  assert.equal((await post("/api/settings", { ...settings, memoryBaseUrl: "https://memory.example/v1", embeddingBaseUrl: "http://127.0.0.1:8080/v1" })).status, 200);
 });
