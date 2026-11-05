@@ -8,7 +8,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 
-APP = Path(__file__).resolve().parents[1]
+APP = Path(__file__).resolve().parents[2]
 SECRET = re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|\bsk-[\w-]{16,}|\bAIza[\w-]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|(?:api[_-]?key|password|secret|access[_-]?token)\s*[=:]\s*[\"'][^\"'\r\n]{8,}[\"']", re.I)
 PROTECTED = re.compile(r"(?:^|/)(?:tests?|__tests__|\.git|\.github|node_modules|\.venv)(?:/|$)|(?:^|[._-])(?:test|spec)(?:[._-]|$)|(?:^|/)(?:package(?:-lock)?\.json|[\w.-]*lock[\w.-]*|\.env[\w.-]*|credentials[\w.-]*)$", re.I)
 ROLES = ("fixer", "reviewer")

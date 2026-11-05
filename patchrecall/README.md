@@ -1,6 +1,6 @@
 # AutomateCLI
 
-AI-assisted code repair, review, testing, and project memory.
+A local workbench that runs AI coding agents in a separate worktree, with checks before and after and a review bound to the exact commit. Memory recall and the learning pipeline are experimental.
 
 Use **Ask repository** for repository explanations and questions. Answers use bounded committed-source excerpts in an isolated worktree; no setup scripts, checks, hosted review or approved-memory writes run for a source question. A question that changes repository files is rejected. Scoped questions use only approved source paths. Use **Change code** for bugs, features and refactors; this path requires configured checks and preserves the original checkout.
 
@@ -168,5 +168,5 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream attribution.
 
 ## Two-role learning pipeline
 
-The [model pipeline guide](models/README.md) documents local quarantine capture from repair/review attempts, importing gradually gathered data, explicit curation, project-disjoint dataset releases, separate fixer/reviewer LoRA jobs, evaluation/promotion and budgeted local/API/native-account routing. Querying a model collects candidate evidence; it does not automatically update weights. The new structured fixer/reviewer adapters are configurable roles, and no newly fine-tuned weights or quality/cost improvement have been established yet. Training requires approved examples and a separately provisioned training environment. Learning capture can be disabled in Engines settings.
+The [model pipeline guide](experimental/learning/README.md) documents local quarantine capture from repair/review attempts, importing gradually gathered data, explicit curation, project-disjoint dataset releases, separate fixer/reviewer LoRA jobs, evaluation/promotion and budgeted local/API/native-account routing. Querying a model collects candidate evidence; it does not automatically update weights. The new structured fixer/reviewer adapters are configurable roles, and no newly fine-tuned weights or quality/cost improvement have been established yet. Training requires approved examples and a separately provisioned training environment. Learning capture can be disabled in Engines settings.
 

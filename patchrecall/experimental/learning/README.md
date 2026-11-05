@@ -1,5 +1,8 @@
 # AutomateCLI learning pipeline
 
+> [!WARNING]
+> Experimental. No fine-tuned weights have been produced, and nothing here is part of the default workflow. The commands below are run by hand from `patchrecall/`.
+
 Implemented foundation: two model roles, local evidence collection, curated dataset releases, independent LoRA training jobs, paired evaluation, explicit promotion and a budgeted provider gateway. **There are no newly trained weights yet.** This machine has 16 GB RAM and Intel integrated graphics; no CUDA worker or training packages were available. The supplied dry run correctly reports blocked prerequisites.
 
 The two roles are **AutomateCLI Fixer** and **AutomateCLI Reviewer**. Their initial recipe uses independent LoRA adapters on `Qwen/Qwen2.5-Coder-1.5B-Instruct`, pinned to revision `2e1fd397ee46e1388853d2af2c993145b0f1098a`. Its [model card](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct) identifies an Apache-2.0 pretrained base. This is a compact starting baseline, not a claim of optimal quality. Our future trained artifacts are role adapters plus their data/evaluation/version records; the base model retains its upstream attribution.
@@ -49,22 +52,22 @@ The inbox lives at `<data>/learning/inbox/`; `GET /api/learning` returns metadat
 Use an active Python 3.12 environment for these commands. From `patchrecall/`:
 
 ```powershell
-python models/pipeline.py status
-python models/pipeline.py --inbox .patchrecall/learning/inbox status
+python experimental/learning/pipeline.py status
+python experimental/learning/pipeline.py --inbox .patchrecall/learning/inbox status
 ```
 
 For gradually gathered data, supply JSONL records in the same versioned `LearningRecord` shape used in `server/learning.ts`. Include `projectGroup` for the true repository/fork family, provenance/license, evidence and exactly three messages (`system`, `user`, `assistant`). The role target is the actual fixer/reviewer JSON contract, not arbitrary chat text. Import strips dataset-supplied approvals and does not overwrite IDs:
 
 ```powershell
-python models/pipeline.py import C:/approved-source/candidates.jsonl
+python experimental/learning/pipeline.py import C:/approved-source/candidates.jsonl
 ```
 
 Inspect a record before approving it. A named approval declares training rights for source and teacher output and points to independently checked evidence. Correct reviewer output with a separate JSON file when needed:
 
 ```powershell
-python models/pipeline.py approve RECORD_ID --by "Dhruv Saroha" --license "CONFIRMED-SOURCE-AND-OUTPUT-LICENSE" --independent-evidence "PATH-TO-REPRODUCIBLE-CHECKS-AND-HUMAN-REVIEW"
-python models/pipeline.py approve REVIEW_RECORD_ID --by "Dhruv Saroha" --license "CONFIRMED-LICENSE" --independent-evidence "HUMAN-ADJUDICATION-AND-CHECK-RECORD" --corrected-output corrected-review.json
-python models/pipeline.py prepare --output models/data/release-001
+python experimental/learning/pipeline.py approve RECORD_ID --by "Dhruv Saroha" --license "CONFIRMED-SOURCE-AND-OUTPUT-LICENSE" --independent-evidence "PATH-TO-REPRODUCIBLE-CHECKS-AND-HUMAN-REVIEW"
+python experimental/learning/pipeline.py approve REVIEW_RECORD_ID --by "Dhruv Saroha" --license "CONFIRMED-LICENSE" --independent-evidence "HUMAN-ADJUDICATION-AND-CHECK-RECORD" --corrected-output corrected-review.json
+python experimental/learning/pipeline.py prepare --output experimental/learning/data/release-001
 ```
 
 Those uppercase values are required user inputs, not existing IDs/licenses/evidence. Records with fixture/sensitive/incomplete/invalid evidence cannot be approved. Approval metadata is an operator assertion; the pipeline does not independently establish copyright permissions or attest that a human is correct.
@@ -75,12 +78,12 @@ Default minimums per role are 50 train, 10 validation and 20 final-test examples
 
 ## Train two adapters in batches
 
-On a user-provisioned Python 3.12 GPU worker, install `models/requirements.txt` in a separate environment. No infrastructure, model downloads or paid jobs are started by the app's run hooks.
+On a user-provisioned Python 3.12 GPU worker, install `experimental/learning/requirements.txt` in a separate environment. No infrastructure, model downloads or paid jobs are started by the app's run hooks.
 
 ```powershell
-python -m pip install -r models/requirements.txt
-python models/train_pair.py --dataset models/data/release-001 --output models/artifacts/job-001
-python models/train_pair.py --dataset models/data/release-001 --output models/artifacts/job-001 --execute
+python -m pip install -r experimental/learning/requirements.txt
+python experimental/learning/train_pair.py --dataset experimental/learning/data/release-001 --output experimental/learning/artifacts/job-001
+python experimental/learning/train_pair.py --dataset experimental/learning/data/release-001 --output experimental/learning/artifacts/job-001 --execute
 ```
 
 The first command after installation plans both roles without downloading weights. `--execute` is required for optimization/downloads. CUDA is required by default; `--allow-cpu` explicitly permits slow CPU operation. Do not assume a GPU memory requirement before measuring it on your worker.
@@ -94,8 +97,8 @@ Repeat collection/curation and release a new dataset version after gathering use
 Produce saved predictions from the unadapted baseline and trained candidate on the **same** validation cases. Each prediction JSONL row has `id`, `modelId`, `output`, optional `usage`/`latencyMs`, and `estimatedUsd` (null when unknown). Use immutable artifact IDs for candidates. Compare validation first; reserve the final test for a promotion decision:
 
 ```powershell
-python models/evaluate.py compare --dataset models/data/release-001 --role fixer --baseline base-fixer.jsonl --candidate candidate-fixer.jsonl --output fixer-validation.json
-python models/evaluate.py compare --dataset models/data/release-001 --role reviewer --baseline base-reviewer.jsonl --candidate candidate-reviewer.jsonl --output reviewer-validation.json
+python experimental/learning/evaluate.py compare --dataset experimental/learning/data/release-001 --role fixer --baseline base-fixer.jsonl --candidate candidate-fixer.jsonl --output fixer-validation.json
+python experimental/learning/evaluate.py compare --dataset experimental/learning/data/release-001 --role reviewer --baseline base-reviewer.jsonl --candidate candidate-reviewer.jsonl --output reviewer-validation.json
 ```
 
 Fixer exact-match scoring is a supervised-format check, not functional bug-repair success. Reviewer precision/recall use human-labeled location/severity; explanation quality still needs review. Evaluation tracks token counts, latency and known estimated costs; unknown cost stays unknown. `qualityPass` is a configurable-policy-style gate implemented in code, not proof of generalization or a measured hallucination rate.
@@ -103,10 +106,10 @@ Fixer exact-match scoring is a supervised-format check, not functional bug-repai
 Before promotion, run both models through the actual application on independent held-out projects: preserve original/protected files, reproduce the failure, execute hidden checks, review findings and record cost/latency. Prepare final comparisons with `--split test` and at least 20 cases. Promotion also requires a separately human-reviewed functional evidence JSON with matching `datasetId`, adapter `modelId`, `role`, `caseIds`, nonempty `evidencePaths`, and explicit `passed`, `baselineComparisonPassed`, `costAndLatencyAccepted`, `humanReviewed` fields. This is an explicit experimental sign-off, not an automatic independent workflow evaluator or proof of actual billing.
 
 ```powershell
-python models/evaluate.py promote --job models/artifacts/job-001/fixer/job.json --evaluation fixer-final-test.json --functional-evidence fixer-functional-evidence.json --registry models/registry.local.json --approved-by "Dhruv Saroha"
-python models/evaluate.py promote --job models/artifacts/job-001/reviewer/job.json --evaluation reviewer-final-test.json --functional-evidence reviewer-functional-evidence.json --registry models/registry.local.json --approved-by "Dhruv Saroha"
-python models/serve_adapters.py --registry models/registry.local.json --check-only
-python models/serve_adapters.py --registry models/registry.local.json
+python experimental/learning/evaluate.py promote --job experimental/learning/artifacts/job-001/fixer/job.json --evaluation fixer-final-test.json --functional-evidence fixer-functional-evidence.json --registry experimental/learning/registry.local.json --approved-by "Dhruv Saroha"
+python experimental/learning/evaluate.py promote --job experimental/learning/artifacts/job-001/reviewer/job.json --evaluation reviewer-final-test.json --functional-evidence reviewer-functional-evidence.json --registry experimental/learning/registry.local.json --approved-by "Dhruv Saroha"
+python experimental/learning/serve_adapters.py --registry experimental/learning/registry.local.json --check-only
+python experimental/learning/serve_adapters.py --registry experimental/learning/registry.local.json
 ```
 
 The loopback service verifies promoted artifact identities, loads cached base weights with both adapters, and serializes role switching so two requests cannot accidentally use the wrong adapter. It does not download weights during serving. The registry retains previous active entries for an operator-reviewed rollback; no deployment or rollback is automatic. LoRA adapter loading/generation remains unverified until real trained artifacts and a suitable worker exist.
@@ -116,7 +119,7 @@ The loopback service verifies promoted artifact identities, loads cached base we
 Copy `providers.example.json` to the ignored `providers.local.json`, then deliberately enable providers and set role order. Every example provider starts disabled. Both remote access and unknown subscription cost require separate explicit opt-ins. API credentials are named environment variables in the gateway process, never keys in settings/URLs.
 
 ```powershell
-python models/gateway.py --config models/providers.local.json --state .patchrecall/learning/providers --port 11435
+python experimental/learning/gateway.py --config experimental/learning/providers.local.json --state .patchrecall/learning/providers --port 11435
 ```
 
 Configure **Repair adapter** `automatecli-fixer`, repair model `automatecli-fixer`, coding endpoint `http://127.0.0.1:11435/v1`; choose **Review mode** `automatecli-reviewer`, reviewer model `automatecli-reviewer`, same endpoint. Keep a supported memory policy. These role names are routing aliases and do not assert trained weights. The gateway returns metadata for readiness; actual bounded requests establish model access.
@@ -136,10 +139,10 @@ Call limits and timeouts are enforced locally. Native CLI output-token budgets a
 ## Verification and current status
 
 ```powershell
-python -m unittest discover -s models -p test_pipeline.py -v
+python -m unittest discover -s experimental/learning -p test_pipeline.py -v
 npm test
 npm run typecheck
 npm run build
 ```
 
-Tests use temporary data, dummy native processes, real local HTTP/Git/worktree/check execution and deterministic model responses. No production training data is synthesized from those fixtures. Actual output, blocked two-role plans and browser captures are under `../deck/model-pipeline/`. Required next inputs are approved training examples, a training environment/worker, independently evaluated predictions and functional evidence. Nothing in those fixture checks establishes actual trained weights or a successful authenticated provider run.
+Tests use temporary data, dummy native processes, real local HTTP/Git/worktree/check execution and deterministic model responses. No production training data is synthesized from those fixtures. Actual output, blocked two-role plans and browser captures are under `../../../deck/model-pipeline/`. Required next inputs are approved training examples, a training environment/worker, independently evaluated predictions and functional evidence. Nothing in those fixture checks establishes actual trained weights or a successful authenticated provider run.

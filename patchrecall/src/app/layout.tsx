@@ -14,7 +14,7 @@ import "./studio-workspace.css";
 import "./details.css";
 import "./landing.css";
 import "./workspace-skin.css";
-export const metadata: Metadata = { title: "AutomateCLI — repair, review, remember", description: "AI-assisted code repair, review, testing, and project memory." };
+export const metadata: Metadata = { title: "AutomateCLI — every patch with its evidence", description: "A local workbench that runs AI coding agents in a separate worktree, with checks before and after and a review bound to the exact commit." };
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return <html lang="en" data-theme="light" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('automatecli.theme');document.documentElement.dataset.theme=t==='dark'?'dark':t==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):'light'}catch(e){}})()` }} /></head><body><SmoothScroll />{children}</body></html>;
 }

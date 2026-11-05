@@ -124,7 +124,8 @@ test("background source indexing continues without a browser and while model acc
   const explorer = new RepositoryExplorer(f.store, async () => { calls++; throw new Error("No model available"); }, async () => false);
   try {
     explorer.start();
-    const deadline = Date.now() + 10000;
+    // Generous for loaded machines and CI; the loop exits as soon as indexing finishes.
+    const deadline = Date.now() + 60_000;
     while (Date.now() < deadline && (await explorer.get(f.project.id))?.preparation?.pending !== 0) await new Promise(resolve => setTimeout(resolve, 60));
     const state = await explorer.get(f.project.id);
     assert.equal(f.index.progress(f.project.id)?.indexed, 18);

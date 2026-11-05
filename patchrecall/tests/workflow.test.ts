@@ -44,7 +44,8 @@ async function fixture(review = "clean", maxAttempts = 3) {
   return { project, store, workflow, memory, repo };
 }
 async function settled(workflow: Workflow, run: Run) {
-  const deadline = Date.now() + 25_000;
+  // Generous because loaded machines and CI runners take 25-45 s per fixture run; a passing run returns as soon as it settles.
+  const deadline = Date.now() + 120_000;
   while (workflow.controllers.has(run.id)) { if (Date.now() > deadline) throw new Error("Workflow fixture timed out."); await new Promise(resolve => setTimeout(resolve, 25)); }
 }
 

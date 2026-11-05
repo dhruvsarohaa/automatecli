@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: patchrecall/package-lock.json
+
+      # The tests create commits in temporary repositories.
+      - name: Set a Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.invalid"
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: patchrecall
+
+      - name: Typecheck
+        run: npm run typecheck
+        working-directory: patchrecall
+
+      - name: Test
+        run: npm test
+        working-directory: patchrecall
+
+      - name: Build
+        run: npm run build
+        working-directory: patchrecall

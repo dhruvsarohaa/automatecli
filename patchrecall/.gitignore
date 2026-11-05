@@ -8,8 +8,8 @@ node_modules/
 __pycache__/
 *.tsbuildinfo
 test-results/
-models/artifacts/
-models/data/
-models/.venv/
-models/registry.local.json
-models/providers.local.json
+experimental/learning/artifacts/
+experimental/learning/data/
+experimental/learning/.venv/
+experimental/learning/registry.local.json
+experimental/learning/providers.local.json

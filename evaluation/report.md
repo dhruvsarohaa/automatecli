@@ -1,3 +1,5 @@
+> **Superseded.** This report describes an earlier experiment that is not valid evidence for or against project memory: the hidden tests were visible to the editor, each fixture's memory text stated the answer, the harness called Aider directly instead of the app's workflow, and the success flag of the Aider call was ignored. A rebuilt evaluation is in progress. See the Evaluation section of the [root README](../README.md#evaluation).
+
 # Gate 5 Empirical Evaluation Report (F18)
 
 **Date**: 22 October 2026  

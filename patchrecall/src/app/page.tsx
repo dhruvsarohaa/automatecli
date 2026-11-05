@@ -97,7 +97,7 @@ export default function HomePage() {
       </nav>
       <div className="landing-hero-copy">
         <h1><span>Every patch arrives</span> <span>with its evidence</span></h1>
-        <p>AutomateCLI runs your coding agent on a separate worktree, then records the checks, the review and the memory for that exact commit. Your checkout stays untouched until you decide.</p>
+        <p>AutomateCLI runs your coding agent on a separate worktree, then records the checks and the review for that exact commit. Your checkout stays untouched until you decide.</p>
         <div className="landing-actions"><a className="landing-primary" href="/workspace">Open workspace <ArrowRight size={16} /></a><CopyStartCommand /></div>
       </div>
 
@@ -181,7 +181,7 @@ export default function HomePage() {
     <section className="landing-approach" id="approach" data-scroll="rise">
       <img className="approach-scene" src="/landing-dawn.png" alt="" aria-hidden="true" width={1672} height={941} loading="lazy" />
       <div className="section-kicker">The approach</div>
-      <div><h2><span>Context that carries forward</span> <span>Decisions that stay yours</span></h2><p>Project memory keeps useful context and run evidence available for future work. AutomateCLI is a working prototype: inspect the evidence and review each change before accepting it.</p><a className="landing-primary" href="/workspace">Go to your workspace <ArrowRight size={16} /></a></div>
+      <div><h2><span>Evidence that carries forward</span> <span>Decisions that stay yours</span></h2><p>Run outcomes are journaled locally for future work. Recall from them is experimental. AutomateCLI is a working prototype: inspect the evidence and review each change before accepting it.</p><a className="landing-primary" href="/workspace">Go to your workspace <ArrowRight size={16} /></a></div>
     </section>
     <footer className="landing-footer"><a className="landing-brand" href="#top"><Stack size={18} />AutomateCLI</a><span>Understand, change, review</span><a href="#top">Back to top</a></footer>
   </main>;

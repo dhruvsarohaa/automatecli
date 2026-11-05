@@ -2,7 +2,7 @@
 
 **Every patch arrives with its evidence.**
 
-AutomateCLI is a local workbench for AI coding agents. It runs the agent on a separate Git worktree, runs your own checks before and after the change, asks for a review that names the exact candidate commit, and keeps what it learned as project memory. Your checkout stays untouched and nothing merges until you decide.
+AutomateCLI is a local workbench for AI coding agents. It runs the agent on a separate Git worktree, runs your own checks before and after the change, asks for a review that names the exact candidate commit, and journals the outcome locally. Your checkout stays untouched and nothing merges until you decide.
 
 ![AutomateCLI landing page with the Workbench window](docs/images/landing.png)
 
@@ -16,7 +16,6 @@ A coding agent can propose a patch in seconds. Deciding whether to trust it take
 - **The baseline.** Your configured checks run on the committed source before any edit, so you can see what was failing to begin with.
 - **The candidate.** The same checks run again on the candidate commit, with captured output and exit codes.
 - **The review.** A review only counts when it names the exact candidate commit and covers every supplied change.
-- **The memory.** Checked outcomes and accepted conventions are kept locally and recalled for the next task in the same repository.
 
 ## How a run works
 
@@ -26,7 +25,7 @@ A coding agent can propose a patch in seconds. Deciding whether to trust it take
 | --- | --- |
 | Prepare | Captures committed `HEAD` on a fixed comparison branch and creates a clean candidate worktree. Uncommitted local edits are excluded and left alone. |
 | Baseline | Runs every configured check before coding and stores exit codes and bounded, redacted output. A launch error or timeout blocks the run instead of counting as a failure. |
-| Recall | Checks engine access, then searches project memory using the task and the observed failures. |
+| Recall | Checks engine access, then searches project memory using the task and the observed failures. Experimental. |
 | Plan | When planning is on, splits the task into implementation phases, each with permitted files and acceptance criteria. |
 | Edit | Gives the coding engine the task, the baseline evidence and the recalled context. |
 | Checks | Commits the candidate and runs the same check plan again. Failures feed bounded repair attempts. |
@@ -44,17 +43,15 @@ There is no automatic push or merge. Finished and failed worktrees stay availabl
 - **Host or container execution.** Checks run on the host in the worktree, or in Docker with dropped capabilities, no privilege escalation and CPU and memory limits.
 - **Coding engines.** Aider, supported signed-in account CLIs, or the built-in structured fixer. Models can be hosted or local, for example Ollama at `127.0.0.1:11434`.
 - **Review options.** Greptile hosted review, any OpenAI-compatible `/v1` model endpoint, the AutomateCLI reviewer, or an explicit skip. Review is required by default.
-- **Project memory.**
-  - Repository context, check attempts, run outcomes and accepted conventions are indexed in local SQLite, with no model API needed.
-  - Every important outcome is written to a fsynced journal under `.patchrecall/memory-journal/`.
-  - Graphiti and Neo4j graph recall is optional, and **Local only · no graph access** mode keeps every lookup on your machine.
+- **Project memory as an audit trail.** Every important outcome is written to a fsynced journal under `.patchrecall/memory-journal/` and indexed locally in SQLite, with no model API needed. Recalling from it is experimental; see [Experimental](#experimental).
 - **Workspace views.** Project, Workbench, Memory, History, Performance and Engines, in light and dark themes.
 
 ## Limits it enforces
 
 | Boundary | Behaviour |
 | --- | --- |
-| Network | The server listens on `127.0.0.1` only and checks the `Host` and `Origin` headers on API requests |
+| Network | The server listens on `127.0.0.1` only. API requests must match its exact `Host` and `Origin`, requests a browser marks as cross-site are refused, and no other site can frame its pages |
+| Model endpoints | HTTPS, or plain HTTP on loopback only, so provider keys never travel unencrypted |
 | Your checkout | Never edited. Changes live in a separate worktree, or a managed snapshot for folders without Git |
 | Credentials | Stripped from the setup and check environment. Each engine gets only the keys it needs |
 | Review input | 24 changed files, 48,000 diff bytes, 40,000 bytes per changed source and 128,000 context bytes at most |
@@ -62,6 +59,13 @@ There is no automatic push or merge. Finished and failed worktrees stay availabl
 | Review without the exact commit | Not counted as a clean review |
 | Convention without passing checks and a clean review | Not accepted |
 | Folder import | 5,000 files, 2 MiB per file and 50 MiB in total at most |
+
+## Experimental
+
+These parts are built and exercised by the test suite, but nothing yet shows that they improve results. A measured evaluation is in progress; see [Evaluation](#evaluation).
+
+- **Memory recall.** The Recall step searches the local SQLite index using the task and the observed failures, and passes the matches to the coding engine as context. Optional Graphiti and Neo4j graph recall adds a graph lookup, and **Local only · no graph access** mode keeps every lookup on your machine. Recall has not yet been shown to improve results.
+- **Learning pipeline.** [`patchrecall/experimental/learning/`](patchrecall/experimental/learning) holds code for evidence capture, curation, LoRA training jobs and paired evaluation. No fine-tuned weights have been produced, and the workflow uses pretrained models. The workflow adds candidate training records to a local quarantine inbox by default, which you can turn off in **Engines → Learning capture**. Nothing is trained automatically.
 
 ## Quick start
 
@@ -148,10 +152,10 @@ flowchart LR
 | [`patchrecall/server/engines/`](patchrecall/server/engines) | Adapters for Aider, account CLIs, the structured fixer, Greptile, model review and Graphiti |
 | [`patchrecall/src/`](patchrecall/src) | Next.js interface: the landing page and `/workspace` |
 | [`patchrecall/python/`](patchrecall/python) | Graphiti memory bridge |
-| [`patchrecall/models/`](patchrecall/models) | Optional local learning pipeline: evidence capture, curation, LoRA jobs, evaluation |
+| [`patchrecall/experimental/learning/`](patchrecall/experimental/learning) | Experimental local learning pipeline: evidence capture, curation, LoRA jobs, evaluation. No trained weights exist |
 | [`patchrecall/tests/`](patchrecall/tests) | Test suite |
 | [`patchrecall/scripts/`](patchrecall/scripts) | Engine installer and live verifiers |
-| [`evaluation/`](evaluation) | A small fixture experiment, described below |
+| [`evaluation/`](evaluation) | The earlier fixture experiment, superseded; see Evaluation |
 
 The application folder and data directory keep their original internal name, `patchrecall`, so saved paths, branch names and memory namespaces stay valid.
 
@@ -165,7 +169,7 @@ npm run typecheck
 npm run build
 ```
 
-The suite has 274 tests across 37 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
+The suite has 276 tests across 37 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
 
 Opt-in verifiers exercise real engines and consume provider requests:
 
@@ -178,22 +182,16 @@ node --import tsx scripts/verify-local.ts
 
 ## Evaluation
 
-[`evaluation/`](evaluation) holds a small experiment: 12 fixtures with committed bugs and hidden checks, comparing Aider alone with AutomateCLI's feedback loop. The stored results count hidden-check passes:
+The earlier experiment in [`evaluation/`](evaluation) used 12 fixtures to compare Aider alone with AutomateCLI's feedback loop, with and without recalled memory. It is superseded and should not be read as evidence for or against memory, for four reasons. The hidden tests were copied into the repository the editor could see. Each fixture's memory text stated the answer. The harness called Aider directly instead of the app's workflow, Greptile and Graphiti. And it ignored whether the Aider call succeeded when scoring a condition. [UNDERSTAND.md](UNDERSTAND.md) describes these flaws in detail.
 
-| Condition | Hidden checks passed |
-| --- | --- |
-| Aider alone, one attempt | 7 of 12 |
-| AutomateCLI feedback loop, up to three attempts, no memory | 8 of 12 |
-| AutomateCLI feedback loop with recalled memory | 7 of 12 |
-
-This is a limited prompt-and-feedback experiment. The harness calls Aider directly rather than the full workflow, and it does not show a benefit from memory. [UNDERSTAND.md](UNDERSTAND.md) explains its caveats.
+The files stay in `evaluation/` for reference. A rebuilt evaluation is in progress, and its protocol will be committed before any run.
 
 ## Status
 
 - **Engine connections:** each engine has been checked against its live service. Aider completed a model call, Greptile authenticated, and Graphiti passed a database read, extraction and embedding. See [ENGINE_STATUS.md](patchrecall/ENGINE_STATUS.md).
 - **Not yet established:** repeatable reliability of the full Aider → review → Graphiti chain.
 - **Provider availability** can change at any time.
-- **Learning pipeline:** the code is in place, but no fine-tuned weights have been produced. The workflow uses pretrained models.
+- **Memory recall and the learning pipeline:** experimental, as described above. Recall has not been shown to improve results, and no fine-tuned weights have been produced. The workflow uses pretrained models.
 - **Toolchain detection** is a suggestion, not proof of compatibility. Monorepos and custom builds may need commands set by hand.
 - **Host mode** separates worktrees but does not isolate processes. Connect only repositories you trust; [SECURITY.md](patchrecall/SECURITY.md) covers the trust boundary.
 
@@ -203,7 +201,7 @@ This is a limited prompt-and-feedback experiment. The harness calls Aider direct
 - [patchrecall/needed.md](patchrecall/needed.md): prerequisites and credential routes
 - [patchrecall/CONNECTIONS.md](patchrecall/CONNECTIONS.md): connecting your own coding tools
 - [patchrecall/SMART_CONTEXT.md](patchrecall/SMART_CONTEXT.md): repository understanding and task context
-- [patchrecall/models/README.md](patchrecall/models/README.md): the learning pipeline
+- [patchrecall/experimental/learning/README.md](patchrecall/experimental/learning/README.md): the experimental learning pipeline
 - [patchrecall/SECURITY.md](patchrecall/SECURITY.md): trust boundaries and per-engine environments
 - [UNDERSTAND.md](UNDERSTAND.md): architecture and verification guide
 - [TESTING.md](TESTING.md): runbook and test tiers
@@ -214,4 +212,4 @@ AutomateCLI orchestrates independently distributed projects, including [Aider](h
 
 ## License
 
-No license has been chosen yet.
+Licensed under the [Apache License 2.0](LICENSE). The engines AutomateCLI orchestrates keep their own licenses; see [THIRD_PARTY_NOTICES.md](patchrecall/THIRD_PARTY_NOTICES.md).

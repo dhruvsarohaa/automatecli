@@ -6,7 +6,8 @@
     "node": ">=24"
   },
   "type": "module",
-  "description": "AI-assisted code repair, review, testing, and project memory.",
+  "description": "A local workbench that runs AI coding agents in a separate worktree, with checks before and after and a review bound to the exact commit.",
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "tsx server/index.ts",
     "build": "next build",
