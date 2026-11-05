@@ -34,6 +34,14 @@ A coding agent can propose a patch in seconds. Deciding whether to trust it take
 
 There is no automatic push or merge. Finished and failed worktrees stay available, and you can download the candidate patch.
 
+**Verify** judges a patch that any agent or person made. It runs your checks at the base and at the head, flags deleted test files and removed assertions, and asks for a review of exactly the head commit. The verdict is Verified, Needs attention or Blocked, with reasons, and every run writes `evidence.json` and a paste-ready `evidence.md`:
+
+```bash
+npm run verify -- --repo ../my-project --head fix-branch --out ./evidence
+```
+
+Exit codes are 0 for verified, 1 for needs attention, 2 for blocked and 3 for a usage or runtime error. The CLI keeps its own run store, so it never writes to the app's saved state.
+
 **Ask repository** mode answers questions about the committed source from bounded excerpts in an isolated worktree. It runs no setup, checks, hosted review or memory writes. A question that would change repository files is rejected.
 
 ## Features
@@ -169,7 +177,7 @@ npm run typecheck
 npm run build
 ```
 
-The suite has 276 tests across 37 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
+The suite has 300 tests across 38 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
 
 Opt-in verifiers exercise real engines and consume provider requests:
 

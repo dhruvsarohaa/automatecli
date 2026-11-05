@@ -433,6 +433,13 @@ export class Api {
         if (!project) return json(res, 404, { error: "Choose a connected repository." });
         return json(res, 201, await this.workflow.create(project, input.task, input.kind));
       }
+      if (req.method === "POST" && route === "/api/runs/verify") {
+        if (this.folders.busy()) throw new Error("Wait for the folder operation to finish before starting a run.");
+        const input = z.object({ projectId: z.string().max(100), head: z.string().trim().min(1).max(200), base: z.string().trim().min(1).max(200).optional() }).parse(await body(req));
+        const project = this.store.data.projects.find(p => p.id === input.projectId);
+        if (!project) return json(res, 404, { error: "Choose a connected repository." });
+        return json(res, 201, await this.workflow.createVerify(project, { head: input.head, base: input.base }));
+      }
       const runRoute = route.match(/^\/api\/runs\/([\w-]+)\/action$/);
       if (req.method === "POST" && runRoute) {
         const input = z.object({ action: z.enum(["fix", "remember", "finish", "cancel", "resume"]), note: z.string().trim().max(6000).optional() }).parse(await body(req));
@@ -516,6 +523,14 @@ export class Api {
           const result = await this.folders.apply(run, input);
           return json(res, result.status === "applied" ? 200 : 409, { ...result, ...(result.status !== "applied" ? { error: "Original-folder conflicts prevented a complete apply. " + result.conflicts.map(item => `${item.path}: ${item.reason}`).join("; ") } : {}) });
         }
+      }
+      const evidenceRoute = route.match(/^\/api\/runs\/([\w-]+)\/evidence\.(json|md)$/);
+      if (req.method === "GET" && evidenceRoute) {
+        const run = this.store.data.runs.find(r => r.id === evidenceRoute[1]);
+        if (!run) return json(res, 404, { error: "Run not found." });
+        const text = await readFile(path.join(this.workflow.artifacts(run), `evidence.${evidenceRoute[2]}`), "utf8").catch(error => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; });
+        if (text === undefined) return json(res, 404, { error: "No evidence has been written for this run yet." });
+        res.writeHead(200, { "Content-Type": evidenceRoute[2] === "json" ? "application/json; charset=utf-8" : "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="automatecli-${run.id.slice(0, 8)}-evidence.${evidenceRoute[2]}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(text); return;
       }
       if (req.method === "GET" && artifactRoute) {
         const run = this.store.data.runs.find(r => r.id === artifactRoute[1]);

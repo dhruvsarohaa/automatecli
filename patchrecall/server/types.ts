@@ -124,13 +124,18 @@ export type Finding = { id: string; file: string; line?: number; severity: strin
 export type DiagnosticObservation = { message: string; file?: string; line?: number; column?: number; outputLine: number; sourceText: string };
 export type CheckResult = { command: Command; code: number | null; output: string; at: string; error?: string; observations?: DiagnosticObservation[]; commitSha?: string; treeHash?: string };
 export type RunStatus = "running" | "awaiting_fix" | "awaiting_memory" | "completed" | "blocked" | "failed" | "cancelled";
+export type IntegrityFlag = { file: string; kind: "test_deleted" | "test_renamed" | "assertions_removed"; reason: string };
+export type VerifyVerdict = { status: "verified" | "needs_attention" | "blocked"; reasons: string[] };
+/** Judgement of an existing patch: run.baseSha is the base, run.candidateSha the resolved head. */
+export type VerifyState = { headRef: string; baseRef?: string; diffSha256?: string; integrity: IntegrityFlag[]; reviewEngine?: string; verdict?: VerifyVerdict };
 export type Run = {
   metrics?: import("./run-metrics").RunMetrics;
   revision?: number;
   snapshotRevision?: number;
   sourceSnapshotId?: string;
   folderApply?: FolderApplyResult;
-  kind?: "change" | "ask";
+  kind?: "change" | "ask" | "verify";
+  verify?: VerifyState;
   answer?: string;
   reviewEvidence?: { engine: string; model?: string; endpoint?: string; commit: string; coverage: "complete" | "incomplete"; files: string[]; summary?: string; reason?: string };
   recallStatus?: "recalled" | "unavailable" | "disabled";

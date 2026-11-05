@@ -14,12 +14,15 @@ import { LocalMemory } from "./local-memory";
 import { indexRepository } from "./repository-context";
 import { checkPassed, extractObservations } from "./diagnostics";
 import { LearningInbox, type LearningRole } from "./learning";
-import type { CheckResult, Fact, ImplementationPhase, PhaseId, Project, Run, Settings } from "./types";
+import type { CheckResult, Command, Fact, ImplementationPhase, PhaseId, Project, Run, Settings } from "./types";
 
 import { selectReviewer } from "./engines/selection";
 import { repositoryQuestionContext } from "./engines/question";
 import { assertModelAccess, allowedContextFile, graphAllowed, graphRecallEnabled } from "./context-policy";
-import { candidateVerified } from "./verification";
+import { candidateVerified, verifyVerdict } from "./verification";
+import { diffSha256, resolveVerifyRefs } from "./verify";
+import { testIntegrityFlags } from "./verify-integrity";
+import { buildEvidence, toolInfo, writeEvidence } from "./evidence";
 import { buildTaskContext } from "./task-context";
 import { generateText, jsonResponse, type TextGenerator } from "./text-model";
 import { beginReceipt, candidateIdentity, finishReceipt, phaseBudgetMs, phaseScope, savePhaseSnapshot, saveReceipt, type ExecutionReceipt } from "./phase-execution";
@@ -197,7 +200,7 @@ export class Workflow {
           phase.detail = run.error;
         }
       }
-      if (run.status === "blocked" && run.error?.includes("application stopped")) await this.journal.capture(run, "diagnostic", undefined, { defer: true });
+      if (run.kind !== "verify" && run.status === "blocked" && run.error?.includes("application stopped")) await this.journal.capture(run, "diagnostic", undefined, { defer: true });
     }
     await this.store.save();
   }
@@ -226,17 +229,7 @@ export class Workflow {
     this.launch(run, async signal => {
       await this.phase(run, "prepare", "running", "Creating a clean worktree and installing configured dependencies");
       if (dirty) await this.event(run, "prepare", "Your local edits are preserved. This candidate uses committed HEAD and excludes uncommitted changes.");
-      await mkdir(path.dirname(run.worktree), { recursive: true });
-      await mkdir(this.artifacts(run), { recursive: true });
-      await writeFile(path.join(this.artifacts(run), "generated-excludes"), [".aider*", "node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", "target/", "build/", "dist/", ".env", ".env.local"].join("\n") + "\n");
-      await git(project.path, ["worktree", "add", "-b", run.branch, run.worktree, head], signal);
-      for (const command of kind === "ask" ? [] : project.setup) {
-        await this.event(run, "prepare", `Preparing worktree: ${command.command} ${command.args.join(" ")}`);
-        const result = await executeProject(command, project, run.worktree, { signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
-        await this.event(run, "prepare", result.output);
-        if (result.code !== 0) throw new Error("Worktree setup failed. Inspect the activity log and repository setup commands.");
-      }
-      await this.assertBaselineSource(run, signal);
+      await this.prepareWorktree(run, project, head, kind === "ask" ? [] : project.setup, signal);
       await this.phase(run, "prepare", "done", "Worktree prepared from committed HEAD; original checkout preserved");
       if (kind === "ask") {
         delete run.baseline;
@@ -279,6 +272,94 @@ export class Workflow {
     return run;
     } finally { this.starting = false; }
   }
+  /**
+   * Judges a patch made by anyone: baseline checks at `base`, the same checks at `head`, test-integrity flags and a review of
+   * exactly `head`, then a verdict and an evidence bundle. Refs are resolved once; nothing is coded, recalled or remembered.
+   */
+  async createVerify(project: Project, input: { head: string; base?: string }) {
+    if (!project.contextPolicy) project.contextPolicy = project.visibility === "public" ? "public" : "local-only";
+    if (this.stopping) throw new Error("Application is shutting down. No new runs can be admitted.");
+    if (this.busy()) throw new Error("Another run is executing. Wait for it or stop it first.");
+    this.starting = true;
+    try {
+      const refs = await resolveVerifyRefs(project.path, input);
+      if (project.autoConfigure) await autoConfigure(project, refs.baseSha);
+      if (!project.checks.length) throw new Error("No validation command could be detected. Configure a check in Repository settings; no passing-test claim can be made without one.");
+      const id = randomUUID();
+      const comparisonBranch = `patchrecall/base-${id.slice(0, 8)}`;
+      await git(project.path, ["branch", comparisonBranch, refs.baseSha]);
+      const run: Run = { id, kind: "verify", projectId: project.id, projectName: project.name, task: `Verify ${refs.headRef} against ${refs.baseSha.slice(0, 8)}`, createdAt: iso(), updatedAt: iso(), status: "running",
+        phases: (["prepare", "diagnose", "validate", "review"] as PhaseId[]).map(id => ({ id, status: "pending", detail: "Waiting" })),
+        attempt: 0, sourceSnapshotId: project.folder?.snapshotId, branch: `patchrecall/${id.slice(0, 8)}`, worktree: path.join(this.store.directory, "worktrees", id), baseSha: refs.baseSha,
+        candidateSha: refs.headSha, reviewedSha: "", comparisonBranch, memoryReceipts: [], settings: structuredClone(this.store.data.settings), facts: [], findings: [], checks: [], diff: "", changedFiles: [], events: [],
+        baseline: { startedAt: iso(), plan: structuredClone(project.checks), checks: [] }, validationRuntime: structuredClone(project.runtime),
+        verify: { headRef: refs.headRef, baseRef: refs.baseRef, integrity: [] } };
+      this.store.data.runs.unshift(run); await this.store.save();
+      this.launch(run, async signal => {
+        try { await this.verifySteps(run, project, signal); }
+        catch (error) {
+          await this.finishVerify(run, redact((error as Error).message)).catch(evidenceError => this.event(run, "review", `Evidence could not be written: ${redact((evidenceError as Error).message)}`));
+          throw error;
+        }
+        await this.finishVerify(run);
+        run.status = "completed"; await this.store.save();
+      });
+      return run;
+    } finally { this.starting = false; }
+  }
+  private async verifySteps(run: Run, project: Project, signal: AbortSignal) {
+    const head = run.candidateSha, worktree = run.worktree, range = [run.baseSha, head];
+    await this.phase(run, "prepare", "running", `Creating a clean worktree at the base commit ${run.baseSha.slice(0, 8)} and installing configured dependencies`);
+    await this.prepareWorktree(run, project, run.baseSha, project.setup, signal);
+    await this.phase(run, "prepare", "done", "Worktree prepared at the base commit; original checkout preserved");
+    await this.phase(run, "diagnose", "running", "Running configured checks at the base commit");
+    run.baseline!.startedAt = iso();
+    await this.checks(run, "baseline", signal);
+    await this.assertBaselineSource(run, signal);
+    run.baseline!.completedAt = iso(); await this.saveChecks(run, "baseline");
+    const failures = run.baseline!.checks.filter(check => !checkPassed(check));
+    await this.phase(run, "diagnose", "done", failures.length ? `${failures.length} of ${run.baseline!.checks.length} check(s) did not pass at the base commit.` : `All ${run.baseline!.checks.length} check(s) passed at the base commit.`);
+    await this.phase(run, "validate", "running", `Moving this worktree to the candidate ${head.slice(0, 8)} and running the same checks`);
+    await git(worktree, ["checkout", "--detach", "--quiet", head], signal);
+    if (await git(worktree, ["rev-parse", "HEAD"], signal) !== head) throw new Error("The worktree did not move to the candidate commit. Nothing was verified.");
+    await this.runSetup(run, project, project.setup, signal);
+    if (await git(worktree, ["rev-parse", "HEAD"], signal) !== head || await git(worktree, ["diff", "HEAD", "--name-only"], signal)) throw new Error("Setup modified committed source at the candidate. Configure setup commands that do not rewrite tracked files.");
+    run.attempt = 1; run.snapshotId = head;
+    run.changedFiles = (await git(worktree, ["diff", "--name-only", "-z", ...range, "--"], signal)).split("\0").filter(Boolean);
+    run.diff = await git(worktree, ["diff", ...range, "--"], signal);
+    await writeFile(path.join(this.artifacts(run), "candidate.patch"), run.diff);
+    run.verify!.diffSha256 = await diffSha256(worktree, run.baseSha, head);
+    const readable = ["-c", "core.quotepath=false", "diff", "-M", "--no-ext-diff", "--no-textconv", "--no-color"];
+    run.verify!.integrity = testIntegrityFlags(await git(worktree, [...readable, "--name-status", "-z", ...range, "--"], signal), await git(worktree, [...readable, "-U0", ...range, "--"], signal));
+    await this.checks(run, "candidate", signal);
+    if (await git(worktree, ["rev-parse", "HEAD"], signal) !== head || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("Validation checks modified the committed candidate tree. Candidate checks must leave working tree clean and HEAD unchanged.");
+    const failing = run.checks.filter(check => !checkPassed(check));
+    await this.phase(run, "validate", failing.length ? "failed" : "done", failing.length ? `${failing.length} of ${run.checks.length} check(s) fail on the candidate` : `${run.checks.length} check(s) pass on the candidate`);
+    await this.reviewCandidate(run, project, signal);
+  }
+  private async finishVerify(run: Run, failure?: string) {
+    const verify = run.verify!;
+    verify.verdict = verifyVerdict(run, failure);
+    await writeEvidence(this.artifacts(run), buildEvidence(run, { createdAt: iso(), tool: toolInfo() }));
+    await this.event(run, "review", `Verdict: ${verify.verdict.status}. ${verify.verdict.reasons[0]}`, true);
+  }
+  private async runSetup(run: Run, project: Project, commands: Command[], signal: AbortSignal) {
+    for (const command of commands) {
+      await this.event(run, "prepare", `Preparing worktree: ${command.command} ${command.args.join(" ")}`);
+      const result = await executeProject(command, project, run.worktree, { signal, timeoutMs: run.settings.timeoutSeconds * 1000 });
+      await this.event(run, "prepare", result.output);
+      if (result.code !== 0) throw new Error("Worktree setup failed. Inspect the activity log and repository setup commands.");
+    }
+  }
+  /** A run's own worktree on a new branch at `startSha`, with setup applied. The user's checkout is never touched. */
+  private async prepareWorktree(run: Run, project: Project, startSha: string, setup: Command[], signal: AbortSignal) {
+    await mkdir(path.dirname(run.worktree), { recursive: true });
+    await mkdir(this.artifacts(run), { recursive: true });
+    await writeFile(path.join(this.artifacts(run), "generated-excludes"), [".aider*", "node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", "target/", "build/", "dist/", ".env", ".env.local"].join("\n") + "\n");
+    await git(project.path, ["worktree", "add", "-b", run.branch, run.worktree, startSha], signal);
+    await this.runSetup(run, project, setup, signal);
+    await this.assertBaselineSource(run, signal);
+  }
   private async assertBaselineSource(run: Run, signal: AbortSignal) {
     if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.baseSha || await git(run.worktree, ["diff", "HEAD", "--name-only"], signal)) throw new Error("Setup or baseline checks modified committed source. Baseline evidence is preserved, but coding is blocked to avoid comparing against a changed baseline. Configure checks that do not rewrite tracked files.");
   }
@@ -286,7 +367,7 @@ export class Workflow {
     const checks = kind === "baseline" ? run.baseline!.checks : run.checks;
     const name = kind === "baseline" ? "baseline" : `candidate-checks-${run.attempt}`;
     await writeFile(path.join(this.artifacts(run), `${name}.json`), JSON.stringify(kind === "baseline" ? { baseSha: run.baseSha, runtime: run.validationRuntime || { mode: "host" }, ...run.baseline } : { attempt: run.attempt, baseSha: run.baseSha, checks }, null, 2));
-    this.local.recordChecks(run, kind, checks);
+    if (run.kind !== "verify") this.local.recordChecks(run, kind, checks);
     await this.store.save();
   }
   private async checks(run: Run, kind: "baseline" | "candidate", signal: AbortSignal) {
@@ -343,7 +424,7 @@ export class Workflow {
             const head = await git(run.worktree, ["rev-parse", "HEAD"]).catch(() => "");
             if (head) run.snapshotId = head;
           }
-          await this.journal.capture(run, "diagnostic", undefined, { defer: true });
+          if (run.kind !== "verify") await this.journal.capture(run, "diagnostic", undefined, { defer: true });
         } catch (memoryError) {
           run.error += `\nLocal memory journal failed: ${redact((memoryError as Error).message)}`;
           await this.store.save().catch(() => {});
@@ -504,6 +585,35 @@ export class Workflow {
     }
   }
 
+  /** Reviews the committed candidate. A required review that cannot complete throws; an optional one is recorded as skipped. */
+  private async reviewCandidate(run: Run, project: Project, signal: AbortSignal) {
+    const reviewText: TextGenerator = (settings, prompt, signal) => this.modelText(run, settings, prompt, signal, "review");
+    const reviewEngine = this.reviewer(project, run.settings, reviewText);
+    if (run.verify) run.verify.reviewEngine = reviewEngine.id;
+    await this.phase(run, "review", "running", `${reviewEngine.name} is reviewing ${run.candidateSha.slice(0, 8)}`);
+    try {
+      const reviewResult = await measureRun(run, "review", () => reviewEngine.review(run, project, {
+        signal, artifactsFolder: this.artifacts(run),
+      }), { signal });
+      if (reviewResult.reviewedSha !== run.candidateSha || reviewResult.evidence?.coverage === "incomplete") throw new Error("Reviewer returned incomplete evidence or a different candidate revision. No complete review was recorded.");
+      if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("The candidate changed during review. No complete review was recorded.");
+      run.findings = reviewResult.findings;
+      run.reviewedSha = reviewResult.reviewedSha;
+      run.reviewEvidence = reviewResult.evidence;
+      await this.phase(run, "review", "done", run.findings.length + " review finding(s) · " + run.reviewedSha.slice(0, 8));
+    } catch (error) {
+      signal.throwIfAborted();
+      run.reviewError = redact((error as Error).message);
+      run.findings = []; run.reviewedSha = "";
+      if (run.settings.reviewPolicy !== "best_effort" && reviewEngine.id !== "none") {
+        await this.phase(run, "review", "failed", "Review incomplete: " + run.reviewError);
+        throw error;
+      }
+      if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("The candidate changed during unavailable review. No checked candidate can be retained.");
+      await this.phase(run, "review", "skipped", "UNREVIEWED: review was skipped or unavailable. Checks passed; no clean review or approved memory is claimed. " + run.reviewError);
+    }
+  }
+
   async cycle(run: Run, signal: AbortSignal, feedback?: string, resumeFrom?: number) {
     const project = this.project(run);
     let resumeIndex = resumeFrom;
@@ -612,30 +722,7 @@ export class Workflow {
         return;
       }
       const policyReview = project.contextPolicy === "local-only" || project.contextPolicy === "scoped" && !project.allowHostedReview;
-      const reviewText: TextGenerator = (settings, prompt, signal) => this.modelText(run, settings, prompt, signal, "review");
-      const reviewEngine = this.reviewer(project, run.settings, reviewText);
-      await this.phase(run, "review", "running", `${reviewEngine.name} is reviewing ${run.candidateSha.slice(0, 8)}`);
-      try {
-        const reviewResult = await measureRun(run, "review", () => reviewEngine.review(run, project, {
-          signal, artifactsFolder: this.artifacts(run),
-        }), { signal });
-        if (reviewResult.reviewedSha !== run.candidateSha || reviewResult.evidence?.coverage === "incomplete") throw new Error("Reviewer returned incomplete evidence or a different candidate revision. No complete review was recorded.");
-        if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("The candidate changed during review. No complete review was recorded.");
-        run.findings = reviewResult.findings;
-        run.reviewedSha = reviewResult.reviewedSha;
-        run.reviewEvidence = reviewResult.evidence;
-        await this.phase(run, "review", "done", run.findings.length + " review finding(s) · " + run.reviewedSha.slice(0, 8));
-      } catch (error) {
-        signal.throwIfAborted();
-        run.reviewError = redact((error as Error).message);
-        run.findings = []; run.reviewedSha = "";
-        if (run.settings.reviewPolicy !== "best_effort" && reviewEngine.id !== "none") {
-          await this.phase(run, "review", "failed", "Review incomplete: " + run.reviewError);
-          throw error;
-        }
-        if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("The candidate changed during unavailable review. No checked candidate can be retained.");
-        await this.phase(run, "review", "skipped", "UNREVIEWED: review was skipped or unavailable. Checks passed; no clean review or approved memory is claimed. " + run.reviewError);
-      }
+      await this.reviewCandidate(run, project, signal);
       for (const phase of run.implementationPhases || []) if (phase.status === "applied" && !run.reviewError && !run.findings.length) phase.status = "verified";
       await this.event(run, "remember", "Automatically saving the observed outcome and its verification evidence.");
       await this.journal.capture(run, run.reviewError || run.findings.length ? "diagnostic" : "outcome", undefined, { signal });
@@ -649,12 +736,14 @@ export class Workflow {
     if (action === "cancel") {
       this.controllers.get(run.id)?.abort(); run.status = "cancelled";
       await this.event(run, "edit", "Stopped by you. The worktree is preserved.");
-      if (!this.controllers.has(run.id)) await this.journal.capture(run, "diagnostic");
+      if (run.kind !== "verify" && !this.controllers.has(run.id)) await this.journal.capture(run, "diagnostic");
       return;
     }
     if (action === "finish" && run.status === "completed") {
       return;
     }
+    // A verify run judges someone else's patch: it never codes, repairs or writes memory.
+    if (run.kind === "verify") throw new Error("A verify run has no follow-up actions. Start a new verify run to judge a changed branch.");
     if (this.stopping) {
       throw new Error("Application is shutting down. No new operations can be admitted.");
     }

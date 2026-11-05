@@ -149,6 +149,11 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
 
     case "completed": {
       if (run?.kind === "ask") return { status, label: "Answered", shortLabel: "Answered", iconName: "completed", explanation: "Answer saved from committed repository source. No repository changes or test passes were claimed." };
+      if (run?.kind === "verify" && run.verify?.verdict) {
+        const verdict = run.verify.verdict;
+        const label = { verified: "Verified", needs_attention: "Verify: needs attention", blocked: "Verify: blocked" }[verdict.status];
+        return { status, label, shortLabel: label, iconName: verdict.status === "verified" ? "completed" : verdict.status === "blocked" ? "blocked" : "awaiting_fix", explanation: verdict.reasons.join(" ") };
+      }
       if (run?.reviewError) return { status, label: "Finished · unreviewed", shortLabel: "Unreviewed", iconName: "awaiting_fix", explanation: "Configured checks passed. Hosted review did not complete; the candidate and diagnostic evidence were retained." };
       return {
         status: "completed",

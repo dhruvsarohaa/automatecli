@@ -13,6 +13,7 @@
     "build": "next build",
     "start": "tsx server/index.ts --production",
     "typecheck": "tsc --noEmit",
+    "verify": "tsx cli/automatecli.ts verify",
     "test": "tsx --test tests/*.test.ts",
     "setup:engines": "node scripts/setup-engines.mjs"
   },

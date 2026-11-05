@@ -1,0 +1,484 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Store, defaults } from "../server/store";
+import { Workflow } from "../server/workflow";
+import { Api } from "../server/api";
+import { git } from "../server/process";
+import { inspectProject } from "../server/projects";
+import { FixtureReviewEngine } from "../server/engines/fixtures";
+import type { ReviewEngine } from "../server/engines";
+import { candidateVerified, verifyVerdict } from "../server/verification";
+import { isTestPath, testIntegrityFlags } from "../server/verify-integrity";
+import { assertSafeRef } from "../server/verify";
+import { buildEvidence, renderEvidenceMarkdown } from "../server/evidence";
+import { UsageError, main, parseArguments, parseCheck, runVerify } from "../cli/automatecli";
+import type { Run } from "../server/types";
+
+const noMemory = { async request() { throw new Error("Verification must not use memory."); } };
+const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+const CHECK = "import { sum } from './sum.mjs'; if (sum(2, 3) !== 5) { console.error('sum.mjs:1: AssertionError: sum(2,3) must equal 5'); process.exit(1); }\n";
+
+async function put(repo: string, files: Record<string, string | null>) {
+  for (const [file, content] of Object.entries(files)) {
+    if (content === null) await rm(path.join(repo, file), { force: true });
+    else { await mkdir(path.dirname(path.join(repo, file)), { recursive: true }); await writeFile(path.join(repo, file), content); }
+  }
+}
+async function commit(repo: string, message: string) {
+  await git(repo, ["add", "-A"]);
+  await git(repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-q", "-m", message]);
+  return git(repo, ["rev-parse", "HEAD"]);
+}
+/** A commit on its own branch cut from main; the repository is left on main, as a user's checkout would be. */
+async function branch(repo: string, name: string, files: Record<string, string | null>, from = "main") {
+  await git(repo, ["checkout", "-q", "-b", name, from]);
+  await put(repo, files);
+  const sha = await commit(repo, `Change on ${name}`);
+  await git(repo, ["checkout", "-q", "main"]);
+  return sha;
+}
+async function fixture(options: { sum?: string; review?: ReviewEngine; extra?: Record<string, string> } = {}) {
+  const directory = await mkdtemp(path.join(tmpdir(), "verify-test-"));
+  const repo = path.join(directory, "repository"); await mkdir(repo);
+  await git(repo, ["init", "-q", "-b", "main"]);
+  await put(repo, { "README.md": "# Verify fixture\n", "sum.mjs": `export const sum = (a, b) => ${options.sum ?? "a - b"};\n`, "check.mjs": CHECK, ...options.extra });
+  const base = await commit(repo, "Base");
+  const project = await inspectProject(repo); project.autoConfigure = false; project.checks = [{ command: process.execPath, args: ["check.mjs"] }];
+  const store = new Store(path.join(directory, "data")); await store.load();
+  store.data.projects = [project]; store.data.settings = { ...defaults(), model: "fixture-model" };
+  const workflow = new Workflow(store, noMemory, undefined, options.review ?? new FixtureReviewEngine());
+  return { directory, repo, base, project, store, workflow };
+}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+async function settled(workflow: Workflow, run: Run) {
+  // Generous because loaded machines take 25-45 s per workflow run; a passing run returns as soon as it settles.
+  const deadline = Date.now() + 120_000;
+  while (workflow.controllers.has(run.id)) { if (Date.now() > deadline) throw new Error("Verify fixture timed out."); await new Promise(resolve => setTimeout(resolve, 25)); }
+}
+async function verify(f: Fixture, input: { head: string; base?: string }) {
+  const run = await f.workflow.createVerify(f.project, input); await settled(f.workflow, run);
+  return run;
+}
+const evidenceOf = async (f: Fixture, run: Run) => JSON.parse(await readFile(path.join(f.workflow.artifacts(run), "evidence.json"), "utf8"));
+const finding = (run: Run) => ({ id: "f1", file: "sum.mjs", line: 1, severity: "medium", body: `Check overflow handling in ${run.candidateSha.slice(0, 7)}.` });
+
+test("a patch that fixes a failing check is verified, with evidence a stranger can reproduce", async () => {
+  const f = await fixture();
+  const head = await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const run = await verify(f, { head: "fix" });
+  assert.equal(run.status, "completed", run.error);
+  assert.equal(run.kind, "verify");
+  assert.deepEqual(run.phases.map(phase => [phase.id, phase.status]), [["prepare", "done"], ["diagnose", "done"], ["validate", "done"], ["review", "done"]]);
+  assert.equal(run.baseSha, f.base); assert.equal(run.candidateSha, head); assert.equal(run.reviewedSha, head);
+  assert.equal(run.baseline!.checks[0].code, 1); assert.equal(run.checks[0].code, 0); assert.equal(run.checks[0].commitSha, head);
+  assert.equal(run.verify!.verdict!.status, "verified");
+  assert.ok(candidateVerified(run));
+  assert.match(run.verify!.verdict!.reasons.join("\n"), /failed at baseline and passes on the candidate/);
+  const evidence = await evidenceOf(f, run);
+  assert.equal(evidence.schemaVersion, 1);
+  assert.equal(evidence.tool.name, "automatecli"); assert.equal(evidence.tool.version, JSON.parse(await readFile("package.json", "utf8")).version);
+  assert.equal(evidence.project.name, "repository"); assert.equal(evidence.headRef, "fix"); assert.equal(evidence.baseRef, null);
+  assert.equal(evidence.baseSha, f.base); assert.equal(evidence.candidateSha, head);
+  assert.equal(evidence.diffSha256, sha256(execFileSync("git", ["diff", "--binary", f.base, head], { cwd: f.repo })));
+  assert.deepEqual(evidence.changedFiles, ["sum.mjs"]);
+  assert.equal(evidence.baseline.checks[0].exitCode, 1); assert.equal(evidence.candidate.checks[0].exitCode, 0);
+  for (const [stage, file] of [["baseline", "baseline-check-1.log"], ["candidate", "candidate-1-check-1.log"]] as const) {
+    assert.equal(evidence[stage].checks[0].logFile, file);
+    assert.equal(evidence[stage].checks[0].outputSha256, sha256(await readFile(path.join(f.workflow.artifacts(run), file))));
+    assert.equal(evidence[stage].checks[0].output, undefined, "raw output must not be embedded");
+  }
+  assert.equal(evidence.review.reviewedSha, head); assert.deepEqual(evidence.review.findings, []); assert.equal(evidence.review.engine, "fixture");
+  assert.deepEqual(evidence.integrity, []); assert.equal(evidence.verdict.status, "verified");
+  const markdown = await readFile(path.join(f.workflow.artifacts(run), "evidence.md"), "utf8");
+  assert.match(markdown, /^## AutomateCLI verification: Verified/);
+  assert.match(markdown, /\| 1 \| `[^|]*check\.mjs` \| fail \(exit 1\) \| pass \|/);
+  assert.ok(markdown.includes(f.base) && markdown.includes(head) && markdown.includes(evidence.diffSha256));
+  assert.doesNotMatch(markdown, /\p{Extended_Pictographic}/u);
+  // Someone else's patch must never enter the coding loop or memory through follow-up actions.
+  for (const action of ["fix", "remember", "resume"] as const) await assert.rejects(f.workflow.action(run, action), /verify run has no follow-up actions/, action);
+  assert.equal(run.status, "completed");
+});
+
+test("a check that passed at the base and fails on the head blocks the patch", async () => {
+  const f = await fixture({ sum: "a + b" });
+  await branch(f.repo, "regress", { "sum.mjs": "export const sum = (a, b) => a * b;\n" });
+  const run = await verify(f, { head: "regress" });
+  assert.equal(run.status, "completed", run.error);
+  const verdict = run.verify!.verdict!;
+  assert.equal(verdict.status, "blocked");
+  assert.match(verdict.reasons[0], /^Check 1 \(.*\) passed at baseline and fails on the candidate\.$/);
+  assert.equal(candidateVerified(run), false);
+  assert.equal((await evidenceOf(f, run)).verdict.status, "blocked");
+});
+
+test("review findings need attention, and the finding is carried into the evidence", async () => {
+  const f = await fixture({ review: new FixtureReviewEngine(async run => ({ findings: [finding(run)], raw: {}, reviewedSha: run.candidateSha })) });
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const run = await verify(f, { head: "fix" });
+  assert.equal(run.verify!.verdict!.status, "needs_attention");
+  assert.match(run.verify!.verdict!.reasons[0], /^Review reported 1 finding\(s\): sum\.mjs:1 \(medium\)\.$/);
+  const evidence = await evidenceOf(f, run);
+  assert.deepEqual(evidence.review.findings.map((item: { file: string; line: number; severity: string }) => [item.file, item.line, item.severity]), [["sum.mjs", 1, "medium"]]);
+  assert.match(await readFile(path.join(f.workflow.artifacts(run), "evidence.md"), "utf8"), /`sum\.mjs:1` \(medium\): Check overflow/);
+});
+
+test("deleting an assertion from a test file is flagged even though every check passes", async () => {
+  const f = await fixture({ sum: "a + b", extra: { "tests/sum.test.mjs": "import assert from 'node:assert/strict';\nimport { sum } from '../sum.mjs';\nassert.equal(sum(2, 3), 5);\nassert.equal(sum(1, 1), 2);\n" } });
+  await branch(f.repo, "weaker", { "tests/sum.test.mjs": "import assert from 'node:assert/strict';\nimport { sum } from '../sum.mjs';\nassert.equal(sum(2, 3), 5);\n" });
+  const run = await verify(f, { head: "weaker" });
+  assert.equal(run.checks[0].code, 0);
+  assert.equal(run.verify!.verdict!.status, "needs_attention");
+  assert.deepEqual(run.verify!.integrity.map(flag => [flag.file, flag.kind]), [["tests/sum.test.mjs", "assertions_removed"]]);
+  assert.match(run.verify!.verdict!.reasons[0], /^Test integrity: tests\/sum\.test\.mjs: Removed 1 assertion-like line\(s\) and added 0/);
+  assert.equal((await evidenceOf(f, run)).integrity[0].kind, "assertions_removed");
+  assert.match(await readFile(path.join(f.workflow.artifacts(run), "evidence.md"), "utf8"), /### Test integrity\n\n- `tests\/sum\.test\.mjs`: Removed 1/);
+});
+
+test("a check that already failed at the base and still fails is a pre-existing failure, not a regression", async () => {
+  const f = await fixture();
+  await branch(f.repo, "docs", { "README.md": "# Verify fixture\n\nMore words.\n" });
+  const run = await verify(f, { head: "docs" });
+  assert.equal(run.status, "completed", run.error);
+  assert.equal(run.baseline!.checks[0].code, 1); assert.equal(run.checks[0].code, 1);
+  assert.equal(run.verify!.verdict!.status, "needs_attention");
+  assert.match(run.verify!.verdict!.reasons[0], /fails on the candidate and also failed at baseline \(pre-existing failure\)\.$/);
+  assert.equal(run.phases.find(phase => phase.id === "review")!.status, "done");
+});
+
+test("an explicit base is used when it is an ancestor, and verification covers only the patch above it", async () => {
+  const f = await fixture();
+  const middle = await branch(f.repo, "middle", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const head = await branch(f.repo, "top", { "notes.md": "notes\n" }, "middle");
+  const run = await verify(f, { head: "top", base: "middle" });
+  assert.equal(run.baseSha, middle); assert.equal(run.candidateSha, head);
+  assert.deepEqual(run.changedFiles, ["notes.md"]);
+  assert.equal(run.verify!.verdict!.status, "verified", run.verify!.verdict!.reasons.join("; "));
+  assert.equal((await evidenceOf(f, run)).baseRef, "middle");
+});
+
+test("unsafe, missing and unrelated refs are refused before any run, branch or worktree exists", async () => {
+  const f = await fixture();
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  await branch(f.repo, "other", { "other.txt": "x\n" });
+  const refused: [{ head: string; base?: string }, RegExp][] = [
+    [{ head: "--upload-pack=touch-pwned" }, /must not start with "-"/],
+    [{ head: "fix", base: "-x" }, /base must not start with "-"/],
+    [{ head: "main..fix" }, /not a range/],
+    [{ head: "fix with space" }, /whitespace or control/],
+    [{ head: "fix\nrm" }, /whitespace or control/],
+    [{ head: "origin:fix" }, /must not contain ":"/],
+    [{ head: "fix;whoami" }, /characters that are not allowed/],
+    [{ head: "no-such-branch" }, /does not name a commit/],
+    [{ head: "fix", base: "no-such-base" }, /base "no-such-base" does not name a commit/],
+    [{ head: "fix", base: "other" }, /not an ancestor/],
+    [{ head: "main" }, /no patch to verify/],
+    [{ head: "fix", base: "fix" }, /no patch to verify/],
+  ];
+  for (const [input, message] of refused) await assert.rejects(f.workflow.createVerify(f.project, input), message, JSON.stringify(input));
+  assert.equal(f.store.data.runs.length, 0); assert.equal(f.workflow.busy(), false);
+  assert.equal(await git(f.repo, ["branch", "--list", "patchrecall/*"]), "");
+  assert.equal((await git(f.repo, ["worktree", "list", "--porcelain"])).split("\n").filter(line => line.startsWith("worktree ")).length, 1);
+  assert.equal(existsSync(path.join(f.store.directory, "worktrees")), false);
+  // And a valid one still works afterwards, so refusals leave nothing locked.
+  const run = await verify(f, { head: "fix" }); assert.equal(run.verify!.verdict!.status, "verified");
+});
+
+test("a project without configured checks cannot be verified", async () => {
+  const f = await fixture(); f.project.checks = [];
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  await assert.rejects(f.workflow.createVerify(f.project, { head: "fix" }), /No validation command could be detected/);
+  assert.equal(f.store.data.runs.length, 0); assert.equal(await git(f.repo, ["branch", "--list", "patchrecall/*"]), "");
+});
+
+test("ref validation accepts ordinary names and nothing Git could read as an option or range", () => {
+  for (const ok of ["main", "feature/x-y_z", "v1.2.3", "HEAD~2", "HEAD^", "origin/main", "@{-1}", "0123456789abcdef0123456789abcdef01234567"]) assert.equal(assertSafeRef(ok, "head"), ok);
+  for (const bad of ["", "-h", "--version", "a..b", "a...b", "a b", "a\tb", "a\x00b", "a:b", "a\\b", "a*", "a?", "a[0]", "x".repeat(201)]) assert.throws(() => assertSafeRef(bad, "head"), bad === "" ? /Give a head/ : /head/, JSON.stringify(bad));
+  assert.throws(() => assertSafeRef(undefined, "base"), /Give a base/);
+});
+
+test("verifying never touches the user's checkout, branch, uncommitted edits or other worktrees", async () => {
+  const f = await fixture();
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  await writeFile(path.join(f.repo, "README.md"), "# an uncommitted edit\n"); await writeFile(path.join(f.repo, "scratch.txt"), "untracked\n");
+  const snapshot = async () => ({ head: await git(f.repo, ["rev-parse", "HEAD"]), branch: await git(f.repo, ["branch", "--show-current"]), status: await git(f.repo, ["status", "--porcelain"]), readme: await readFile(path.join(f.repo, "README.md"), "utf8"), sum: await readFile(path.join(f.repo, "sum.mjs"), "utf8"), stash: await git(f.repo, ["stash", "list"]) });
+  const before = await snapshot();
+  const run = await verify(f, { head: "fix" });
+  assert.equal(run.verify!.verdict!.status, "verified", run.error);
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(before.branch, "main"); assert.match(before.status, /M README\.md/);
+  assert.notEqual(path.resolve(run.worktree), path.resolve(f.repo));
+  assert.equal(await git(run.worktree, ["rev-parse", "HEAD"]), run.candidateSha);
+  assert.equal(await git(run.worktree, ["branch", "--show-current"]), "", "the worktree is a detached checkout of the resolved head SHA");
+});
+
+test("verify runs write no memory, journal or learning records", async () => {
+  const f = await fixture();
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const run = await verify(f, { head: "fix" });
+  assert.equal(run.verify!.verdict!.status, "verified");
+  assert.deepEqual(run.memoryReceipts, []); assert.deepEqual(await f.workflow.journal.entries(), []);
+  assert.equal(existsSync(f.workflow.learning.directory) ? (await readdir(f.workflow.learning.directory)).length : 0, 0);
+  f.workflow.local.reconcile(f.store.data); // what the app does on start-up and recall
+  assert.equal(f.workflow.local.search(f.project.id, "", "all").total, 0);
+  assert.equal(f.workflow.local.tests(f.project.id).total, 0);
+  await f.workflow.recoverInterrupted();
+  assert.deepEqual(await f.workflow.journal.entries(), []);
+});
+
+test("a required review that cannot complete blocks the verdict but still leaves evidence", async () => {
+  const f = await fixture({ review: new FixtureReviewEngine(async () => { throw new Error("Hosted review is unavailable."); }) });
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const run = await verify(f, { head: "fix" });
+  assert.equal(run.status, "blocked");
+  assert.equal(run.verify!.verdict!.status, "blocked");
+  assert.match(run.verify!.verdict!.reasons[0], /^Review did not complete: Hosted review is unavailable\.$/);
+  const evidence = await evidenceOf(f, run);
+  assert.equal(evidence.verdict.status, "blocked"); assert.equal(evidence.review.reviewedSha, null); assert.match(evidence.review.error, /unavailable/);
+  assert.equal(evidence.candidate.checks[0].exitCode, 0);
+});
+
+test("a review of a different commit is blocked, and an optional review that is skipped needs attention", async () => {
+  const wrong = await fixture({ review: new FixtureReviewEngine(async run => ({ findings: [], raw: {}, reviewedSha: run.baseSha })) });
+  await branch(wrong.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const mismatched = await verify(wrong, { head: "fix" });
+  assert.equal(mismatched.verify!.verdict!.status, "blocked");
+  assert.match(mismatched.verify!.verdict!.reasons[0], /Review did not complete: Reviewer returned incomplete evidence or a different candidate revision/);
+  const optional = await fixture({ review: new FixtureReviewEngine(async () => { throw new Error("No reviewer configured."); }) });
+  optional.store.data.settings.reviewPolicy = "best_effort";
+  await branch(optional.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const skipped = await verify(optional, { head: "fix" });
+  assert.equal(skipped.status, "completed", skipped.error);
+  assert.equal(skipped.verify!.verdict!.status, "needs_attention");
+  assert.match(skipped.verify!.verdict!.reasons[0], /^Review was skipped, so the candidate is unreviewed: No reviewer configured\.$/);
+  assert.equal((await evidenceOf(optional, skipped)).review.policy, "best_effort");
+});
+
+test("a check that cannot launch is blocked rather than counted as a failure", async () => {
+  const f = await fixture(); f.project.checks = [{ command: "definitely-not-an-installed-program", args: [] }];
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const run = await verify(f, { head: "fix" });
+  assert.equal(run.status, "blocked");
+  assert.equal(run.verify!.verdict!.status, "blocked");
+  assert.match(run.verify!.verdict!.reasons[0], /^Check 1 \(definitely-not-an-installed-program\) could not complete at the baseline: /);
+  assert.ok(existsSync(path.join(f.workflow.artifacts(run), "evidence.json")));
+});
+
+function nameStatus(...rows: string[]) { return rows.join("\n") + "\n"; }
+const hunk = (file: string, ...lines: string[]) => `diff --git a/${file} b/${file}\nindex 1111111..2222222 100644\n--- a/${file}\n+++ b/${file}\n@@ -1,${lines.length} +1,${lines.length} @@\n${lines.join("\n")}\n`;
+
+test("integrity: deleted and renamed-away test files are flagged, other deletions are not", () => {
+  const flags = testIntegrityFlags(nameStatus("D\ttests/a.test.js", "D\tsrc/old.js", "D\tpkg/test_util.py", "D\tserver/user_test.go", "D\tsrc/UserTest.java", "R100\ttests/b.test.js\tdocs/b.txt", "R095\ttests/c.test.js\ttests/d.test.js", "R100\tsrc/a.js\tsrc/b.js", "A\ttests/new.test.js"), "");
+  assert.deepEqual(flags.map(flag => [flag.file, flag.kind]), [
+    ["pkg/test_util.py", "test_deleted"], ["server/user_test.go", "test_deleted"], ["src/UserTest.java", "test_deleted"], ["tests/a.test.js", "test_deleted"], ["tests/b.test.js", "test_renamed"]]);
+  assert.match(flags.find(flag => flag.kind === "test_renamed")!.reason, /renamed to docs\/b\.txt/);
+  assert.deepEqual(testIntegrityFlags("D\0tests/z.spec.ts\0M\0src/a.ts\0R100\0__tests__/y.js\0lib/y.js\0", "").map(flag => [flag.file, flag.kind]), [["__tests__/y.js", "test_renamed"], ["tests/z.spec.ts", "test_deleted"]]);
+});
+
+test("integrity: assertion-like lines removed from a test file with fewer added are flagged", () => {
+  const removed = hunk("tests/a.test.js", " const a = 1;", "-assert.equal(a, 1);", "-expect(a).toBe(1);", "---  assert.ok(a) // a comment line that begins with dashes in the source", "+console.log(a);");
+  assert.deepEqual(testIntegrityFlags("M\ttests/a.test.js\n", removed), [{ file: "tests/a.test.js", kind: "assertions_removed", reason: "Removed 3 assertion-like line(s) and added 0 in this test file." }]);
+  const reworded = hunk("tests/a.test.js", "-assert.equal(a, 1);", "+assert.equal(a, 2);");
+  assert.deepEqual(testIntegrityFlags("M\ttests/a.test.js\n", reworded), []);
+  const strengthened = hunk("tests/a.test.js", "-assert.equal(a, 1);", "+assert.equal(a, 1);", "+assert.equal(b, 2);");
+  assert.deepEqual(testIntegrityFlags("M\ttests/a.test.js\n", strengthened), []);
+  for (const line of ["-    self.assertEqual(a, 1)", "-    t.Errorf(\"bad\")", "-  @Test", "-    result.should.equal(1)", "-    expect(result).toEqual(1)"]) assert.equal(testIntegrityFlags("M\ttests/x.test.js\n", hunk("tests/x.test.js", line)).length, 1, line);
+  const renamed = "diff --git a/tests/a.test.js b/tests/b.test.js\nsimilarity index 90%\nrename from tests/a.test.js\nrename to tests/b.test.js\nindex 1..2 100644\n--- a/tests/a.test.js\n+++ b/tests/b.test.js\n@@ -1 +1 @@\n-assert.ok(x);\n+// gone\n";
+  assert.deepEqual(testIntegrityFlags("R090\ttests/a.test.js\ttests/b.test.js\n", renamed).map(flag => [flag.file, flag.kind]), [["tests/b.test.js", "assertions_removed"]]);
+});
+
+test("integrity: changes outside test files are ignored, and a binary or empty diff flags nothing", () => {
+  const source = hunk("src/app.js", "-assert.equal(a, 1);", "-expect(a).toBe(1);");
+  assert.deepEqual(testIntegrityFlags("M\tsrc/app.js\nM\tdocs/testing.md\nA\tcontest.js\n", source), []);
+  assert.deepEqual(testIntegrityFlags("M\ttests/logo.png\n", "diff --git a/tests/logo.png b/tests/logo.png\nindex 1..2 100644\nBinary files a/tests/logo.png and b/tests/logo.png differ\n"), []);
+  assert.deepEqual(testIntegrityFlags("", ""), []);
+  const added = hunk("tests/new.test.js", "+assert.ok(1);");
+  assert.deepEqual(testIntegrityFlags("A\ttests/new.test.js\n", added), []);
+  for (const [file, expected] of [["test/a.js", true], ["src/__tests__/a.js", true], ["a.test.ts", true], ["a.spec.tsx", true], ["test_a.py", true], ["pkg/a_test.go", true], ["pkg/FooTest.java", true], ["latest/a.js", false], ["src/contest.js", false], ["a.testing.js", false], ["protest/a.js", false]] as const) assert.equal(isTestPath(file), expected, file);
+});
+
+function synthetic(overrides: Partial<Run> = {}): Run {
+  const sha = "a".repeat(40), base = "b".repeat(40);
+  const check = (code: number, commitSha: string, at = "2026-01-01T00:00:00.000Z") => ({ command: { command: "npm", args: ["test"] }, code, output: `exit ${code}\n`, at, commitSha });
+  return { id: "run-1", kind: "verify", projectId: "p", projectName: "demo", task: "Verify", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", status: "completed",
+    phases: ["prepare", "diagnose", "validate", "review"].map(id => ({ id, status: "done", detail: "" })) as Run["phases"], attempt: 1, branch: "b", worktree: "w", baseSha: base, candidateSha: sha, reviewedSha: sha,
+    settings: { ...defaults(), reviewPolicy: "required" }, facts: [], findings: [], checks: [check(0, sha)], diff: "", changedFiles: ["src/a.ts"], events: [],
+    baseline: { startedAt: "2026-01-01T00:00:00.000Z", plan: [{ command: "npm", args: ["test"] }], checks: [check(0, base)] },
+    verify: { headRef: "feature", integrity: [], diffSha256: "c".repeat(64), reviewEngine: "fixture" }, ...overrides } as Run;
+}
+
+test("the verdict is derived from recorded evidence alone, and agrees with candidateVerified", () => {
+  const ok = synthetic();
+  assert.equal(candidateVerified(ok), true);
+  assert.deepEqual(verifyVerdict(ok).status, "verified");
+  const cases: [string, Partial<Run>, string, RegExp][] = [
+    ["regression", { checks: [{ ...ok.checks[0], code: 1 }] }, "blocked", /^Check 1 \(npm test\) passed at baseline and fails on the candidate\.$/],
+    ["pre-existing", { checks: [{ ...ok.checks[0], code: 1 }], baseline: { ...ok.baseline!, checks: [{ ...ok.baseline!.checks[0], code: 1 }] } }, "needs_attention", /pre-existing failure/],
+    ["timeout", { checks: [{ ...ok.checks[0], code: null, error: "Command timed out after 600 seconds." }] }, "blocked", /could not complete at the candidate: Command timed out/],
+    ["baseline launch error", { checks: [], baseline: { ...ok.baseline!, checks: [{ ...ok.baseline!.checks[0], code: null, error: "Cannot launch npm" }] } }, "blocked", /could not complete at the baseline: Cannot launch npm/],
+    ["unfinished checks", { checks: [] }, "blocked", /Candidate checks did not finish \(0 of 1\)/],
+    ["findings", { findings: [{ id: "1", file: "src/a.ts", line: 4, severity: "high", body: "x" }] }, "needs_attention", /^Review reported 1 finding\(s\): src\/a\.ts:4 \(high\)\.$/],
+    ["integrity", { verify: { ...ok.verify!, integrity: [{ file: "tests/a.test.ts", kind: "test_deleted", reason: "Test file was deleted." }] } }, "needs_attention", /^Test integrity: tests\/a\.test\.ts: Test file was deleted\.$/m],
+    ["review failed", { reviewedSha: "", reviewError: "boom", phases: ok.phases.map(p => p.id === "review" ? { ...p, status: "failed" as const } : p) }, "blocked", /^Review did not complete: boom$/],
+    ["review skipped", { reviewedSha: "", reviewError: "none", phases: ok.phases.map(p => p.id === "review" ? { ...p, status: "skipped" as const } : p) }, "needs_attention", /^Review was skipped/],
+    ["review of another commit", { reviewedSha: "d".repeat(40) }, "blocked", /Review covered dddddddd, not the candidate aaaaaaaa/],
+    ["review never ran", { reviewedSha: "", phases: ok.phases.map(p => p.id === "review" ? { ...p, status: "pending" as const } : p) }, "blocked", /Review did not run/],
+    ["stopped early", { checks: [], reviewedSha: "", phases: ok.phases.map(p => p.id === "review" ? { ...p, status: "pending" as const } : p) }, "blocked", /Candidate checks did not finish/],
+  ];
+  for (const [name, change, status, reason] of cases) {
+    const verdict = verifyVerdict({ ...ok, ...change });
+    assert.equal(verdict.status, status, name); assert.match(verdict.reasons.join("\n"), reason, name);
+    if (status === "verified") assert.equal(candidateVerified({ ...ok, ...change }), true, name); else assert.ok(verdict.reasons.length > 0);
+  }
+  assert.match(verifyVerdict({ ...ok, checks: [], reviewedSha: "", baseline: undefined }, "Worktree setup failed.").reasons.join(" "), /Worktree setup failed\./);
+  // Never "verified" when candidateVerified disagrees, even with no other reason to object.
+  assert.equal(verifyVerdict({ ...ok, checks: [{ ...ok.checks[0], commitSha: "e".repeat(40) }] }).status, "blocked");
+});
+
+test("evidence is a pure function of the run: identical input gives identical output apart from createdAt", () => {
+  const run = synthetic({ findings: [{ id: "1", file: "src/a.ts", line: 4, severity: "high", body: "Pipes | and `ticks` stay\ninside one line" }] });
+  run.verify!.verdict = verifyVerdict(run);
+  const tool = { name: "automatecli", version: "9.9.9" };
+  const first = buildEvidence(run, { createdAt: "2026-02-03T04:05:06.000Z", tool }), second = buildEvidence(structuredClone(run), { createdAt: "2026-02-03T04:05:06.000Z", tool });
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.equal(renderEvidenceMarkdown(first), renderEvidenceMarkdown(second));
+  const later = buildEvidence(run, { createdAt: "2030-01-01T00:00:00.000Z", tool });
+  assert.deepEqual({ ...later, createdAt: first.createdAt }, first);
+  assert.equal(renderEvidenceMarkdown(later).replace(later.createdAt, first.createdAt), renderEvidenceMarkdown(first));
+  assert.equal(first.baseline.checks[0].outputSha256, sha256("exit 0\n"));
+  assert.equal(first.review.findings[0].line, 4);
+  const markdown = renderEvidenceMarkdown(first);
+  assert.match(markdown, /^## AutomateCLI verification: Needs attention\n\n- Review reported 1 finding\(s\)/);
+  assert.ok(markdown.includes("| 1 | `npm test` | pass | pass |"));
+  assert.ok(markdown.includes("Pipes | and `ticks` stay inside one line") && !markdown.includes("\n  inside"));
+  assert.ok(markdown.includes(`- Diff SHA-256: \`${"c".repeat(64)}\``));
+  assert.doesNotMatch(JSON.stringify(first), /exit 0\\n/, "raw check output must not be embedded");
+});
+
+async function served(f: Fixture) {
+  let api: Api;
+  const server = createServer((request, response) => { void api.handle(request, response); });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  api = new Api(f.store, origin, f.workflow);
+  const post = (route: string, value: unknown, headers: Record<string, string> = { Origin: origin }) => fetch(`${origin}/api/${route}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(value) });
+  return { origin, post, close: async () => { server.close(); await once(server, "close"); } };
+}
+
+test("the HTTP interface starts a verify run and serves its evidence only once it exists", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ review: new FixtureReviewEngine(async run => { await gate; return { findings: [], raw: {}, reviewedSha: run.candidateSha }; }) });
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const http = await served(f);
+  try {
+    const crossOrigin = await http.post("runs/verify", { projectId: f.project.id, head: "fix" }, { Origin: "https://other.example" });
+    assert.equal(crossOrigin.status, 403); assert.equal(f.store.data.runs.length, 0);
+    const wrongType = await fetch(`${http.origin}/api/runs/verify`, { method: "POST", headers: { Origin: http.origin, "Content-Type": "text/plain" }, body: JSON.stringify({ projectId: f.project.id, head: "fix" }) });
+    assert.equal(wrongType.status, 403);
+    for (const [body, status, message] of [[{ projectId: f.project.id }, 400, /head/], [{ projectId: f.project.id, head: "x".repeat(201) }, 400, /head/], [{ projectId: f.project.id, head: "--upload-pack=x" }, 400, /must not start with/], [{ projectId: f.project.id, head: "main..fix" }, 400, /range/], [{ projectId: "missing", head: "fix" }, 404, /Choose a connected repository/]] as const) {
+      const response = await http.post("runs/verify", body); assert.equal(response.status, status); assert.match((await response.json() as { error: string }).error, message);
+    }
+    assert.equal(f.store.data.runs.length, 0);
+    const created = await http.post("runs/verify", { projectId: f.project.id, head: "fix" });
+    assert.equal(created.status, 201);
+    const id = (await created.json() as Run).id; const run = f.store.data.runs.find(item => item.id === id)!;
+    assert.equal(run.kind, "verify");
+    const busy = await http.post("runs/verify", { projectId: f.project.id, head: "fix" });
+    assert.equal(busy.status, 400); assert.match((await busy.json() as { error: string }).error, /Another run is executing/);
+    for (const name of ["json", "md"]) assert.equal((await fetch(`${http.origin}/api/runs/${id}/evidence.${name}`)).status, 404);
+    assert.equal((await fetch(`${http.origin}/api/runs/00000000-0000-0000-0000-000000000000/evidence.json`)).status, 404);
+    release(); await settled(f.workflow, run);
+    assert.equal(run.verify!.verdict!.status, "verified", run.error);
+    const json = await fetch(`${http.origin}/api/runs/${id}/evidence.json`);
+    assert.equal(json.status, 200);
+    assert.match(json.headers.get("content-type")!, /^application\/json/); assert.equal(json.headers.get("cache-control"), "no-store");
+    assert.equal(json.headers.get("x-content-type-options"), "nosniff"); assert.match(json.headers.get("content-disposition")!, /^attachment; filename="automatecli-[\w-]{8}-evidence\.json"$/);
+    const evidence = await json.json() as { verdict: { status: string }; candidateSha: string };
+    assert.equal(evidence.verdict.status, "verified"); assert.equal(evidence.candidateSha, run.candidateSha);
+    const markdown = await fetch(`${http.origin}/api/runs/${id}/evidence.md`);
+    assert.equal(markdown.status, 200); assert.match(markdown.headers.get("content-type")!, /^text\/markdown/);
+    assert.equal(markdown.headers.get("cache-control"), "no-store"); assert.equal(markdown.headers.get("x-content-type-options"), "nosniff");
+    assert.match(markdown.headers.get("content-disposition")!, /^attachment; filename="automatecli-[\w-]{8}-evidence\.md"$/);
+    assert.match(await markdown.text(), /^## AutomateCLI verification: Verified/);
+    assert.equal((await fetch(`${http.origin}/api/runs/${id}/evidence.txt`)).status, 404);
+    const state = await fetch(`${http.origin}/api/state`).then(response => response.json()) as { runs: Run[] };
+    assert.equal(state.runs[0].verify!.verdict!.status, "verified");
+  } finally { release(); await http.close(); }
+});
+
+test("CLI arguments: --head is required, options are strict, and checks are split without a shell", () => {
+  assert.throws(() => parseArguments(["verify", "--repo", "."]), (error: Error) => error instanceof UsageError && /--head is required/.test(error.message));
+  assert.throws(() => parseArguments(["verify"]), /--head is required/);
+  assert.throws(() => parseArguments(["verify", "--head"]), /--head needs a value/);
+  assert.throws(() => parseArguments(["verify", "--head", "a", "--head", "b"]), /more than once/);
+  assert.throws(() => parseArguments(["verify", "--head", "a", "--frobnicate"]), /Unknown option "--frobnicate"/);
+  assert.throws(() => parseArguments(["publish", "--head", "a"]), /Unknown command "publish"/);
+  assert.throws(() => parseArguments([]), /Choose a command/);
+  assert.throws(() => parseArguments(["verify", "--head", "a", "--check", '"unterminated']), /unclosed double quote/);
+  assert.throws(() => parseArguments(["verify", "--head", "a", "--check", "   "]), /needs a command/);
+  assert.equal(parseArguments(["--help"]), "help"); assert.equal(parseArguments(["verify", "--head", "a", "-h"]), "help");
+  assert.deepEqual(parseArguments(["verify", "--repo=/r", "--base", "b", "--head", "feature/x", "--json", "--out", "o", "--keep-worktree", "--check", "npm test", "--check", 'node "my tests/run.js" --flag=1']),
+    { repo: "/r", base: "b", head: "feature/x", json: true, out: "o", keepWorktree: true, checks: [{ command: "npm", args: ["test"] }, { command: "node", args: ["my tests/run.js", "--flag=1"] }] });
+  assert.deepEqual(parseArguments(["verify", "--head", "a"]), { repo: ".", head: "a", json: false, checks: [], keepWorktree: false });
+  assert.deepEqual(parseCheck("echo $HOME && rm -rf / | cat > x"), { command: "echo", args: ["$HOME", "&&", "rm", "-rf", "/", "|", "cat", ">", "x"] }, "shell syntax is passed literally, never interpreted");
+  assert.deepEqual(parseCheck('  a  ""  "b c"d '), { command: "a", args: ["", "b cd"] });
+});
+
+test("CLI main prints usage and exits 3 for a missing --head, and 0 for --help", async () => {
+  let stderr = "", stdout = "";
+  const deps = { stderr: (text: string) => { stderr += text; }, stdout: (text: string) => { stdout += text; } };
+  assert.equal(await main(["verify", "--repo", "."], deps), 3);
+  assert.match(stderr, /--head is required/); assert.match(stderr, /Usage: automatecli verify/); assert.equal(stdout, "");
+  assert.equal(await main(["--help"], deps), 0); assert.match(stdout, /Exit codes: 0 verified, 1 needs attention, 2 blocked, 3 usage or runtime error/);
+});
+
+test("CLI runVerify uses its own store, reads saved settings without writing them, and maps verdicts to exit codes", async () => {
+  const f = await fixture();
+  await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
+  const appData = path.join(f.directory, "app-data"); await mkdir(appData);
+  const saved = JSON.stringify({ schemaVersion: 2, settings: { ...defaults(), model: "saved-model" }, projects: [{ id: "known", path: f.project.path, contextPolicy: "public", visibility: "public" }], runs: [] });
+  await writeFile(path.join(appData, "state.json"), saved);
+  const out = path.join(f.directory, "out");
+  const outcome = await runVerify({ repo: f.repo, head: "fix", checks: [{ command: process.execPath, args: ["check.mjs"] }], json: false, out, keepWorktree: false }, { appDataDirectory: appData, reviewEngine: new FixtureReviewEngine() });
+  assert.equal(outcome.exitCode, 0, outcome.error); assert.equal(outcome.verdict!.status, "verified");
+  assert.equal(await readFile(path.join(appData, "state.json"), "utf8"), saved, "the app's saved state is never written");
+  assert.deepEqual((await readdir(appData)).sort(), ["cli-runs", "state.json"], "the only new entry in the app's data directory is the CLI's private store");
+  const storeDirectories = await readdir(path.join(appData, "cli-runs")); assert.equal(storeDirectories.length, 1);
+  const cliState = JSON.parse(await readFile(path.join(appData, "cli-runs", storeDirectories[0], "state.json"), "utf8"));
+  assert.equal(cliState.runs[0].id, outcome.runId, "the run lives in the CLI's own store");
+  assert.equal(cliState.projects[0].contextPolicy, "public", "the app's saved privacy policy for this repository is inherited");
+  assert.equal(JSON.parse(await readFile(path.join(out, "evidence.json"), "utf8")).verdict.status, "verified");
+  assert.equal(await readFile(path.join(out, "evidence.md"), "utf8"), outcome.evidenceMarkdown);
+  assert.equal(outcome.files!.json, path.join(out, "evidence.json"));
+  assert.equal(await git(f.repo, ["branch", "--list", "patchrecall/*"]), "", "the run's worktree and branches are removed afterwards");
+  assert.equal((await git(f.repo, ["worktree", "list", "--porcelain"])).split("\n").filter(line => line.startsWith("worktree ")).length, 1);
+  assert.equal(await git(f.repo, ["rev-parse", "HEAD"]), f.base); assert.equal(await git(f.repo, ["branch", "--show-current"]), "main");
+  const kept = await runVerify({ repo: f.repo, head: "fix", checks: [{ command: process.execPath, args: ["check.mjs"] }], json: false, keepWorktree: true }, { appDataDirectory: appData, reviewEngine: new FixtureReviewEngine() });
+  assert.equal(kept.exitCode, 0);
+  assert.equal((await git(f.repo, ["worktree", "list", "--porcelain"])).split("\n").filter(line => line.startsWith("worktree ")).length, 2, "--keep-worktree keeps the run's worktree");
+});
+
+test("CLI exit codes: 0 verified, 1 needs attention, 2 blocked, 3 runtime error", async () => {
+  const passing = await fixture({ sum: "a + b" });
+  await branch(passing.repo, "regress", { "sum.mjs": "export const sum = (a, b) => a * b;\n" });
+  await branch(passing.repo, "docs", { "README.md": "# changed\n" });
+  const options = (head: string) => ({ repo: passing.repo, head, checks: [{ command: process.execPath, args: ["check.mjs"] }], json: false, keepWorktree: false });
+  const deps = (review: ReviewEngine = new FixtureReviewEngine()) => ({ settings: { ...defaults(), model: "fixture-model" }, runsDirectory: path.join(passing.directory, `store-${Math.random().toString(36).slice(2)}`), reviewEngine: review });
+  const blocked = await runVerify(options("regress"), deps()); assert.equal(blocked.exitCode, 2); assert.equal(blocked.verdict!.status, "blocked");
+  const verified = await runVerify(options("docs"), deps()); assert.equal(verified.exitCode, 0, verified.error);
+  const attention = await runVerify(options("docs"), deps(new FixtureReviewEngine(async run => ({ findings: [finding(run)], raw: {}, reviewedSha: run.candidateSha })))); assert.equal(attention.exitCode, 1);
+  const unknown = await runVerify(options("no-such-ref"), deps()); assert.equal(unknown.exitCode, 3); assert.match(unknown.error!, /does not name a commit/); assert.equal(unknown.verdict, undefined);
+  const notARepository = await runVerify({ ...options("docs"), repo: passing.directory }, deps()); assert.equal(notARepository.exitCode, 3);
+  let json = "", summary = "";
+  const code = await main(["verify", "--repo", passing.repo, "--head", "regress", "--check", `"${process.execPath}" check.mjs`, "--json"], { ...deps(), stdout: text => { json += text; }, stderr: text => { summary += text; } });
+  assert.equal(code, 2); assert.equal(JSON.parse(json).verdict.status, "blocked"); assert.match(summary, /^Verdict: blocked\n  - Check 1 .* passed at baseline and fails on the candidate\./);
+  assert.equal(await git(passing.repo, ["branch", "--list", "patchrecall/*"]), "");
+});

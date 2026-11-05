@@ -32,7 +32,7 @@ export class LearningInbox {
   directory: string;
   constructor(private store: Store) { this.directory = path.join(store.directory, "learning", "inbox"); }
   async capture(run: Run, role: LearningRole) {
-    if (run.kind === "ask" || run.settings.learning?.enabled === false || this.store.data.settings.learning?.enabled === false) return;
+    if (run.kind === "ask" || run.kind === "verify" || run.settings.learning?.enabled === false || this.store.data.settings.learning?.enabled === false) return;
     const id = sha(`${run.id}:${run.attempt}:${run.candidateSha}:${role}:${role === "fixer" ? run.reviewedSha : ""}`).slice(0, 40);
     await mkdir(this.directory, { recursive: true });
     const destination = path.join(this.directory, `${id}.json`);
