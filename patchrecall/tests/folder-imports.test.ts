@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile, readFile, readdir, rm, symlink, link, lstat, unlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, writeFile, readFile, readdir, rm, symlink, link, lstat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
@@ -14,7 +14,7 @@ import { Api } from "../server/api";
 import type { Project, Run } from "../server/types";
 
 async function fixture(t: TestContext, empty = false) {
-  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-folder-"));
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), "automatecli-folder-")));
   t.after(async () => { assert.equal(path.dirname(directory), path.resolve(tmpdir())); assert.ok(path.basename(directory).startsWith("automatecli-folder-")); await rm(directory, { recursive: true, force: true }); });
   const source = path.join(directory, "Uncommitted Project With Spaces"); await mkdir(source);
   if (!empty) {

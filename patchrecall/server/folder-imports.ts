@@ -98,7 +98,9 @@ export class FolderImports {
   private unlock() { this.locked = false; this.importing = undefined; this.release?.(); this.release = undefined; }
   async inspect(input: string, signal?: AbortSignal): Promise<FolderInspection> {
     const root = await safeRoot(input);
-    const managed = path.resolve(this.store.directory);
+    // Compare real paths on both sides: Windows can name one folder two ways (C:\Users\RUNNER~1 and C:\Users\runneradmin),
+    // and a project inside the data directory must be refused whichever form either path arrived in.
+    const managed = await realpath(path.resolve(this.store.directory)).catch(() => path.resolve(this.store.directory));
     if (within(root, managed) || within(managed, root)) throw new Error("Choose a project outside AutomateCLI's data directory, not a parent containing it.");
     const files: FolderFile[] = []; const excluded: FolderInspection["excluded"] = []; const blockers: string[] = [];
     let entries = 0, totalBytes = 0, exhausted = false;

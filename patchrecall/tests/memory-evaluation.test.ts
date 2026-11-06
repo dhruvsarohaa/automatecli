@@ -1,7 +1,7 @@
 // The memory evaluation harness, with deterministic stand-ins for the coding agent and the reviewer. No model is called.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, realpath, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defaults } from "../server/store";
@@ -17,7 +17,8 @@ import { summarizeMemory, type SummaryMeta } from "../eval/memory/summary";
 import { main as memoryMain } from "../cli/eval-memory";
 
 const roots: string[] = [];
-async function scratch(name: string) { const directory = await mkdtemp(path.join(tmpdir(), `memory-test-${name}-`)); roots.push(directory); return directory; }
+// Real path: Windows can name the temp folder two ways (C:/Users/RUNNER~1 and C:/Users/runneradmin), and the app uses the real one.
+async function scratch(name: string) { const directory = await realpath(await mkdtemp(path.join(tmpdir(), `memory-test-${name}-`))); roots.push(directory); return directory; }
 after(async () => { for (const root of roots) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); });
 
 const done: RepairResult = { code: 0, output: "stand-in agent finished" };

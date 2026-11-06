@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "node:http";
@@ -15,7 +15,7 @@ import { Api } from "../server/api";
 import type { ImportOperation, Project, Run } from "../server/types";
 
 async function fixture(t: TestContext, committed = true) {
-  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-foundation-"));
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), "automatecli-foundation-")));
   const cleanup: (() => Promise<void>)[] = [];
   t.after(async () => {
     for (const action of cleanup) await action();
