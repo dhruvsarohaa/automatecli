@@ -4,7 +4,7 @@ The current combined preview is at **http://127.0.0.1:3106**. It runs this check
 
 The b042 worktree remains a reference, available at http://127.0.0.1:3107. The original production server at http://127.0.0.1:3105 remains running.
 
-Passes 0–6 and the features from both folders are consolidated here. See [integration-audit/REPORT.md](integration-audit/REPORT.md) for the inventory and validation.
+Passes 0–6 and the features from both folders are consolidated here.
 
 Run project checks from `patchrecall/`:
 

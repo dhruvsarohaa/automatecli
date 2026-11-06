@@ -37,3 +37,6 @@ outputs/*.zip
 evaluation/runs/
 evaluation/memory/runs/
 evaluation/work/
+
+# Consolidation audit snapshots and logs: kept locally, not published
+integration-audit/

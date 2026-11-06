@@ -12,7 +12,7 @@ Transient graph recall failures retry three total attempts (2s and 4s delays). S
 
 AutomateCLI connects Aider, supported signed-in account CLIs, a structured fixer, selectable review and optional Graphiti/Neo4j through a local dashboard. It accepts GitHub URLs, local Git repositories and non-Git folders, detects common toolchains, runs bounded repairs in separate worktrees, and automatically retains important outcomes. Non-Git folders use managed snapshots with downloadable changes and conflict-checked explicit apply. The learning inbox exposes quarantined examples; approval and training remain in the existing local Python pipeline.
 
-The canonical checkout is the Documents project containing this README. The b042 worktree is retained as a reference. See [the consolidation audit](../integration-audit/REPORT.md) for the feature inventory, UI passes and validation evidence.
+The canonical checkout is the Documents project containing this README. The b042 worktree is retained as a reference.
 
 ## Model review without a remote repository
 
