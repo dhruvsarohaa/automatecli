@@ -130,15 +130,19 @@ test("credentials are checked for presence for the configured provider, and neve
 
   // The real credential lookup is used here, and its value must appear nowhere in the output.
   const secret = "sk-doctor-test-secret-0123456789";
-  const previous = process.env.GOOGLE_API_KEY; process.env.GOOGLE_API_KEY = secret;
+  // Either Gemini name may be found first (a machine can already hold one), so both are set to the secret and either may be named.
+  const previous = { GOOGLE_API_KEY: process.env.GOOGLE_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
+  process.env.GOOGLE_API_KEY = secret; process.env.GEMINI_API_KEY = secret;
   try {
     const probes = healthy({ credentialPresent: defaultProbes().credentialPresent });
     const text: string[] = [];
     await main(["--json"], { probes, stdout: chunk => text.push(chunk) });
     await main([], { probes, stdout: chunk => text.push(chunk) });
     assert.ok(!text.join("").includes(secret));
-    assert.match(text.join(""), /GOOGLE_API_KEY is present/);
-  } finally { if (previous === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = previous; }
+    assert.match(text.join(""), /(GOOGLE|GEMINI)_API_KEY is present/);
+  } finally {
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
 });
 
 test("--json prints the report, --help and bad options behave", async () => {
