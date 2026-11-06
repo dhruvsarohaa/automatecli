@@ -53,6 +53,9 @@ function CredentialInput({ name, label, credentials, onSaved, onError }: { name:
   </div>;
 }
 
+/** The health check reports one row per role, keyed by the role's historical engine id; name the role, not the id. */
+const CHECK_LABELS: Record<string, string> = { git: "Git", aider: "Coding", greptile: "Review", graphiti: "Memory" };
+
 export function EngineSettings({ settings, engines, checking, onCheck, onSave, onError, onRun }: Props) {
   const [form, setForm] = useState<Settings>({ ...settings, codingConnection: inferConnection(settings) });
   const [credentials, setCredentials] = useState<Credential[]>([]);
@@ -119,6 +122,15 @@ export function EngineSettings({ settings, engines, checking, onCheck, onSave, o
 
   return <div className="connections-page">
     <div className="page-title"><div><h1>Connections</h1><p>Choose the tools used for coding, review and memory</p></div><Button variant="secondary" size="small" onClick={onCheck} disabled={checking}><ArrowClockwise size={16} className={checking ? "rotating" : ""} weight="regular" />{checking ? "Checking…" : "Check all engines"}</Button></div>
+    <div className="engine-check-results" aria-live="polite">
+      {engines.length > 0 && <section className="engine-status-list" aria-label="Engine check results">
+        {engines.map(engine => <div className="engine-status-row" key={engine.id}>
+          <span className="engine-symbol">{engine.ready ? <CheckCircle size={18} weight="regular" /> : <WarningCircle size={18} weight="regular" />}</span>
+          <div><strong>{CHECK_LABELS[engine.id] || engine.name}</strong><span>{engine.ready ? "Ready" : "Not ready"}</span></div>
+          <p>{engine.detail}</p>
+        </div>)}
+      </section>}
+    </div>
     <form className="connections-form" onSubmit={async event => {
       event.preventDefault(); setSaving(true); setSaved(false);
       try { const parsed = JSON.parse(commands); await onSave({ ...form, accountExecutables, codingConnection: currentConnection(), aider: parsed.aider, greptile: parsed.greptile, python: parsed.python }); setSaved(true); }
