@@ -35,6 +35,8 @@ import { beginRunSession, measureRun, measureRunSync, metricsFor, recordRetryMet
 import { describeRetry, type RetryEvent } from "./retry";
 export { parseImplementationPhases } from "./implementation-plan";
 const iso = () => new Date().toISOString();
+/** What a model call is for, in the words a timeout message uses. */
+const MODEL_STEPS: Record<string, string> = { planning: "Planning", review: "Review", question: "Answering the question", edit: "Editing the code" };
 
 export class Workflow {
   controllers = new Map<string, AbortController>();
@@ -126,7 +128,7 @@ export class Workflow {
     await this.phase(run, "recall", "done", detail);
   }
   private modelText(run: Run, settings: Settings, prompt: string, signal?: AbortSignal, purpose = "edit") {
-    return measureRun(run, "model", () => this.textGenerator(settings, prompt, signal, { onRetry: event => this.retried(run, purpose === "review" ? "review" : purpose === "planning" ? "plan" : "edit", event, `Model request (${purpose})`) }), { signal, purpose, phase: purpose === "edit" ? run.implementationPhases?.[run.currentPhaseIndex ?? -1]?.number : undefined });
+    return measureRun(run, "model", () => this.textGenerator(settings, prompt, signal, { step: MODEL_STEPS[purpose] ?? "Editing the code", onRetry: event => this.retried(run, purpose === "review" ? "review" : purpose === "planning" ? "plan" : "edit", event, `Model request (${purpose})`) }), { signal, purpose, phase: purpose === "edit" ? run.implementationPhases?.[run.currentPhaseIndex ?? -1]?.number : undefined });
   }
   /** Records one repeated model request in the run's events and metrics, so a flaky provider is visible instead of silent. */
   private async retried(run: Run, phase: PhaseId, event: RetryEvent, label: string) {
@@ -554,7 +556,7 @@ export class Workflow {
       try {
         execution.receipt.stage = request ? "correction" : "generation";
         await saveReceipt(execution.folder, execution.receipt);
-        const raw = await measureRun(run, "model", () => execution.scope.wait(() => this.textGenerator(run.settings, prompt + correction, signal, { onRetry: event => this.retried(run, "edit", event, "Model request (edit)") })), { signal, phase: phase.number, purpose: request ? "correction" : "edit" });
+        const raw = await measureRun(run, "model", () => execution.scope.wait(() => this.textGenerator(run.settings, prompt + correction, execution.scope.signal, { step: "Editing the code", onRetry: event => this.retried(run, "edit", event, "Model request (edit)") })), { signal, phase: phase.number, purpose: request ? "correction" : "edit" });
         const output = `response-${request + 1}.txt`;
         await writeFile(path.join(execution.folder, output), redact(raw).slice(0, 2_000_000), { mode: 0o600 });
         execution.receipt.outputs.push(`phases/${execution.receipt.id}/${output}`);
