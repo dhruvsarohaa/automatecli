@@ -6,7 +6,7 @@ import { credentialValue } from "./credentials";
 import { accountEnvironment, accountInvocation, assertAccountResult } from "./engines/account-cli";
 import type { Settings } from "./types";
 import { effectiveCodingConnection } from "./context-policy";
-import { ollamaBase } from "./connections";
+import { ollamaBase, openaiBase } from "./connections";
 import { HttpStatusError, modelRetryPolicy, parseRetryAfter, withRetry, type RetryEvent } from "./retry";
 
 export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { timeoutMs?: number; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
@@ -53,7 +53,7 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
     const key = connection?.mode === "local" ? undefined : credentialValue(provider === "openrouter" ? "OPENROUTER_API_KEY" : "OPENAI_API_KEY");
     if (key) headers.Authorization = `Bearer ${key}`;
     if (!key && connection?.mode !== "local") throw new Error("A key is required for the selected provider.");
-    url = base.replace(/\/$/, "") + "/chat/completions";
+    url = openaiBase(base) + "/chat/completions";
     body = { model: provider === "openrouter" ? settings.model.replace(/^openrouter\//, "") : model, messages: [{ role: "user", content: prompt }], max_tokens: 4096 };
   }
   const timeoutMs = Math.min(settings.timeoutSeconds * 1000, options?.timeoutMs ?? 90000);

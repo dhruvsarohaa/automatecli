@@ -13,7 +13,8 @@ import { buildProjectOverview } from "./project-overview";
 import { buildMemoryTimeline } from "./memory-timeline";
 import { compareRuns } from "./history-summary";
 import { credentialNames, credentialPresence, saveCredential } from "./credentials";
-import { codingModel, connectionHasKey, localModels } from "./connections";
+import { canonicalizeEndpoints, codingModel, connectionHasKey, localModels } from "./connections";
+import { canonicalEndpoint, endpointKindFor } from "./endpoint-forms";
 import { AccountCliRepairEngine } from "./engines/account-cli";
 import { accountCommand } from "./account-tools";
 import { greptileEnvironment } from "./env";
@@ -185,7 +186,8 @@ export class Api {
         const connection = codingConnectionSchema.parse(await body(req));
         if (connection.mode === "local") {
           const models = await localModels(connection);
-          return json(res, 200, { ready: models.length > 0, detail: models.length ? `Server reachable · ${models.length} model(s) available. Model inference is checked when a task starts.` : "Server reachable, but no models are loaded. Load a model and check again.", models });
+          // `endpoint` is the address as it was understood and will be saved, so the form can show it.
+          return json(res, 200, { endpoint: canonicalEndpoint(endpointKindFor(connection.provider) ?? "openai", connection.baseUrl), ready: models.length > 0, detail: models.length ? `Server reachable · ${models.length} model(s) available. Model inference is checked when a task starts.` : "Server reachable, but no models are loaded. Load a model and check again.", models });
         }
         if (connection.mode === "account") {
           const settings = { ...this.store.data.settings, codingConnection: connection };
@@ -247,7 +249,7 @@ export class Api {
       if (req.method === "POST" && route === "/api/health") return json(res, 200, { engines: await this.health() });
       if (req.method === "POST" && route === "/api/settings") {
         if (this.workflow.busy()) throw new Error("Wait for the current run before changing engine settings.");
-        const settings = settingsSchema.parse(await body(req));
+        const settings = canonicalizeEndpoints(settingsSchema.parse(await body(req)));
         settings.accountExecutables = { ...this.store.data.settings.accountExecutables, ...settings.accountExecutables };
         if (settings.codingConnection && settings.engineRegistry?.repair !== "automatecli-fixer") {
           settings.model = codingModel(settings.model, settings.codingConnection);

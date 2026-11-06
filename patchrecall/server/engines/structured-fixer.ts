@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath, lstat, writeFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { modelEndpoint, modelJson } from "../model-endpoint";
+import { openaiEndpoint, modelJson } from "../model-endpoint";
+import { bareModelName } from "../endpoint-forms";
 import { git, execute, redact } from "../process";
 import { gitEnvironment } from "../env";
 import { FIXER_SYSTEM, sensitiveTrainingText, trainingProtected } from "../learning";
@@ -30,7 +31,7 @@ export class StructuredFixerEngine implements RepairEngine {
   readonly id = "automatecli-fixer";
   readonly name = "AutomateCLI structured fixer (configured model)";
   async checkReadiness(settings: Settings) {
-    try { modelEndpoint(settings.codingBaseUrl || ""); if (!settings.model.trim()) throw new Error("Choose the fixer model ID."); return { ready: true, detail: "Structured fixer endpoint configured. Actual generation and candidate checks establish access; this is not evidence of trained weights." }; }
+    try { openaiEndpoint(settings.codingBaseUrl || ""); if (!settings.model.trim()) throw new Error("Choose the fixer model ID."); return { ready: true, detail: "Structured fixer endpoint configured. Actual generation and candidate checks establish access; this is not evidence of trained weights." }; }
     catch (error) { return { ready: false, detail: (error as Error).message }; }
   }
   async repair(run: Run, project: Project, options: RepairOptions = {}) {
@@ -54,7 +55,7 @@ export class StructuredFixerEngine implements RepairEngine {
     const context = { task: run.task, base, sources, baseline: run.baseline?.checks.map(check => ({ command: scoped ? undefined : check.command, code: check.code, output: scoped ? undefined : check.output.slice(-2000) })), feedback: scoped ? "Raw validation and review logs remain local. Use the supplied source and check exit codes." : options.feedback || "", memory: scoped ? [] : run.facts.map(fact => ({ fact: fact.fact, source: fact.source })).slice(0, 8) };
     if (Buffer.byteLength(JSON.stringify(context)) > 64000 || [run.task, options.feedback || "", ...run.facts.map(fact => fact.fact), ...(run.baseline?.checks.map(check => check.output) || [])].some(sensitiveTrainingText)) throw new Error("Fixer context exceeds limits or contains possible sensitive content.");
     const timeout = AbortSignal.any([AbortSignal.timeout(run.settings.timeoutSeconds * 1000), ...(options.signal ? [options.signal] : [])]);
-    const data = await modelJson(new URL("chat/completions", modelEndpoint(run.settings.codingBaseUrl || "")), { method: "POST", headers: { "Content-Type": "application/json", "X-AutomateCLI-Scope": run.id, ...(process.env.AUTOMATECLI_FIXER_API_KEY ? { Authorization: `Bearer ${process.env.AUTOMATECLI_FIXER_API_KEY}` } : {}) }, body: JSON.stringify({ model: run.settings.model, stream: false, temperature: 0, max_tokens: 4096, response_format: { type: "json_object" }, messages: [{ role: "system", content: FIXER_SYSTEM }, { role: "user", content: JSON.stringify(context) }] }) }, timeout) as { choices?: { finish_reason: string; message: { content: string; tool_calls?: unknown[]; refusal?: unknown } }[] };
+    const data = await modelJson(new URL("chat/completions", openaiEndpoint(run.settings.codingBaseUrl || "")), { method: "POST", headers: { "Content-Type": "application/json", "X-AutomateCLI-Scope": run.id, ...(process.env.AUTOMATECLI_FIXER_API_KEY ? { Authorization: `Bearer ${process.env.AUTOMATECLI_FIXER_API_KEY}` } : {}) }, body: JSON.stringify({ model: bareModelName(run.settings.model), stream: false, temperature: 0, max_tokens: 4096, response_format: { type: "json_object" }, messages: [{ role: "system", content: FIXER_SYSTEM }, { role: "user", content: JSON.stringify(context) }] }) }, timeout) as { choices?: { finish_reason: string; message: { content: string; tool_calls?: unknown[]; refusal?: unknown } }[] };
     if (options.artifactsFolder) await writeFile(path.join(options.artifactsFolder, `structured-fixer-${run.attempt}.response.json`), redact(JSON.stringify(data, null, 2)));
     const choice = data.choices?.[0];
     if (data.choices?.length !== 1 || choice?.finish_reason !== "stop" || choice.message.tool_calls?.length || choice.message.refusal) throw new Error("Fixer output was incomplete, refused or used tools; no edits were applied.");

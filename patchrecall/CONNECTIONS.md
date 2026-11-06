@@ -14,6 +14,8 @@ Start Ollama or your OpenAI-compatible local server, such as LM Studio. Choose *
 
 - Ollama defaults to `http://127.0.0.1:11434`; discovery uses `/api/tags`, and Aider uses `ollama_chat/<model>`.
 - OpenAI-compatible local servers default to `http://127.0.0.1:1234/v1`; discovery uses `/models`, and Aider uses `openai/<model>`.
+- Endpoints are forgiving and are saved in the form each one needs. Ollama is saved as the server root (a pasted `/v1` is dropped); every OpenAI-compatible address (LM Studio, the model reviewer, the structured fixer, memory and embedding endpoints) is saved ending in `/v1` (added when left off). A missing `http://` is filled in for `localhost`, `127.0.0.1` and `[::1]`, and `https://` for anything else. Plain HTTP is still accepted only on this machine.
+- Model names are bare for the reviewer and the structured fixer (`qwen2.5-coder:7b`); an `ollama_chat/` or `ollama/` prefix is removed. The coding model gets its `ollama_chat/` or `openai/` prefix when saved.
 - Local coding receives a placeholder OpenAI key rather than the app's provider keys. Discovery checks the model-list contract, not editing quality or memory compatibility.
 
 ## Consumer accounts

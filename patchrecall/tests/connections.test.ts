@@ -112,7 +112,8 @@ test("local discovery reads Ollama and OpenAI-compatible model contracts and sur
     assert.deepEqual(await localModels({ mode: "local", provider: "ollama", baseUrl }), ["fixture-code:latest"]);
     assert.deepEqual(await localModels({ mode: "local", provider: "ollama", baseUrl: `${baseUrl}/v1/` }), ["fixture-code:latest"], "an Ollama endpoint pasted with /v1 still finds the native API");
     assert.deepEqual(await localModels({ mode: "local", provider: "compatible", baseUrl: `${baseUrl}/v1` }), ["fixture-code"]);
-    await assert.rejects(localModels({ mode: "local", provider: "compatible", baseUrl }), /503/);
+    assert.deepEqual(await localModels({ mode: "local", provider: "compatible", baseUrl }), ["fixture-code"], "an OpenAI-compatible endpoint entered without /v1 still finds /v1/models");
+    await assert.rejects(localModels({ mode: "local", provider: "compatible", baseUrl: `${baseUrl}/elsewhere` }), /503/);
     assert.equal(codingModel("fixture", { mode: "api", provider: "openrouter" }), "openrouter/fixture");
     assert.equal(codingModel("openai/fixture", { mode: "api", provider: "openai" }), "openai/fixture");
   } finally { server.close(); await once(server, "close"); }

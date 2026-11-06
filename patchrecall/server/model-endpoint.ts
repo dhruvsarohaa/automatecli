@@ -1,14 +1,21 @@
 import { HttpStatusError, parseRetryAfter, withRetry, type RetryOptions } from "./retry";
+import { openaiBase, withScheme } from "./endpoint-forms";
 
+/** Validates a model endpoint. A missing scheme is filled in first (http:// for this machine, https:// otherwise), so it never makes an endpoint more permissive. */
 export function modelEndpoint(value: string): URL {
   let url: URL;
-  try { url = new URL(value); } catch { throw new Error("Set a valid model endpoint, for example http://127.0.0.1:11434/v1."); }
+  try { url = new URL(withScheme(value)); } catch { throw new Error("Set a valid model endpoint, for example http://127.0.0.1:11434/v1."); }
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
   if ((url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) || url.username || url.password || url.search || url.hash) {
     throw new Error("Use HTTPS or a loopback HTTP model endpoint, without embedded credentials, query parameters or fragments.");
   }
   url.pathname = url.pathname.replace(/\/+$/, "") + "/";
   return url;
+}
+
+/** An OpenAI-compatible endpoint as a base to resolve `models` and `chat/completions` against: the checks of modelEndpoint, and `/v1` when the path was left off. */
+export function openaiEndpoint(value: string): URL {
+  return new URL(openaiBase(modelEndpoint(value).href) + "/");
 }
 
 export function endpointLocation(value: string): string {
@@ -20,7 +27,7 @@ export function endpointLocation(value: string): string {
 
 /** Host (and port) of an endpoint, for records. Never the path, credentials or query, and null when it is not a URL. */
 export function endpointHost(value?: string): string | null {
-  try { return value ? new URL(value).host || null : null; } catch { return null; }
+  try { return value ? new URL(withScheme(value)).host || null : null; } catch { return null; }
 }
 
 export type ModelRetry = Pick<RetryOptions, "policy" | "onRetry" | "deps">;

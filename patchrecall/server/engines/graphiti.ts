@@ -2,8 +2,14 @@ import path from "node:path";
 import { execute } from "../process";
 import { memoryEnvironment } from "../env";
 import { root } from "../store";
+import { canonicalEndpoint } from "../endpoint-forms";
 import type { Project, Settings } from "../types";
 import type { MemoryEngine } from "./types";
+
+/** Graphiti's OpenAI clients append their routes to these URLs, so they must include the /v1 mount even if it was left off. */
+export function bridgeSettings(settings: Settings): Settings {
+  return { ...settings, memoryBaseUrl: canonicalEndpoint("openai", settings.memoryBaseUrl), embeddingBaseUrl: canonicalEndpoint("openai", settings.embeddingBaseUrl) };
+}
 
 export class GraphitiMemoryEngine implements MemoryEngine {
   readonly id = "graphiti";
@@ -21,7 +27,7 @@ export class GraphitiMemoryEngine implements MemoryEngine {
       args: [...(settings.python.args || []), path.join(root, "python", "memory_bridge.py")],
     }, {
       cwd: root,
-      input: JSON.stringify({ operation, namespace: project?.namespace, settings, ...payload }),
+      input: JSON.stringify({ operation, namespace: project?.namespace, settings: bridgeSettings(settings), ...payload }),
       timeoutMs: operation === "health" ? 20_000 : settings.timeoutSeconds * 1000,
       signal,
       inheritEnv: false,
