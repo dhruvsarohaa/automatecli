@@ -5,7 +5,8 @@ import { Button } from "./ui/button";
 import type { Run, Settings } from "../../server/types";
 import { effectiveCodingConnection, graphMemoryEnabled, graphRecallEnabled } from "../../server/context-policy";
 
-function reviewSelection(settings: Settings): string {
+/** The reviewer that runs: a registered engine id, or "selected-model" when Greptile is saved but review is routed to the coding model. */
+export function reviewSelection(settings: Settings): string {
   const id = settings.engineRegistry?.review || "greptile";
   return id !== "greptile" ? id : settings.reviewMode === "greptile" || !settings.reviewMode && settings.memoryMode === undefined ? "greptile" : "selected-model";
 }

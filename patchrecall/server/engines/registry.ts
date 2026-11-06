@@ -82,7 +82,8 @@ export class EngineRegistry {
     const registered = this.listRegistered();
     return {
       repair: levels("repair", registered.repair),
-      review: levels("review", registered.review),
+      // Review by the selected coding model is built in, like local memory.
+      review: levels("review", ["selected-model", ...registered.review]),
       // Local memory is built in rather than registered, and is the memory Core depends on.
       memory: levels("memory", ["local-memory", ...registered.memory]),
       other: { ...OTHER_SUPPORT },

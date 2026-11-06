@@ -20,6 +20,8 @@ export const ENGINE_SUPPORT: Record<EngineRole, Record<string, SupportLevel>> = 
   },
   review: {
     "local-model": "core",
+    // Review by the selected coding model is built in rather than registered; it is the same model review as local-model.
+    "selected-model": "core",
     none: "core",
     greptile: "experimental",
     "automatecli-reviewer": "experimental",

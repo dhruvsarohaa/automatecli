@@ -13,7 +13,7 @@ test("every registered engine has a declared support level, and the table names 
   for (const role of ["repair", "review", "memory"] as const) {
     for (const id of registered[role]) assert.ok(supportLevel(role, id), `${role} engine "${id}" has no support level in server/engines/support-levels.ts`);
     // local-memory is built in rather than registered; everything else in the table must be a real engine.
-    const stale = Object.keys(ENGINE_SUPPORT[role]).filter(id => !registered[role].includes(id) && id !== "local-memory");
+    const stale = Object.keys(ENGINE_SUPPORT[role]).filter(id => !registered[role].includes(id) && id !== "local-memory" && id !== "selected-model");
     assert.deepEqual(stale, [], `${role} levels declared for engines that are not registered`);
   }
   for (const level of Object.values(ENGINE_SUPPORT).flatMap(group => Object.values(group))) assert.ok(SUPPORT_LEVELS.includes(level));
@@ -53,6 +53,7 @@ test("the engines API returns a level for every registered engine and each attri
     for (const role of ["repair", "review", "memory"] as const) for (const id of data.registered[role]) assert.ok(SUPPORT_LEVELS.includes(data.support[role][id]), `${role}/${id}`);
     assert.equal(data.support.repair.aider, "core"); assert.equal(data.support.repair["account-cli"], "supported");
     assert.equal(data.support.review["local-model"], "core"); assert.equal(data.support.review.greptile, "experimental");
+    assert.equal(data.support.review["selected-model"], "core", "review routed to the selected coding model is the core model review");
     assert.equal(data.support.memory["local-memory"], "core"); assert.equal(data.support.memory.graphiti, "experimental");
     assert.equal(data.support.other.verify, "core");
     assert.deepEqual(data.attributions.map(item => [item.id, item.supportLevel]), [["aider", "core"], ["greptile", "experimental"], ["graphiti", "experimental"]]);

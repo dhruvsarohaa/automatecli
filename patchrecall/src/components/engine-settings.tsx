@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowClockwise, ArrowRight, ArrowUpRight, Brain, CheckCircle, Code, Copy, Cpu, Key, ListChecks, Monitor, TerminalWindow, WarningCircle } from "@phosphor-icons/react";
-import { ExecutionSettings, reviewerName } from "./execution-profile";
+import { ExecutionSettings, reviewerName, reviewSelection } from "./execution-profile";
 import { LearningInbox } from "./learning-inbox";
 import { effectiveCodingConnection } from "../../server/context-policy";
 import { Button } from "./ui/button";
@@ -68,7 +68,8 @@ export function EngineSettings({ settings, engines, checking, onCheck, onSave, o
   const level = (role: EngineRole, id: string) => attribution?.support?.[role]?.[id] ? SUPPORT_LABELS[attribution.support[role][id]] : "";
   const withLevel = (text: string, role: EngineRole, id: string) => level(role, id) ? `${text} · ${level(role, id)}` : text;
   const repairId = form.engineRegistry?.repair === "automatecli-fixer" ? "automatecli-fixer" : connection.mode === "account" ? "account-cli" : "aider";
-  const reviewId = form.engineRegistry?.review || "greptile";
+  // The level follows the reviewer that actually runs: with Greptile saved but review routed to the coding model, that is the model reviewer.
+  const reviewId = reviewSelection(form);
   const accountExecutables = { ...settings.accountExecutables, ...form.accountExecutables };
   const account = tools.find(tool => tool.id === connection.tool) || tools[0];
   useEffect(() => {
