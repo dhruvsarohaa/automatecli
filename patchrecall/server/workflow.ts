@@ -14,11 +14,12 @@ import { LocalMemory } from "./local-memory";
 import { indexRepository } from "./repository-context";
 import { checkPassed, extractObservations } from "./diagnostics";
 import { LearningInbox, type LearningRole } from "./learning";
-import type { CheckResult, Command, Fact, ImplementationPhase, PhaseId, Project, Run, Settings } from "./types";
+import type { CheckResult, Command, Fact, ImplementationPhase, PhaseId, Project, ReviewerKind, Run, Settings } from "./types";
 
 import { selectReviewer } from "./engines/selection";
 import { repositoryQuestionContext } from "./engines/question";
-import { assertModelAccess, allowedContextFile, graphAllowed, graphRecallEnabled } from "./context-policy";
+import { assertModelAccess, allowedContextFile, graphAllowed, graphRecallEnabled, ModelAccessError } from "./context-policy";
+import { describeReviewer } from "./reviewer-route";
 import { candidateVerified, verifyVerdict } from "./verification";
 import { diffSha256, resolveVerifyRefs } from "./verify";
 import { testIntegrityFlags } from "./verify-integrity";
@@ -276,7 +277,7 @@ export class Workflow {
    * Judges a patch made by anyone: baseline checks at `base`, the same checks at `head`, test-integrity flags and a review of
    * exactly `head`, then a verdict and an evidence bundle. Refs are resolved once; nothing is coded, recalled or remembered.
    */
-  async createVerify(project: Project, input: { head: string; base?: string }) {
+  async createVerify(project: Project, input: { head: string; base?: string; reviewer?: { kind: ReviewerKind; hint?: string } }) {
     if (!project.contextPolicy) project.contextPolicy = project.visibility === "public" ? "public" : "local-only";
     if (this.stopping) throw new Error("Application is shutting down. No new runs can be admitted.");
     if (this.busy()) throw new Error("Another run is executing. Wait for it or stop it first.");
@@ -293,7 +294,7 @@ export class Workflow {
         attempt: 0, sourceSnapshotId: project.folder?.snapshotId, branch: `patchrecall/${id.slice(0, 8)}`, worktree: path.join(this.store.directory, "worktrees", id), baseSha: refs.baseSha,
         candidateSha: refs.headSha, reviewedSha: "", comparisonBranch, memoryReceipts: [], settings: structuredClone(this.store.data.settings), facts: [], findings: [], checks: [], diff: "", changedFiles: [], events: [],
         baseline: { startedAt: iso(), plan: structuredClone(project.checks), checks: [] }, validationRuntime: structuredClone(project.runtime),
-        verify: { headRef: refs.headRef, baseRef: refs.baseRef, integrity: [] } };
+        verify: { headRef: refs.headRef, baseRef: refs.baseRef, integrity: [], reviewerKind: input.reviewer?.kind ?? "saved-settings", ...(input.reviewer?.hint ? { reviewHint: input.reviewer.hint } : {}) } };
       this.store.data.runs.unshift(run); await this.store.save();
       this.launch(run, async signal => {
         try { await this.verifySteps(run, project, signal); }
@@ -585,11 +586,22 @@ export class Workflow {
     }
   }
 
+  /** A verify run started without --reviewer says how to get a reviewer when none could run; any other failure is left as it was. */
+  private withReviewHint(run: Run, error: unknown) {
+    const hint = run.verify?.reviewHint;
+    return hint && error instanceof ModelAccessError ? new ModelAccessError(`${error.message} ${hint}`) : error;
+  }
+
   /** Reviews the committed candidate. A required review that cannot complete throws; an optional one is recorded as skipped. */
   private async reviewCandidate(run: Run, project: Project, signal: AbortSignal) {
     const reviewText: TextGenerator = (settings, prompt, signal) => this.modelText(run, settings, prompt, signal, "review");
-    const reviewEngine = this.reviewer(project, run.settings, reviewText);
-    if (run.verify) run.verify.reviewEngine = reviewEngine.id;
+    let reviewEngine: ReviewEngine;
+    try { reviewEngine = this.reviewer(project, run.settings, reviewText); }
+    catch (error) { throw this.withReviewHint(run, error); }
+    if (run.verify) {
+      run.verify.reviewEngine = reviewEngine.id;
+      run.verify.reviewer = { kind: run.verify.reviewerKind ?? "saved-settings", ...describeReviewer(reviewEngine.id, run.settings) };
+    }
     await this.phase(run, "review", "running", `${reviewEngine.name} is reviewing ${run.candidateSha.slice(0, 8)}`);
     try {
       const reviewResult = await measureRun(run, "review", () => reviewEngine.review(run, project, {
@@ -601,8 +613,9 @@ export class Workflow {
       run.reviewedSha = reviewResult.reviewedSha;
       run.reviewEvidence = reviewResult.evidence;
       await this.phase(run, "review", "done", run.findings.length + " review finding(s) · " + run.reviewedSha.slice(0, 8));
-    } catch (error) {
+    } catch (caught) {
       signal.throwIfAborted();
+      const error = this.withReviewHint(run, caught);
       run.reviewError = redact((error as Error).message);
       run.findings = []; run.reviewedSha = "";
       if (run.settings.reviewPolicy !== "best_effort" && reviewEngine.id !== "none") {

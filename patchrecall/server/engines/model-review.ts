@@ -8,7 +8,7 @@ import { dataRoot } from "../store";
 import { modelEndpoint, modelJson } from "../model-endpoint";
 import type { Project, ReadinessItem, Run, Settings } from "../types";
 import type { ReviewEngine, ReviewOptions, ReviewResult } from "./types";
-import { allowedContextFile } from "../context-policy";
+import { allowedContextFile, ModelAccessError } from "../context-policy";
 
 export const REVIEW_LIMITS = { diffBytes: 48_000, contextBytes: 128_000, sourceBytes: 40_000, files: 24 };
 const schema = z.object({
@@ -33,7 +33,7 @@ export async function assertReviewCandidate(run: Run, folder: string, signal?: A
 
 function config(settings: Settings) {
   const configured = settings.modelReview || { baseUrl: "http://127.0.0.1:11434/v1", model: "" };
-  if (!configured.model.trim()) throw new Error("Choose a reviewer model in the execution profile.");
+  if (!configured.model.trim()) throw new ModelAccessError("Choose a reviewer model in the execution profile.");
   return { base: modelEndpoint(configured.baseUrl), model: configured.model.trim() };
 }
 

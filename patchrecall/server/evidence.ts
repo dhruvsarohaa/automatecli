@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { redact } from "./process";
 import { verifyVerdict } from "./verification";
-import type { CheckResult, IntegrityFlag, Run, VerifyVerdict } from "./types";
+import { endpointHost } from "./model-endpoint";
+import type { CheckResult, IntegrityFlag, Run, ReviewerRecord, VerifyVerdict } from "./types";
 
 export type EvidenceCheck = { index: number; command: string; args: string[]; exitCode: number | null; error: string | null; completedAt: string; outputSha256: string; logFile: string };
 export type Evidence = {
@@ -18,7 +19,11 @@ export type Evidence = {
   changedFiles: string[];
   baseline: { checks: EvidenceCheck[] };
   candidate: { checks: EvidenceCheck[] };
-  review: { engine: string | null; policy: "required" | "best_effort"; reviewedSha: string | null; findings: { file: string; line: number | null; severity: string; body: string }[]; error: string | null };
+  review: {
+    engine: string | null; policy: "required" | "best_effort"; reviewedSha: string | null; findings: { file: string; line: number | null; severity: string; body: string }[]; error: string | null;
+    /** Added without a schema bump: readers of the earlier shape ignore it. Host only, never a URL path or a key. */
+    reviewer: ReviewerRecord;
+  };
   integrity: IntegrityFlag[];
   verdict: VerifyVerdict;
 };
@@ -48,6 +53,7 @@ export function buildEvidence(run: Run, options: { createdAt: string; tool: { na
     review: {
       engine: verify?.reviewEngine ?? run.reviewEvidence?.engine ?? null, policy: run.settings.reviewPolicy === "best_effort" ? "best_effort" : "required",
       reviewedSha: run.reviewedSha || null, findings: run.findings.map(item => ({ file: item.file, line: item.line ?? null, severity: item.severity, body: item.body })), error: run.reviewError ?? null,
+      reviewer: verify?.reviewer ?? { kind: verify?.reviewerKind ?? "saved-settings", engine: verify?.reviewEngine ?? run.reviewEvidence?.engine ?? null, model: run.reviewEvidence?.model ?? null, endpointHost: endpointHost(run.reviewEvidence?.endpoint) },
     },
     integrity: verify?.integrity ?? [], verdict: verify?.verdict ?? verifyVerdict(run),
   };
@@ -56,6 +62,22 @@ export function buildEvidence(run: Run, options: { createdAt: string; tool: { na
 const oneLine = (text: string, max = 300) => { const flat = text.replace(/\s+/g, " ").trim(); return flat.length > max ? flat.slice(0, max - 3) + "..." : flat; };
 const code = (text: string) => { const flat = oneLine(text, 200), fence = "`".repeat((flat.match(/`+/g) ?? []).reduce((longest, run) => Math.max(longest, run.length), 0) + 1); return `${fence}${flat.startsWith("`") || flat.endsWith("`") ? ` ${flat} ` : flat}${fence}`; };
 const cell = (text: string) => text.replace(/\|/g, "\\|");
+const reviewerLabel = { local: "a model on this machine", hosted: "the hosted reviewer, by explicit opt-in", "saved-settings": "the reviewer in the app's saved settings" } as const;
+const isLoopbackHost = (host: string) => /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host);
+/** Says where the review went, in plain words, without ever implying a diff left the machine when it did not. */
+function reviewerLines(review: Evidence["review"]): string[] {
+  const { kind, engine, model, endpointHost: host } = review.reviewer;
+  const details = [engine ? `engine ${code(engine)}` : "", model ? `model ${code(model)}` : "", host ? `host ${code(host)}` : ""].filter(Boolean).join(", ");
+  const lines = [`Reviewer: ${kind}, ${reviewerLabel[kind]}${details ? ` (${details})` : ""}.`];
+  const done = Boolean(review.reviewedSha);
+  if (kind === "hosted") {
+    const where = host ? `a hosted reviewer at ${code(host)}` : "a hosted reviewer (this engine does not report a host)";
+    lines.push(done ? `The diff was sent to ${where}.` : `This run was set up to send the diff to ${where}, but the review did not complete.`);
+  } else if (host && !isLoopbackHost(host)) {
+    lines.push(done ? `The diff was sent to a hosted reviewer at ${code(host)}.` : `The configured reviewer is hosted at ${code(host)}; the review did not complete.`);
+  } else if (kind === "local") lines.push("The diff stayed on this machine.");
+  return [lines.join(" "), ""];
+}
 const title = { verified: "Verified", needs_attention: "Needs attention", blocked: "Blocked" } as const;
 
 export function renderEvidenceMarkdown(evidence: Evidence): string {
@@ -74,6 +96,7 @@ export function renderEvidenceMarkdown(evidence: Evidence): string {
     evidence.review.error ? `Review did not complete: ${oneLine(evidence.review.error, 600)}`
       : evidence.review.reviewedSha ? `${evidence.review.engine ? `Engine ${code(evidence.review.engine)} reviewed` : "Reviewed"} commit ${code(evidence.review.reviewedSha)}. ${evidence.review.findings.length ? `${evidence.review.findings.length} finding(s):` : "No findings."}` : "Review did not run.",
     ...evidence.review.findings.map(item => `- ${code(item.file + (item.line ? `:${item.line}` : ""))} (${oneLine(item.severity, 40)}): ${oneLine(item.body)}`), "",
+    ...reviewerLines(evidence.review),
     "### Test integrity", "",
     ...(evidence.integrity.length ? evidence.integrity.map(flag => `- ${code(flag.file)}: ${oneLine(flag.reason)}`) : ["No test files were deleted, renamed away or stripped of assertions."]), "",
     "### Provenance", "",

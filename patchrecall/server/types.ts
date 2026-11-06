@@ -127,7 +127,11 @@ export type RunStatus = "running" | "awaiting_fix" | "awaiting_memory" | "comple
 export type IntegrityFlag = { file: string; kind: "test_deleted" | "test_renamed" | "assertions_removed"; reason: string };
 export type VerifyVerdict = { status: "verified" | "needs_attention" | "blocked"; reasons: string[] };
 /** Judgement of an existing patch: run.baseSha is the base, run.candidateSha the resolved head. */
-export type VerifyState = { headRef: string; baseRef?: string; diffSha256?: string; integrity: IntegrityFlag[]; reviewEngine?: string; verdict?: VerifyVerdict };
+/** Which reviewer judged a verify run: one on this machine, the app's hosted one by explicit opt-in, or whatever the saved settings say. */
+export type ReviewerKind = "local" | "hosted" | "saved-settings";
+/** Recorded in the evidence. The endpoint is a host (and port) only: never a path, a query or a key. */
+export type ReviewerRecord = { kind: ReviewerKind; engine: string | null; model: string | null; endpointHost: string | null };
+export type VerifyState = { headRef: string; baseRef?: string; diffSha256?: string; integrity: IntegrityFlag[]; reviewEngine?: string; reviewerKind?: ReviewerKind; reviewer?: ReviewerRecord; reviewHint?: string; verdict?: VerifyVerdict };
 export type Run = {
   metrics?: import("./run-metrics").RunMetrics;
   revision?: number;

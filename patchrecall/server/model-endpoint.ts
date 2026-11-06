@@ -16,6 +16,11 @@ export function endpointLocation(value: string): string {
   } catch { return "Endpoint not configured"; }
 }
 
+/** Host (and port) of an endpoint, for records. Never the path, credentials or query, and null when it is not a URL. */
+export function endpointHost(value?: string): string | null {
+  try { return value ? new URL(value).host || null : null; } catch { return null; }
+}
+
 // Bounds both successful and error bodies, including chunked responses without Content-Length.
 export async function modelJson(url: URL, init: RequestInit, signal: AbortSignal, limit = 262_144): Promise<unknown> {
   const response = await fetch(url, { ...init, signal, redirect: "error" });

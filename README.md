@@ -42,6 +42,22 @@ npm run verify -- --repo ../my-project --head fix-branch --out ./evidence
 
 Exit codes are 0 for verified, 1 for needs attention, 2 for blocked and 3 for a usage or runtime error. The CLI keeps its own run store, so it never writes to the app's saved state.
 
+Choose who reviews the patch with `--reviewer`:
+
+```bash
+# A model on this machine. Works under a local-only project; the diff never leaves it.
+npm run verify -- --repo ../my-project --head fix-branch --reviewer local --review-model qwen2.5-coder:7b
+
+# The hosted reviewer saved in the app's settings, using its saved credentials.
+npm run verify -- --repo ../my-project --head fix-branch --reviewer hosted
+```
+
+- `--reviewer local` needs `--review-model <name>`, unless the app's saved settings already name a review model on a loopback endpoint. `--review-endpoint <url>` defaults to that saved endpoint, or to Ollama at `http://127.0.0.1:11434/v1`. It must be `localhost`, `127.0.0.1` or `[::1]`; anything else is refused.
+- `--reviewer hosted` is your opt-in to send the diff to the hosted reviewer saved in the app. For that run only, a local-only project is treated as scoped to the files the patch changes, and raw check logs are not sent. The app's saved policy and credentials are never changed. It stops with exit code 3 if no hosted reviewer or credential is saved, and it will not fall back to a local one.
+- With neither flag, your saved settings and the project's saved context policy apply as before. A local-only project with no local review model ends Blocked, and the reason names both options above.
+
+`evidence.json` and `evidence.md` record which reviewer ran: its kind (`local`, `hosted` or `saved-settings`), engine, model and endpoint host. They never include a full URL or a key. A hosted run says plainly that the diff was sent to a hosted reviewer, and to which host.
+
 **Ask repository** mode answers questions about the committed source from bounded excerpts in an isolated worktree. It runs no setup, checks, hosted review or memory writes. A question that would change repository files is rejected.
 
 ## Features
@@ -177,7 +193,7 @@ npm run typecheck
 npm run build
 ```
 
-The suite has 300 tests across 38 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
+The suite has 307 tests across 38 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
 
 Opt-in verifiers exercise real engines and consume provider requests:
 

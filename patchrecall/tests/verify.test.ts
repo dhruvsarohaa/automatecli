@@ -19,8 +19,9 @@ import { candidateVerified, verifyVerdict } from "../server/verification";
 import { isTestPath, testIntegrityFlags } from "../server/verify-integrity";
 import { assertSafeRef } from "../server/verify";
 import { buildEvidence, renderEvidenceMarkdown } from "../server/evidence";
-import { UsageError, main, parseArguments, parseCheck, runVerify } from "../cli/automatecli";
-import type { Run } from "../server/types";
+import { USAGE, UsageError, main, parseArguments, parseCheck, runVerify } from "../cli/automatecli";
+import { loadCredentials } from "../server/credentials";
+import type { Project, Run, Settings } from "../server/types";
 
 const noMemory = { async request() { throw new Error("Verification must not use memory."); } };
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -96,6 +97,7 @@ test("a patch that fixes a failing check is verified, with evidence a stranger c
     assert.equal(evidence[stage].checks[0].output, undefined, "raw output must not be embedded");
   }
   assert.equal(evidence.review.reviewedSha, head); assert.deepEqual(evidence.review.findings, []); assert.equal(evidence.review.engine, "fixture");
+  assert.deepEqual(evidence.review.reviewer, { kind: "saved-settings", engine: "fixture", model: null, endpointHost: null });
   assert.deepEqual(evidence.integrity, []); assert.equal(evidence.verdict.status, "verified");
   const markdown = await readFile(path.join(f.workflow.artifacts(run), "evidence.md"), "utf8");
   assert.match(markdown, /^## AutomateCLI verification: Verified/);
@@ -481,4 +483,201 @@ test("CLI exit codes: 0 verified, 1 needs attention, 2 blocked, 3 runtime error"
   const code = await main(["verify", "--repo", passing.repo, "--head", "regress", "--check", `"${process.execPath}" check.mjs`, "--json"], { ...deps(), stdout: text => { json += text; }, stderr: text => { summary += text; } });
   assert.equal(code, 2); assert.equal(JSON.parse(json).verdict.status, "blocked"); assert.match(summary, /^Verdict: blocked\n  - Check 1 .* passed at baseline and fails on the candidate\./);
   assert.equal(await git(passing.repo, ["branch", "--list", "patchrecall/*"]), "");
+});
+
+// ---- --reviewer local | hosted ----
+
+const options = (f: Fixture, extra: Partial<Parameters<typeof runVerify>[0]> = {}) => ({ repo: f.repo, head: "fix", checks: [{ command: process.execPath, args: ["check.mjs"] }], json: false, keepWorktree: false, ...extra });
+type ChatBody = { model: string; messages: { role: string; content: string }[] };
+/** A tiny OpenAI-compatible server on 127.0.0.1 that records what it is asked. */
+async function modelServer(reply: (body: ChatBody) => string) {
+  const requests: { authorization?: string; url: string; body: ChatBody }[] = [];
+  const server = createServer((request, response) => {
+    let text = ""; request.on("data", chunk => { text += chunk; });
+    request.on("end", () => {
+      const body = JSON.parse(text || "{}") as ChatBody; requests.push({ authorization: request.headers.authorization, url: request.url!, body });
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: reply(body) } }] }));
+    });
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const port = (server.address() as { port: number }).port;
+  return { url: `http://127.0.0.1:${port}`, host: `127.0.0.1:${port}`, requests, close: async () => { server.closeAllConnections(); server.close(); await once(server, "close"); } };
+}
+const completeReview = (body: ChatBody) => JSON.stringify({ commit: JSON.parse(body.messages[1].content).commit, coverage: "complete", summary: "Checked the diff and the check results.", findings: [] });
+/** A stand-in for the app's data directory: saved settings, one project policy and optionally saved credentials. */
+async function appData(f: Fixture, settings: Partial<Settings>, project: Partial<Project> = {}, credentials?: Record<string, string>) {
+  const directory = path.join(f.directory, `app-data-${Math.random().toString(36).slice(2)}`); await mkdir(directory);
+  const saved = JSON.stringify({ schemaVersion: 2, settings: { ...defaults(), ...settings }, projects: [{ id: "known", path: f.project.path, contextPolicy: "local-only", ...project }], runs: [] });
+  await writeFile(path.join(directory, "state.json"), saved);
+  if (credentials) await writeFile(path.join(directory, "credentials.json"), JSON.stringify(credentials));
+  return { directory, saved, read: () => readFile(path.join(directory, "state.json"), "utf8") };
+}
+const cliProject = async (directory: string) => { const store = (await readdir(path.join(directory, "cli-runs"))).sort().at(-1)!; return JSON.parse(await readFile(path.join(directory, "cli-runs", store, "state.json"), "utf8")).projects[0] as Project; };
+const FIX = { "sum.mjs": "export const sum = (a, b) => a + b;\n" };
+
+test("CLI arguments: --reviewer takes local or hosted, and the local options are loopback-only and need --reviewer local", () => {
+  const base = ["verify", "--head", "a"];
+  assert.equal((parseArguments([...base, "--reviewer", "local"]) as { reviewer?: string }).reviewer, "local"); assert.equal((parseArguments([...base, "--reviewer=hosted"]) as { reviewer?: string }).reviewer, "hosted");
+  assert.equal((parseArguments(base) as { reviewer?: string }).reviewer, undefined);
+  assert.deepEqual(parseArguments([...base, "--review-model", " qwen2.5-coder:7b ", "--reviewer", "local", "--review-endpoint=http://localhost:1234/v1"]),
+    { repo: ".", head: "a", json: false, checks: [], keepWorktree: false, reviewer: "local", reviewModel: "qwen2.5-coder:7b", reviewEndpoint: "http://localhost:1234/v1/" });
+  assert.equal((parseArguments([...base, "--reviewer", "local", "--review-endpoint", "http://[::1]:11434/v1"]) as { reviewEndpoint?: string }).reviewEndpoint, "http://[::1]:11434/v1/");
+  for (const bad of ["remote", "", "Local", "saved-settings"]) assert.throws(() => parseArguments([...base, "--reviewer", bad]), (error: Error) => error instanceof UsageError && /--reviewer must be "local" or "hosted"/.test(error.message), bad);
+  assert.throws(() => parseArguments([...base, "--reviewer"]), /--reviewer needs a value/);
+  assert.throws(() => parseArguments([...base, "--reviewer", "local", "--reviewer", "hosted"]), /--reviewer was given more than once/);
+  assert.throws(() => parseArguments([...base, "--reviewer", "local", "--review-model", "a", "--review-model", "b"]), /--review-model was given more than once/);
+  assert.throws(() => parseArguments([...base, "--reviewer", "local", "--review-endpoint", "http://localhost/v1", "--review-endpoint", "http://localhost/v2"]), /--review-endpoint was given more than once/);
+  for (const endpoint of ["https://api.example.com/v1", "http://192.168.1.20:11434/v1", "https://127.0.0.1.evil.example/v1", "https://localhost.evil.example/v1"])
+    assert.throws(() => parseArguments([...base, "--reviewer", "local", "--review-endpoint", endpoint]), (error: Error) => error instanceof UsageError && /must be on this machine/.test(error.message), endpoint);
+  for (const endpoint of ["not a url", "http://remote.example/v1", "ftp://127.0.0.1/v1", "http://127.0.0.1:11434/v1?key=1"]) assert.throws(() => parseArguments([...base, "--reviewer", "local", "--review-endpoint", endpoint]), UsageError, endpoint);
+  assert.throws(() => parseArguments([...base, "--reviewer", "local", "--review-endpoint", "http://user:hunter2@127.0.0.1/v1"]), (error: Error) => error instanceof UsageError && !error.message.includes("hunter2"));
+  assert.throws(() => parseArguments([...base, "--reviewer", "local", "--review-model", "  "]), /--review-model needs a model name/);
+  assert.throws(() => parseArguments([...base, "--review-model", "m"]), /--review-model only applies with --reviewer local/);
+  assert.throws(() => parseArguments([...base, "--review-endpoint", "http://127.0.0.1:11434/v1"]), /--review-endpoint only applies with --reviewer local/);
+  assert.throws(() => parseArguments([...base, "--reviewer", "hosted", "--review-model", "m"]), /--review-model only applies with --reviewer local/);
+  assert.throws(() => parseArguments([...base, "--reviewer", "hosted", "--review-endpoint", "http://127.0.0.1:11434/v1"]), /--review-endpoint only applies with --reviewer local/);
+  assert.match(USAGE, /--reviewer local/); assert.match(USAGE, /--reviewer hosted/);
+});
+
+test("without --reviewer the saved settings and policy apply unchanged, and a blocked verdict says how to get a reviewer", async () => {
+  const f = await fixture(); await branch(f.repo, "fix", FIX);
+  const app = await appData(f, {});
+  const outcome = await runVerify(options(f), { appDataDirectory: app.directory });
+  assert.equal(outcome.exitCode, 2, outcome.error); assert.equal(outcome.verdict!.status, "blocked");
+  assert.match(outcome.verdict!.reasons[0], /^Review did not complete: This project is local-only\. /);
+  assert.match(outcome.verdict!.reasons[0], /--reviewer local --review-model <name>/); assert.match(outcome.verdict!.reasons[0], /--reviewer hosted/);
+  const evidence = JSON.parse(outcome.evidenceJson!);
+  assert.deepEqual(evidence.review.reviewer, { kind: "saved-settings", engine: "context-review", model: null, endpointHost: null });
+  assert.match(evidence.verdict.reasons[0], /--reviewer hosted/); assert.match(outcome.evidenceMarkdown!, /--reviewer local --review-model <name>/);
+  assert.match(outcome.evidenceMarkdown!, /Reviewer: saved-settings, the reviewer in the app's saved settings \(engine `context-review`\)\./);
+  const project = await cliProject(app.directory); assert.equal(project.contextPolicy, "local-only"); assert.notEqual(project.allowHostedReview, true);
+  assert.equal(await app.read(), app.saved);
+  // A failure that is not a missing reviewer carries no advice about one.
+  const failing = await fixture(); await branch(failing.repo, "fix", FIX);
+  const unavailable = await runVerify(options(failing), { settings: { ...defaults(), model: "m" }, runsDirectory: path.join(failing.directory, "store"), reviewEngine: new FixtureReviewEngine(async () => { throw new Error("Hosted review is unavailable."); }) });
+  assert.equal(unavailable.verdict!.reasons[0], "Review did not complete: Hosted review is unavailable.");
+});
+
+test("--reviewer local reviews with a loopback model under a local-only policy, without loosening anything", async () => {
+  const f = await fixture(); await branch(f.repo, "fix", FIX);
+  const model = await modelServer(completeReview);
+  try {
+    const app = await appData(f, {});
+    const outcome = await runVerify(options(f, { reviewer: "local", reviewModel: "fixture-review", reviewEndpoint: `${model.url}/v1/` }), { appDataDirectory: app.directory });
+    assert.equal(outcome.exitCode, 0, outcome.error + JSON.stringify(outcome.verdict));
+    assert.equal(model.requests.length, 1); assert.equal(model.requests[0].url, "/v1/chat/completions"); assert.equal(model.requests[0].body.model, "fixture-review");
+    assert.match(model.requests[0].body.messages[1].content, /sum\.mjs/, "the reviewer was given the real diff");
+    const evidence = JSON.parse(outcome.evidenceJson!);
+    assert.deepEqual(evidence.review.reviewer, { kind: "local", engine: "local-model", model: "fixture-review", endpointHost: model.host });
+    assert.equal(evidence.review.engine, "local-model"); assert.equal(evidence.review.reviewedSha, evidence.candidateSha);
+    assert.doesNotMatch(outcome.evidenceJson!, /http:\/\/|\/v1/, "a host only: never a URL or a path");
+    assert.match(outcome.evidenceMarkdown!, new RegExp(`Reviewer: local, a model on this machine \\(engine \`local-model\`, model \`fixture-review\`, host \`${model.host}\`\\)\\. The diff stayed on this machine\\.`));
+    assert.doesNotMatch(outcome.evidenceMarkdown!, /sent to a hosted reviewer/);
+    const project = await cliProject(app.directory);
+    assert.equal(project.contextPolicy, "local-only", "the policy is not loosened"); assert.notEqual(project.allowHostedReview, true);
+    assert.equal(await app.read(), app.saved);
+
+    // The saved settings may already name a loopback review model: then --reviewer local needs no model and no endpoint.
+    const saved = await appData(f, { modelReview: { baseUrl: `${model.url}/v1`, model: "saved-review" } });
+    const reused = await runVerify(options(f, { reviewer: "local" }), { appDataDirectory: saved.directory });
+    assert.equal(reused.exitCode, 0, reused.error); assert.equal(model.requests.length, 2); assert.equal(model.requests[1].body.model, "saved-review");
+    assert.equal(JSON.parse(reused.evidenceJson!).review.reviewer.model, "saved-review");
+    assert.equal(await saved.read(), saved.saved);
+  } finally { await model.close(); }
+  // No model anywhere, or only a remote one saved: refused before anything runs.
+  for (const settings of [{}, { modelReview: { baseUrl: "https://review.example/v1", model: "remote-review" } }] as Partial<Settings>[]) {
+    const app = await appData(f, settings);
+    const refused = await runVerify(options(f, { reviewer: "local" }), { appDataDirectory: app.directory });
+    assert.equal(refused.exitCode, 3); assert.match(refused.error!, /--reviewer local needs a model: pass --review-model <name>/); assert.equal(refused.verdict, undefined);
+  }
+  assert.equal(await git(f.repo, ["branch", "--list", "patchrecall/*"]), "");
+});
+
+test("--reviewer hosted opts in for this run only: the diff goes to the saved hosted reviewer with its saved credentials, and nothing is saved", async () => {
+  const f = await fixture(); await branch(f.repo, "fix", FIX);
+  const hosted = await modelServer(() => '{"findings":[]}');
+  const key = "sk-test-hosted-key-0123456789";
+  const envKey = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY;
+  try {
+    const app = await appData(f, { model: "hosted-model", codingConnection: { mode: "api", provider: "compatible", baseUrl: `${hosted.url}/v1` } }, {}, { OPENAI_API_KEY: key });
+    const credentials = await readFile(path.join(app.directory, "credentials.json"), "utf8");
+    // Without the opt-in the same saved state is refused by the project's local-only policy, and nothing is sent.
+    const refused = await runVerify(options(f), { appDataDirectory: app.directory });
+    assert.equal(refused.exitCode, 2); assert.match(refused.verdict!.reasons[0], /This project is local-only/); assert.equal(hosted.requests.length, 0);
+
+    const outcome = await runVerify(options(f, { reviewer: "hosted" }), { appDataDirectory: app.directory });
+    assert.equal(outcome.exitCode, 0, outcome.error + JSON.stringify(outcome.verdict));
+    assert.equal(hosted.requests.length, 1); assert.equal(hosted.requests[0].authorization, `Bearer ${key}`, "the saved credential was used");
+    assert.match(hosted.requests[0].body.messages[0].content, /sum\.mjs/, "the diff was sent");
+    // For this run the in-memory project allowed hosted review, scoped to exactly the patch's files ...
+    const project = await cliProject(app.directory);
+    assert.equal(project.allowHostedReview, true); assert.equal(project.contextPolicy, "scoped"); assert.deepEqual(project.contextPaths, ["sum.mjs"]);
+    // ... and the app's saved state was neither rewritten nor loosened.
+    assert.equal(await app.read(), app.saved); assert.equal(await readFile(path.join(app.directory, "credentials.json"), "utf8"), credentials);
+    assert.equal((JSON.parse(await app.read()).projects[0] as Project).contextPolicy, "local-only");
+    const evidence = JSON.parse(outcome.evidenceJson!);
+    assert.deepEqual(evidence.review.reviewer, { kind: "hosted", engine: "context-review", model: "hosted-model", endpointHost: hosted.host });
+    assert.match(outcome.evidenceMarkdown!, new RegExp(`Reviewer: hosted, the hosted reviewer, by explicit opt-in \\(engine \`context-review\`, model \`hosted-model\`, host \`${hosted.host}\`\\)\\. The diff was sent to a hosted reviewer at \`${hosted.host}\`\\.`));
+    for (const text of [outcome.evidenceJson!, outcome.evidenceMarkdown!]) { assert.ok(!text.includes(key), "no key in the evidence"); assert.doesNotMatch(text, /http:\/\/|\/v1/); }
+    // The next run without the flag is back to the saved policy.
+    const after = await runVerify(options(f), { appDataDirectory: app.directory });
+    assert.equal(after.exitCode, 2); assert.match(after.verdict!.reasons[0], /This project is local-only/); assert.equal(hosted.requests.length, 1);
+    assert.equal(await app.read(), app.saved);
+  } finally { if (envKey !== undefined) process.env.OPENAI_API_KEY = envKey; await loadCredentials(f.directory); await hosted.close(); }
+});
+
+test("--reviewer hosted keeps a scoped project's own paths", async () => {
+  const seen: Project[] = [];
+  const engine = new FixtureReviewEngine(async (run, project) => { seen.push(structuredClone(project)); return { findings: [], raw: {}, reviewedSha: run.candidateSha }; });
+  const f = await fixture(); await branch(f.repo, "fix", FIX);
+  const app = await appData(f, { model: "hosted-model", codingConnection: { mode: "api", provider: "openai" } }, { contextPolicy: "scoped", contextPaths: ["sum.mjs", "docs"] }, { OPENAI_API_KEY: "sk-test-scoped" });
+  try {
+    const outcome = await runVerify(options(f, { reviewer: "hosted" }), { appDataDirectory: app.directory, reviewEngine: engine });
+    assert.equal(outcome.exitCode, 0, outcome.error);
+    assert.deepEqual([seen[0].contextPolicy, seen[0].allowHostedReview, seen[0].contextPaths], ["scoped", true, ["sum.mjs", "docs"]]);
+    assert.deepEqual(JSON.parse(outcome.evidenceJson!).review.reviewer, { kind: "hosted", engine: "fixture", model: null, endpointHost: null });
+    assert.match(outcome.evidenceMarkdown!, /The diff was sent to a hosted reviewer \(this engine does not report a host\)\./);
+    assert.equal(await app.read(), app.saved);
+  } finally { await loadCredentials(f.directory); }
+});
+
+test("--reviewer hosted fails before anything runs when no hosted reviewer or credential is saved", async () => {
+  const f = await fixture(); await branch(f.repo, "fix", FIX);
+  const envKey = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY;
+  const cases: [string, Partial<Settings>, RegExp][] = [
+    ["default settings", {}, /No review model is chosen in the app's saved settings\. No hosted reviewer is configured/],
+    ["a saved model but no key", { model: "m", codingConnection: { mode: "api", provider: "openai" } }, /needs OPENAI_API_KEY, which is in neither the app's saved credentials nor the environment/],
+    ["a saved local model", { model: "m", codingConnection: { mode: "local", provider: "ollama", baseUrl: "http://127.0.0.1:11434" } }, /runs on this machine/],
+    ["an account CLI", { model: "m", codingConnection: { mode: "account", provider: "openai", tool: "codex" } }, /account CLI/],
+    ["a saved loopback reviewer", { engineRegistry: { review: "local-model" }, modelReview: { baseUrl: "http://127.0.0.1:11434/v1", model: "m" } }, /runs on this machine \(127\.0\.0\.1:11434\)/],
+    ["review turned off", { engineRegistry: { review: "none" } }, /Review is turned off/],
+  ];
+  try {
+    for (const [name, settings, message] of cases) {
+      const app = await appData(f, settings);
+      const outcome = await runVerify(options(f, { reviewer: "hosted" }), { appDataDirectory: app.directory });
+      assert.equal(outcome.exitCode, 3, name); assert.match(outcome.error!, message, name); assert.equal(outcome.verdict, undefined, name);
+      assert.equal(await app.read(), app.saved, name);
+    }
+    assert.equal(await git(f.repo, ["branch", "--list", "patchrecall/*"]), "");
+    let stderr = "";
+    assert.equal(await main(["verify", "--repo", f.repo, "--head", "fix", "--reviewer", "hosted"], { appDataDirectory: (await appData(f, {})).directory, stderr: text => { stderr += text; } }), 3);
+    assert.match(stderr, /^Verification could not run: No review model is chosen/);
+  } finally { if (envKey !== undefined) process.env.OPENAI_API_KEY = envKey; await loadCredentials(f.directory); }
+});
+
+test("evidence says where the review went without overclaiming", () => {
+  const run = synthetic(); run.verify!.verdict = verifyVerdict(run);
+  const render = (reviewer: NonNullable<Run["verify"]>["reviewer"], change: Partial<Run> = {}) => {
+    const clone = { ...structuredClone(run), ...change, verify: { ...structuredClone(run.verify!), reviewer } } as Run;
+    return renderEvidenceMarkdown(buildEvidence(clone, { createdAt: "2026-02-03T04:05:06.000Z", tool: { name: "automatecli", version: "1" } }));
+  };
+  assert.match(render({ kind: "hosted", engine: "greptile", model: null, endpointHost: null }), /Reviewer: hosted, the hosted reviewer, by explicit opt-in \(engine `greptile`\)\. The diff was sent to a hosted reviewer \(this engine does not report a host\)\./);
+  assert.match(render({ kind: "hosted", engine: "context-review", model: "m", endpointHost: "api.example.com" }, { reviewedSha: "", reviewError: "boom" }), /This run was set up to send the diff to a hosted reviewer at `api\.example\.com`, but the review did not complete\./);
+  assert.match(render({ kind: "saved-settings", engine: "local-model", model: "m", endpointHost: "review.example" }), /The diff was sent to a hosted reviewer at `review\.example`\./);
+  assert.doesNotMatch(render({ kind: "saved-settings", engine: "context-review", model: "m", endpointHost: "localhost:11434" }), /sent to a hosted|stayed on this machine/);
+  // A run without a recorded reviewer still builds, and says only what it knows.
+  const older = synthetic(); delete older.verify!.reviewer; older.reviewEvidence = { engine: "local-model", model: "m", endpoint: "http://127.0.0.1:1234/v1/", commit: older.candidateSha, coverage: "complete", files: [] };
+  assert.deepEqual(buildEvidence(older, { createdAt: "x", tool: { name: "a", version: "1" } }).review.reviewer, { kind: "saved-settings", engine: "fixture", model: "m", endpointHost: "127.0.0.1:1234" });
 });
