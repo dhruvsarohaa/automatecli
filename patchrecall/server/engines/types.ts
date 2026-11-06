@@ -20,8 +20,11 @@ export interface RepairEngine {
   readonly id: string;
   readonly name: string;
   repair(run: Run, project: Project, options?: RepairOptions): Promise<RepairResult>;
-  checkReadiness?(settings: Settings, signal?: AbortSignal): Promise<{ ready: boolean; detail: string }>;
+  checkReadiness?(settings: Settings, signal?: AbortSignal, options?: { probeModel?: boolean }): Promise<EngineReadiness>;
 }
+
+/** `verified: false` means the tool is installed and configured but the model was not asked anything, so the answer is "ready to try", not "will work". */
+export type EngineReadiness = { ready: boolean; detail: string; verified?: boolean };
 
 export interface ReviewOptions {
   signal?: AbortSignal;
@@ -44,7 +47,8 @@ export interface ReviewEngine {
   readonly id: string;
   readonly name: string;
   review(run: Run, project: Project, options?: ReviewOptions): Promise<ReviewResult>;
-  checkReadiness?(project: Project, settings: Settings, signal?: AbortSignal, options?: { probeModel?: boolean }): Promise<ReadinessItem>;
+  /** `probeLocal` sends the one-request test only when the model runs on this machine, where it costs nothing. */
+  checkReadiness?(project: Project, settings: Settings, signal?: AbortSignal, options?: { probeModel?: boolean; probeLocal?: boolean }): Promise<ReadinessItem>;
 }
 
 export interface MemoryEngine {

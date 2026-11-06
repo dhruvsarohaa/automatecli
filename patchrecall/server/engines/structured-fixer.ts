@@ -30,7 +30,7 @@ export class StructuredFixerEngine implements RepairEngine {
   readonly id = "automatecli-fixer";
   readonly name = "AutomateCLI structured fixer (configured model)";
   async checkReadiness(settings: Settings) {
-    try { modelEndpoint(settings.codingBaseUrl || ""); if (!settings.model.trim()) throw new Error("Choose the fixer model ID."); return { ready: true, detail: "Structured fixer endpoint configured. Actual generation and candidate checks establish access; this is not evidence of trained weights." }; }
+    try { modelEndpoint(settings.codingBaseUrl || ""); if (!settings.model.trim()) throw new Error("Choose the fixer model ID."); return { ready: true, verified: false, detail: "Structured fixer endpoint configured. Actual generation and candidate checks establish access; this is not evidence of trained weights." }; }
     catch (error) { return { ready: false, detail: (error as Error).message }; }
   }
   async repair(run: Run, project: Project, options: RepairOptions = {}) {

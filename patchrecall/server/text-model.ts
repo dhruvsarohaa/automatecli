@@ -9,7 +9,7 @@ import { effectiveCodingConnection } from "./context-policy";
 import { ollamaBase } from "./connections";
 import { HttpStatusError, modelRetryPolicy, parseRetryAfter, withRetry, type RetryEvent } from "./retry";
 
-export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { timeoutMs?: number; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
+export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { timeoutMs?: number; /** Cap on the reply length. Defaults to 4096; readiness probes ask for a handful. */ maxTokens?: number; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
 export const generateText: TextGenerator = async (settings, prompt, signal, options) => {
   const connection = effectiveCodingConnection(settings);
   if (connection?.mode === "account") {
@@ -33,6 +33,7 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
   const provider = connection?.provider || (settings.model.startsWith("gemini/") ? "gemini" : "openai");
   const model = settings.model.replace(/^(?:gemini|openai|anthropic|openrouter|ollama_chat|ollama)\//, "");
   if (!model) throw new Error("Choose a coding model before generating project intelligence.");
+  const maxTokens = options?.maxTokens ?? 4096;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   let url: string, body: unknown;
   if (provider === "gemini") {
@@ -40,21 +41,21 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
     if (!key) throw new Error("A Gemini key is required for the selected model.");
     headers["x-goog-api-key"] = key;
     url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 4096 } };
+    body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens } };
   } else if (provider === "anthropic") {
     const key = credentialValue("ANTHROPIC_API_KEY"); if (!key) throw new Error("An Anthropic key is required.");
     headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01";
-    url = "https://api.anthropic.com/v1/messages"; body = { model, max_tokens: 4096, messages: [{ role: "user", content: prompt }] };
+    url = "https://api.anthropic.com/v1/messages"; body = { model, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] };
   } else if (provider === "ollama") {
     url = ollamaBase(connection?.baseUrl || "http://127.0.0.1:11434") + "/api/chat";
-    body = { model, stream: false, messages: [{ role: "user", content: prompt }], options: { num_predict: 4096 } };
+    body = { model, stream: false, messages: [{ role: "user", content: prompt }], options: { num_predict: maxTokens } };
   } else {
     const base = connection?.baseUrl || (provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1");
     const key = connection?.mode === "local" ? undefined : credentialValue(provider === "openrouter" ? "OPENROUTER_API_KEY" : "OPENAI_API_KEY");
     if (key) headers.Authorization = `Bearer ${key}`;
     if (!key && connection?.mode !== "local") throw new Error("A key is required for the selected provider.");
     url = base.replace(/\/$/, "") + "/chat/completions";
-    body = { model: provider === "openrouter" ? settings.model.replace(/^openrouter\//, "") : model, messages: [{ role: "user", content: prompt }], max_tokens: 4096 };
+    body = { model: provider === "openrouter" ? settings.model.replace(/^openrouter\//, "") : model, messages: [{ role: "user", content: prompt }], max_tokens: maxTokens };
   }
   const timeoutMs = Math.min(settings.timeoutSeconds * 1000, options?.timeoutMs ?? 90000);
   const timeout = AbortSignal.timeout(timeoutMs);

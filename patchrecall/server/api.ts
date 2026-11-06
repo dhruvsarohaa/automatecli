@@ -7,7 +7,6 @@ import { execute, redact } from "./process";
 import { RepositoryConnector, autoConfigure } from "./projects";
 import { checkReadiness } from "./readiness";
 import { Workflow } from "./workflow";
-import { greptileAccountReady } from "./review";
 import { getDefaultRegistry } from "./engines";
 import { buildProjectOverview } from "./project-overview";
 import { buildMemoryTimeline } from "./memory-timeline";
@@ -22,6 +21,7 @@ import { IssueService, localIssues, sortIssues } from "./project-issues";
 import { ProjectIntelligence } from "./project-intelligence";
 import { graphAllowed, graphMemoryEnabled, graphRecallEnabled } from "./context-policy";
 import { selectReviewer } from "./engines/selection";
+import { bareModelName, codingModelIsLocal } from "./model-probe";
 import { attachRecordedChecks } from "./claim-evidence";
 import { presentProject } from "./project-capabilities";
 import { ProjectImports } from "./project-imports";
@@ -138,37 +138,55 @@ export class Api {
     await Promise.all([this.intelligence.shutdown(), this.workflow.shutdown(), this.imports.shutdown(), this.folders.shutdown()]);
     await this.store.save();
   }
+  /**
+   * One row each for Git, coding, review and memory. A row is "ready" only when the thing a run needs was actually tried: a model on this machine is
+   * asked one tiny question the way a run asks it. A hosted model is not called (that costs money), so its row says "not checked" instead of "ready".
+   */
   async health(): Promise<EngineStatus[]> {
     const settings = this.store.data.settings;
-    const reviewer = selectReviewer(settings, this.store.data.projects[0]);
-    const checks = await Promise.allSettled([
+    const project = this.store.data.projects[0];
+    const reviewer = selectReviewer(settings, project);
+    const repair = this.workflow.repairEngine;
+    const graph = graphMemoryEnabled(settings);
+    const [git, coding, review, memory] = await Promise.allSettled([
       execute({ command: "git", args: ["--version"] }, { timeoutMs: 10_000 }),
-      this.workflow.repairEngine.checkReadiness
-        ? this.workflow.repairEngine.checkReadiness(settings)
+      repair.checkReadiness
+        ? repair.checkReadiness(settings)
         : execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: 20_000 }),
       reviewer.checkReadiness
-        ? reviewer.checkReadiness(this.store.data.projects[0] || {} as Project, settings).then(item => ({ ready: item.status !== "action_required" && reviewer.id !== "none", detail: item.detail }))
-        : Promise.resolve({ ready: false, detail: "Candidate review uses the selected model. It has no separate preflight; its completed evidence is recorded during the run." }),
-      !graphMemoryEnabled(settings) ? this.workflow.local.checkReadiness() : this.workflow.memory.checkReadiness
+        ? reviewer.checkReadiness(project || {} as Project, settings, undefined, { probeLocal: true })
+        : Promise.resolve(undefined),
+      !graph ? this.workflow.local.checkReadiness() : this.workflow.memory.checkReadiness
         ? this.workflow.memory.checkReadiness(settings)
         : this.workflow.memory.request<{ detail: string }>("health", null, settings),
     ]);
-    return checks.map((result, index) => {
-      const item = {
-        id: ["git", "aider", "greptile", "graphiti"][index],
-        name: [
-          "Git",
-          this.workflow.repairEngine.name,
-          reviewer.name,
-          graphMemoryEnabled(settings) ? "Optional memory graph" : "Persistent local memory",
-        ][index],
-      };
-      if (result.status === "rejected") return { ...item, ready: false, detail: redact(result.reason.message) };
-      const data = result.value;
-      if ("ready" in data) return { ...item, ready: data.ready, detail: data.detail };
-      if ("code" in data) return { ...item, ready: index === 2 ? greptileAccountReady(data.code, data.stdout) : data.code === 0, detail: data.output.trim().slice(-1500) || `Exit code ${data.code}` };
-      return { ...item, ready: true, detail: (data as { detail: string }).detail };
-    });
+    const failed = (result: PromiseRejectedResult) => redact(result.reason instanceof Error ? result.reason.message : String(result.reason));
+    const row = (id: string, name: string, state: EngineStatus["state"], detail: string): EngineStatus => ({ id, name, ready: state === "ready", state, detail });
+    const rows: EngineStatus[] = [];
+
+    rows.push(git.status === "rejected" ? row("git", "Git", "not_ready", failed(git) + " Install Git and open a new terminal.")
+      : row("git", "Git", git.value.code === 0 ? "ready" : "not_ready", git.value.output.trim().slice(-300) || `Exit code ${git.value.code}`));
+
+    const model = bareModelName(settings.model.trim());
+    const codingName = repair.id === "aider" ? `Aider with ${model || "no model chosen"}${codingModelIsLocal(settings) ? " (local)" : ""}`
+      : repair.id === "account-cli" ? ({ codex: "Codex CLI", claude: "Claude Code", antigravity: "Antigravity" } as Record<string, string>)[settings.codingConnection?.tool || "codex"] || repair.name
+      : repair.id === "automatecli-fixer" ? `Structured fixer${model ? ` with ${model}` : ""}` : repair.name;
+    if (coding.status === "rejected") rows.push(row("aider", codingName, "not_ready", failed(coding)));
+    else if ("code" in coding.value) rows.push(row("aider", codingName, coding.value.code === 0 ? "not_checked" : "not_ready", coding.value.output.trim().slice(-700) || `Exit code ${coding.value.code}`));
+    else rows.push(row("aider", codingName, !coding.value.ready ? "not_ready" : coding.value.verified === false ? "not_checked" : "ready", coding.value.detail));
+
+    if (review.status === "rejected") rows.push(row("greptile", reviewer.name, "not_ready", failed(review)));
+    else if (!review.value) rows.push(row("greptile", reviewer.name, "not_ready", "Candidate review uses the selected model. It has no separate preflight; its completed evidence is recorded during the run."));
+    else {
+      const item = review.value;
+      // Review skipped on purpose is not an error, but it is not a working reviewer either.
+      rows.push(row("greptile", item.name, reviewer.id === "none" || item.status === "action_required" ? "not_ready" : item.status === "ready" ? "ready" : "not_checked", item.detail));
+    }
+
+    const memoryName = graph ? "Memory graph (Graphiti)" : "Local memory";
+    rows.push(memory.status === "rejected" ? row("graphiti", memoryName, "not_ready", failed(memory))
+      : row("graphiti", memoryName, "ready" in memory.value && !memory.value.ready ? "not_ready" : "ready", memory.value.detail));
+    return rows;
   }
   async handle(req: IncomingMessage, res: ServerResponse) {
     try {

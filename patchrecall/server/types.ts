@@ -159,7 +159,9 @@ export type Run = {
   contextPacket?: { text: string; files: string[]; characters: number; policy: string; checks: { passed: number; failed: number }; createdAt: string };
 };
 export type StoreData = { schemaVersion?: number; settings: Settings; projects: Project[]; runs: Run[]; tombstones?: FactTombstone[]; imports?: ImportOperation[]; revision?: number; runPage?: { total: number; offset: number; limit: number; hasMore: boolean }; persistence?: { status: "healthy" | "error"; error?: string; lastSavedAt?: string; measurements?: import("./run-metrics").OperationStats } };
-export type EngineStatus = { id: string; name: string; ready: boolean; detail: string };
+/** One row of "Check all engines". `state` is what the row means: "ready" only when the essential thing was tested, "not_checked" when the tool is
+ * there but a test would cost money or was not run, "not_ready" when something is wrong. `ready` is true only for "ready". */
+export type EngineStatus = { id: string; name: string; ready: boolean; state: "ready" | "not_checked" | "not_ready"; detail: string };
 export type { ProjectOverview } from "./project-overview";
 export type { MemoryTimelineItem, MemoryTimelineResult } from "./memory-timeline";
 export type { RunComparisonResult, RunSideComparison, DayGroup } from "./history-summary";

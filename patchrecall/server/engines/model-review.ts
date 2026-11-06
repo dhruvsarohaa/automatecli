@@ -10,6 +10,7 @@ import { modelRetryPolicy } from "../retry";
 import type { Project, ReadinessItem, Run, Settings } from "../types";
 import type { ReviewEngine, ReviewOptions, ReviewResult } from "./types";
 import { allowedContextFile, ModelAccessError } from "../context-policy";
+import { explainModelFailure, isLoopbackUrl, PROBE_TIMEOUT_MS, seconds, SLOW_PROBE_MS, slowHint } from "../model-probe";
 
 export const REVIEW_LIMITS = { diffBytes: 48_000, contextBytes: 128_000, sourceBytes: 40_000, files: 24 };
 const schema = z.object({
@@ -52,20 +53,39 @@ export class ModelReviewEngine implements ReviewEngine {
   readonly id: string = "local-model";
   readonly name: string = "Model reviewer";
 
-  async checkReadiness(_project: Project, settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean } = {}): Promise<ReadinessItem> {
+  async checkReadiness(_project: Project, settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean; probeLocal?: boolean } = {}): Promise<ReadinessItem> {
+    const row = (status: ReadinessItem["status"], detail: string, model = "", action?: string): ReadinessItem => ({ id: "greptile", name: model ? `Model reviewer (${model})` : "Model reviewer", status, detail, ...(action ? { action } : {}) });
+    let model = "", host = "the reviewer endpoint";
     try {
-      const { base, model } = config(settings);
-      const timeout = AbortSignal.any([AbortSignal.timeout(options.probeModel ? Math.min(settings.timeoutSeconds * 1000, 60_000) : 10_000), ...(signal ? [signal] : [])]);
-      const models = await modelJson(new URL("models", base), { headers: headers() }, timeout) as { data?: { id?: string }[] };
-      if (!models.data?.some(item => item.id === model)) throw new Error("The reviewer model is not listed by this endpoint. Download/load the model or correct its identifier.");
-      if (!options.probeModel) return { id: "greptile", name: "Model reviewer", status: "warning", detail: "Model is listed. Structured generation has not been tested; no Greptile account or repository remote is required.", action: "Check readiness" };
+      const configured = config(settings);
+      model = configured.model; host = configured.base.host;
+      const { base } = configured;
+      // A reviewer on this machine costs nothing to ask. A hosted one is only asked when the caller says so.
+      const probe = Boolean(options.probeModel || (options.probeLocal && isLoopbackUrl(base.href)));
+      const limit = Math.min(settings.timeoutSeconds * 1000, PROBE_TIMEOUT_MS);
+      const listing = AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]);
+      let models: { data?: { id?: string }[] };
+      try { models = await modelJson(new URL("models", base), { headers: headers() }, listing) as typeof models; }
+      catch (error) { signal?.throwIfAborted(); return row("action_required", explainModelFailure(error, { host, model, stage: "list" }).detail, model, "Configure engines"); }
+      if (!models.data?.some(item => item.id === model || item.id === `${model}:latest`)) return row("action_required", `${host} is running but ${model} is not installed there. Download or load it (Ollama: "ollama pull ${model}"), or choose an installed model in the review settings.`, model, "Configure engines");
+      if (!probe) return row("warning", `${model} is listed by ${host}. No test request was sent, so whether it answers a review is not known until a run asks it. No Greptile account or repository remote is needed.`, model, "Check readiness");
       const nonce = randomUUID();
-      const data = await modelJson(new URL("chat/completions", base), { method: "POST", headers: headers(), body: JSON.stringify({ model, stream: false, temperature: 0, max_tokens: 100, response_format: { type: "json_object" }, messages: [{ role: "user", content: `Return exactly this JSON object: {"ready":"${nonce}"}` }] }) }, timeout);
-      if (JSON.parse(completion(data)).ready !== nonce) throw new Error("The reviewer did not return the expected structured response.");
-      return { id: "greptile", name: "Model reviewer", status: "ready", detail: "A small structured request succeeded through the configured reviewer endpoint. Candidate coverage is verified separately on each review." };
+      const started = Date.now();
+      const timeout = AbortSignal.any([AbortSignal.timeout(limit), ...(signal ? [signal] : [])]);
+      try {
+        const data = await modelJson(new URL("chat/completions", base), { method: "POST", headers: headers(), body: JSON.stringify({ model, stream: false, temperature: 0, max_tokens: 100, response_format: { type: "json_object" }, messages: [{ role: "user", content: `Return exactly this JSON object: {"ready":"${nonce}"}` }] }) }, timeout);
+        if (JSON.parse(completion(data)).ready !== nonce) throw new Error("The reviewer did not return the expected structured response.");
+      } catch (error) {
+        signal?.throwIfAborted();
+        const message = (error as Error).message;
+        if (/Reviewer output is missing|expected structured response|Unexpected token|JSON/.test(message)) return row("action_required", `${model} answered but not with usable JSON, which a review needs. Choose a model that can follow a JSON instruction, or a larger one.`, model, "Configure engines");
+        return row("action_required", explainModelFailure(error, { host, model, timeoutMs: limit, stage: "request" }).detail, model, "Configure engines");
+      }
+      const ms = Date.now() - started;
+      return row("ready", `${model} at ${host} answered a test review request with valid JSON in ${seconds(ms)}${ms >= SLOW_PROBE_MS ? `; ${slowHint(settings.timeoutSeconds)}` : ""}. Each candidate is still reviewed and checked separately.`, model);
     } catch (error) {
       signal?.throwIfAborted();
-      return { id: "greptile", name: "Model reviewer", status: "action_required", detail: redact((error as Error).message), action: "Configure engines" };
+      return row("action_required", redact((error as Error).message), model, "Configure engines");
     }
   }
 
