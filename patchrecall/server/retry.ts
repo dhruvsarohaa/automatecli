@@ -61,6 +61,8 @@ export function parseRetryAfter(value: string | null | undefined, now = Date.now
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
 
+/** The connection or the client gave up waiting for an answer, which is a timeout rather than a dropped link. */
+const TIMEOUT_CODES = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
 const NETWORK_CODES = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "ENETUNREACH", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
 
 /** Decides whether a failed model request is worth repeating. 4xx other than 429 never is. */
@@ -75,7 +77,7 @@ export function classifyRetry(error: unknown): { retry: boolean; cause?: RetryCa
   if (value?.name === "AbortError") return { retry: false };
   const codes = [value?.code, value?.cause?.code].filter((code): code is string => typeof code === "string");
   const text = `${value?.message ?? ""} ${value?.cause?.message ?? ""}`;
-  if (codes.some(code => NETWORK_CODES.has(code)) || /socket hang up|ECONNRESET|ETIMEDOUT/i.test(text)) return { retry: true, cause: codes.includes("ETIMEDOUT") || /ETIMEDOUT/.test(text) ? "timeout" : "network" };
+  if (codes.some(code => NETWORK_CODES.has(code)) || /socket hang up|ECONNRESET|ETIMEDOUT/i.test(text)) return { retry: true, cause: codes.some(code => TIMEOUT_CODES.has(code)) || /ETIMEDOUT/.test(text) ? "timeout" : "network" };
   if (value?.name === "TimeoutError") return { retry: true, cause: "timeout" };
   return { retry: false };
 }
@@ -98,7 +100,7 @@ export type RetryOptions = {
 /**
  * Runs `operation`, repeating it after a transient failure. At most policy.maxAttempts attempts, and none that would start after
  * policy.totalTimeoutMs. A Retry-After longer than the time left, or than maxDelayMs, ends the retrying: the last error is thrown
- * rather than waiting past the cap. An aborted signal stops everything at once, during a wait too.
+ * rather than waiting past the cap. A timed-out attempt is repeated only if the cap still has room for one as long. An aborted signal stops everything at once, during a wait too.
  */
 export async function withRetry<T>(operation: (attempt: number) => Promise<T>, options: RetryOptions = {}): Promise<T> {
   const policy = options.policy ?? MODEL_RETRY_POLICY, { signal } = options;
@@ -106,6 +108,7 @@ export async function withRetry<T>(operation: (attempt: number) => Promise<T>, o
   const started = now();
   for (let attempt = 1; ; attempt++) {
     signal?.throwIfAborted();
+    const attemptStarted = now();
     try { return await operation(attempt); }
     catch (error) {
       signal?.throwIfAborted();
@@ -114,6 +117,9 @@ export async function withRetry<T>(operation: (attempt: number) => Promise<T>, o
       if (verdict.retryAfterMs !== undefined && verdict.retryAfterMs > policy.maxDelayMs) throw error;
       const wait = Math.max(backoffDelay(attempt, policy, random), verdict.retryAfterMs ?? 0);
       if (now() - started + wait > policy.totalTimeoutMs) throw error;
+      // An attempt that timed out already spent a long time without an answer. Repeat it only when what is left of the cap could cover an
+      // attempt that long again; otherwise the user waits twice for a reply the model was never going to send in the time given.
+      if (verdict.cause === "timeout" && now() - started + wait + (now() - attemptStarted) > policy.totalTimeoutMs) throw error;
       await options.onRetry?.({ attempt, maxAttempts: policy.maxAttempts, delayMs: wait, cause: verdict.cause!, status: verdict.status, retryAfterMs: verdict.retryAfterMs, message: (error as Error)?.message ?? String(error) });
       await sleep(wait, signal);
     }

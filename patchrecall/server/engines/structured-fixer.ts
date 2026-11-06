@@ -3,6 +3,7 @@ import { readFile, realpath, lstat, writeFile, rename, unlink } from "node:fs/pr
 import path from "node:path";
 import { z } from "zod";
 import { modelEndpoint, modelJson } from "../model-endpoint";
+import { explainModelFailure, isLoopbackHost, modelDeadline, settingTimeoutMs } from "../model-timeout";
 import { git, execute, redact } from "../process";
 import { gitEnvironment } from "../env";
 import { FIXER_SYSTEM, sensitiveTrainingText, trainingProtected } from "../learning";
@@ -53,8 +54,9 @@ export class StructuredFixerEngine implements RepairEngine {
     const scoped = project.contextPolicy === "scoped";
     const context = { task: run.task, base, sources, baseline: run.baseline?.checks.map(check => ({ command: scoped ? undefined : check.command, code: check.code, output: scoped ? undefined : check.output.slice(-2000) })), feedback: scoped ? "Raw validation and review logs remain local. Use the supplied source and check exit codes." : options.feedback || "", memory: scoped ? [] : run.facts.map(fact => ({ fact: fact.fact, source: fact.source })).slice(0, 8) };
     if (Buffer.byteLength(JSON.stringify(context)) > 64000 || [run.task, options.feedback || "", ...run.facts.map(fact => fact.fact), ...(run.baseline?.checks.map(check => check.output) || [])].some(sensitiveTrainingText)) throw new Error("Fixer context exceeds limits or contains possible sensitive content.");
-    const timeout = AbortSignal.any([AbortSignal.timeout(run.settings.timeoutSeconds * 1000), ...(options.signal ? [options.signal] : [])]);
-    const data = await modelJson(new URL("chat/completions", modelEndpoint(run.settings.codingBaseUrl || "")), { method: "POST", headers: { "Content-Type": "application/json", "X-AutomateCLI-Scope": run.id, ...(process.env.AUTOMATECLI_FIXER_API_KEY ? { Authorization: `Bearer ${process.env.AUTOMATECLI_FIXER_API_KEY}` } : {}) }, body: JSON.stringify({ model: run.settings.model, stream: false, temperature: 0, max_tokens: 4096, response_format: { type: "json_object" }, messages: [{ role: "system", content: FIXER_SYSTEM }, { role: "user", content: JSON.stringify(context) }] }) }, timeout) as { choices?: { finish_reason: string; message: { content: string; tool_calls?: unknown[]; refusal?: unknown } }[] };
+    const endpoint = modelEndpoint(run.settings.codingBaseUrl || "");
+    const limit = { ms: settingTimeoutMs(run.settings), local: isLoopbackHost(endpoint.hostname), fromSetting: true }, deadline = modelDeadline(limit.ms, options.signal);
+    const data = await modelJson(new URL("chat/completions", endpoint), { method: "POST", headers: { "Content-Type": "application/json", "X-AutomateCLI-Scope": run.id, ...(process.env.AUTOMATECLI_FIXER_API_KEY ? { Authorization: `Bearer ${process.env.AUTOMATECLI_FIXER_API_KEY}` } : {}) }, body: JSON.stringify({ model: run.settings.model, stream: false, temperature: 0, max_tokens: 4096, response_format: { type: "json_object" }, messages: [{ role: "system", content: FIXER_SYSTEM }, { role: "user", content: JSON.stringify(context) }] }) }, deadline.signal).catch(error => { throw explainModelFailure(error, deadline, { step: "Editing the code", model: run.settings.model, limit, settings: run.settings }); }) as { choices?: { finish_reason: string; message: { content: string; tool_calls?: unknown[]; refusal?: unknown } }[] };
     if (options.artifactsFolder) await writeFile(path.join(options.artifactsFolder, `structured-fixer-${run.attempt}.response.json`), redact(JSON.stringify(data, null, 2)));
     const choice = data.choices?.[0];
     if (data.choices?.length !== 1 || choice?.finish_reason !== "stop" || choice.message.tool_calls?.length || choice.message.refusal) throw new Error("Fixer output was incomplete, refused or used tools; no edits were applied.");

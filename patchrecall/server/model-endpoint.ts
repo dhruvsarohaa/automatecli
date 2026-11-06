@@ -1,4 +1,5 @@
 import { HttpStatusError, parseRetryAfter, withRetry, type RetryOptions } from "./retry";
+import { longFetch } from "./long-fetch";
 
 export function modelEndpoint(value: string): URL {
   let url: URL;
@@ -36,7 +37,8 @@ export async function modelJson(url: URL, init: RequestInit, signal: AbortSignal
 }
 
 async function modelJsonOnce(url: URL, init: RequestInit, signal: AbortSignal, limit: number): Promise<unknown> {
-  const response = await fetch(url, { ...init, signal, redirect: "error" });
+  // Not the built-in fetch: it abandons a request that has had no response headers for 300 s, and a local model answering a long review needs longer. The caller's signal is the time limit.
+  const response = await longFetch(url, { method: init.method, headers: init.headers as Record<string, string> | undefined, body: init.body as string | undefined, signal });
   if (!response.ok) {
     await response.body?.cancel();
     throw new HttpStatusError(`Model endpoint returned HTTP ${response.status}. Check the model, endpoint, authentication and provider availability.`, response.status, parseRetryAfter(response.headers.get("retry-after")));

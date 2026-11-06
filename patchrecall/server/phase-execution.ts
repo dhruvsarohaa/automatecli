@@ -8,7 +8,7 @@ import type { PhasePatchContext } from "./engines/phase-patch";
 
 export class PhaseDeadlineError extends Error {
   constructor(public budgetMs: number) {
-    super(`Phase deadline exceeded after ${budgetMs / 1000} seconds. Evidence and completed work were retained.`);
+    super(`Phase deadline exceeded after ${budgetMs / 1000} seconds. Evidence and completed work were retained. Slow models can need longer: raise "Timeout (seconds)" in Engines → Advanced settings, or choose a faster model.`);
     this.name = "PhaseDeadlineError";
   }
 }
