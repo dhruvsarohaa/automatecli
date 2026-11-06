@@ -7,6 +7,7 @@ import { Workflow } from "../server/workflow";
 import { inspectProject } from "../server/projects";
 import { loadCredentials } from "../server/credentials";
 import { execute, git, redact } from "../server/process";
+import { explainError } from "../server/user-errors";
 import { gitEnvironment } from "../server/env";
 import { loopbackModel } from "../server/context-policy";
 import { openaiEndpoint } from "../server/model-endpoint";
@@ -188,7 +189,7 @@ export async function runVerify(options: VerifyOptions, deps: VerifyDeps = {}): 
     }
     return { exitCode: ({ verified: 0, needs_attention: 1, blocked: 2 } as const)[verdict.status], verdict, runId: run.id, directory, evidenceJson, evidenceMarkdown, files };
   } catch (error) {
-    return { exitCode: 3, runId: run?.id, error: redact((error as Error).message) };
+    return { exitCode: 3, runId: run?.id, error: redact(explainError(error, { step: "verifying" })) };
   } finally {
     await workflow?.shutdown().catch(() => {});
     if (project && run && !options.keepWorktree) await removeRunGit(project, run);
@@ -213,5 +214,5 @@ export async function main(argv: string[], deps: VerifyDeps = {}): Promise<numbe
 if (/^automatecli\.(?:ts|js|mjs)$/.test(path.basename(process.argv[1] ?? ""))) {
   // Let output drain instead of exiting abruptly, but never hang on a stray handle.
   main(process.argv.slice(2)).then(code => { process.exitCode = code; setTimeout(() => process.exit(code), 5000).unref(); },
-    error => { console.error(redact((error as Error).message)); process.exit(3); });
+    error => { console.error(redact(explainError(error, { step: "verifying" }))); process.exit(3); });
 }

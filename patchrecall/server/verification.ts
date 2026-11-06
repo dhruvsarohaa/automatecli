@@ -1,11 +1,14 @@
 import type { CheckResult, Run, VerifyVerdict } from "./types";
 import { checkPassed } from "./diagnostics";
+import { describeCommand, onlyWeakChecks, weakChecks } from "./check-strength";
 
 /** Checks and completed review must belong to the same candidate commit. */
 export function candidateVerified(run?: Partial<Run> | null): boolean {
   return Boolean(run && run.kind !== "ask" && run.candidateSha && run.reviewedSha === run.candidateSha
     && !run.reviewError && run.phases?.some(phase => phase.id === "review" && phase.status === "done")
     && run.checks?.length && run.checks.every(check => checkPassed(check) && check.commitSha === run.candidateSha)
+    // A pass needs at least one check that could have failed: `git status` or `echo ok` exits 0 whatever the code does.
+    && !onlyWeakChecks(run.checks.map(check => check.command))
     && run.findings?.length === 0);
 }
 
@@ -48,6 +51,10 @@ export function verifyVerdict(run: Partial<Run>, failure?: string): VerifyVerdic
     if (findings.length) attention.push(`Review reported ${findings.length} finding(s): ${findings.slice(0, 3).map(item => `${item.file}${item.line ? `:${item.line}` : ""} (${item.severity})`).join(", ")}${findings.length > 3 ? ", ..." : ""}.`);
     else notes.push(`Review of the exact candidate commit ${short(run.candidateSha)} reported no findings.`);
   } else if (!blocked.length && !failure) blocked.push("Review did not run, so the candidate is unreviewed.");
+  // A check that cannot fail on a bug is no evidence. Beside a real test it is only noted; on its own, nothing was tested.
+  const plan = run.baseline?.plan ?? candidate.map(check => check.command), weak = weakChecks(plan);
+  for (const { index, command, reason } of weak) notes.push(`Check ${index + 1} (${describeCommand(command)}) proves nothing: ${reason}. It was not counted as a test.`);
+  if (plan.length && weak.length === plan.length) attention.push(`No test ran: ${plan.length === 1 ? "the only configured check cannot" : `none of the ${plan.length} configured checks can`} fail on a bug, so no pass is claimed. Set a real test command (for example npm test or pytest) in Repository settings and verify again.`);
   for (const flag of run.verify?.integrity ?? []) attention.push(`Test integrity: ${flag.file}: ${flag.reason}`);
   if (failure && !blocked.length) blocked.push(`Verification stopped before it finished: ${failure}`);
   if (blocked.length) return { status: "blocked", reasons: [...blocked, ...attention] };

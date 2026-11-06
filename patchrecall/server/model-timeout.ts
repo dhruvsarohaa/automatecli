@@ -21,7 +21,9 @@ export const isLoopbackHost = (host: string) => LOOPBACK.has(host.toLowerCase())
 export function isLocalModel(settings: Settings): boolean {
   try {
     const connection = effectiveCodingConnection(settings);
-    if (!connection || connection.mode === "account") return false;
+    // Older settings name an Ollama model without saving a connection; that model still runs on this machine.
+    if (!connection) return /^ollama(?:_chat)?\//.test(settings.model);
+    if (connection.mode === "account") return false;
     if (!connection.baseUrl) return connection.provider === "ollama";
     return isLoopbackHost(new URL(connection.baseUrl).hostname);
   } catch { return false; }

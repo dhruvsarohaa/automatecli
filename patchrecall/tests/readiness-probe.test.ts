@@ -68,14 +68,14 @@ test("a 404 from the chat route is not ready and says the address or model is wr
   assert.match(probe.detail, /404/); assert.match(probe.detail, /http:\/\/127\.0\.0\.1:11434/);
 });
 
-test("an OpenAI-compatible local server given without /v1 is not ready, with the /v1 hint", async t => {
+test("an OpenAI-compatible local server answers whether its address was given with /v1 or without", async t => {
   const server = await ollama(t);
   const compatible = (baseUrl: string): Settings => ({ ...local(server.base), model: "openai/qwen2.5-coder:7b", codingConnection: { mode: "local", provider: "compatible", baseUrl } });
-  const probe = await probeCodingModel(compatible(server.base));
-  assert.equal(probe.ok, false); assert.equal(probe.kind, "endpoint_not_found");
-  assert.match(probe.detail, /\/v1/);
-  const fixed = await probeCodingModel(compatible(server.base + "/v1"));
-  assert.equal(fixed.ok, true, fixed.detail);
+  // The probe goes through the run's own URL handling, which adds the /v1 an OpenAI-compatible server mounts its API under.
+  const bare = await probeCodingModel(compatible(server.base));
+  assert.equal(bare.ok, true, bare.detail);
+  const withV1 = await probeCodingModel(compatible(server.base + "/v1"));
+  assert.equal(withV1.ok, true, withV1.detail);
 });
 
 test("a model that is not installed is not ready and names the pull command and what is installed", async t => {
@@ -142,7 +142,7 @@ test("the model reviewer on this machine is asked one structured question and re
   assert.equal(bad.status, "action_required"); assert.match(bad.detail, /404/);
 
   const rootOnly = await new ModelReviewEngine().checkReadiness(project, settings(good.base), undefined, { probeLocal: true });
-  assert.equal(rootOnly.status, "action_required"); assert.match(rootOnly.detail, /\/v1/, "an address that 404s is told to check the /v1 ending");
+  assert.equal(rootOnly.status, "ready", "an address saved without /v1 reaches the same /v1 API the review uses");
 
   const gone = await ollama(t, { tags: ["x:1b"] });
   const absent = await new ModelReviewEngine().checkReadiness(project, settings(gone.base + "/v1"), undefined, { probeLocal: true });

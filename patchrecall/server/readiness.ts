@@ -10,6 +10,7 @@ import { selectReviewer } from "./engines/selection";
 import { graphAllowed, graphRecallEnabled } from "./context-policy";
 import type { RepairEngine, ReviewEngine } from "./engines/types";
 import { setTimeout as delay } from "node:timers/promises";
+import { onlyWeakChecks, weakChecksDetail } from "./check-strength";
 
 // Three total attempts: initial call, then retries after 2s and 4s. No wait after exhaustion.
 export async function retryTransient<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -99,7 +100,7 @@ export async function inspectReadiness(project: Project, signal?: AbortSignal): 
   items.push({ id: "toolchain", name: "Toolchain", status: missing.length ? "action_required" : "not_checked",
     detail: missing.length ? `Missing executable(s): ${missing.join(", ")}. Configure the project runtime.` : "Toolchain configuration detected. Setup and validation have not been executed.", action: missing.length ? "Project settings" : "Check readiness" });
   items.push({ id: "validation", name: "Validation commands", status: project.checks.length ? "ready" : "action_required",
-    detail: project.checks.length ? `${project.checks.length} command(s) configured; none have been run by this inspection.` : "No validation commands are configured. Inspection remains available; add a check before repair.", action: project.checks.length ? undefined : "Project settings" });
+    detail: project.checks.length ? onlyWeakChecks(project.checks) ? weakChecksDetail(project.checks) : `${project.checks.length} command(s) configured; none have been run by this inspection.` : "No validation commands are configured. Inspection remains available; add a check before repair.", action: project.checks.length ? undefined : "Project settings" });
   for (const [id, name] of [["aider", "Coding engine"], ["greptile", "Review access"], ["memory", "Graph memory"], ["models", "Memory model access"]]) items.push({
     id, name, status: "not_checked", detail: "Not checked during source inspection. Use Check readiness for service access.", action: "Check readiness",
   });
@@ -218,7 +219,7 @@ export async function checkReadiness(project: Project, settings: Settings, memor
       if (missing.length) return { id: "toolchain", name: "Toolchain & dependencies", status: "action_required", detail: `Missing executable(s): ${missing.join(", ")}. Install the required tools or configure a container image.`, action: "Repository settings" };
       return { id: "toolchain", name: "Toolchain & dependencies", status: "ready", detail: `${project.runtime?.toolchain || "Configured commands"}: ${project.setup.length} setup command(s) will install dependencies in the worktree. Dependency compatibility is verified by execution.` };
     }),
-    safe("validation", "Validation commands", async () => ({ id: "validation", name: "Validation commands", status: project.checks.length ? "ready" : "action_required", detail: project.checks.length ? `${project.checks.length} command(s) configured. The app records actual exit codes; detection alone is not a passing test.` : "No reliable check was detected. Add validation commands in Repository settings.", action: project.checks.length ? undefined : "Repository settings" })),
+    safe("validation", "Validation commands", async () => ({ id: "validation", name: "Validation commands", status: project.checks.length ? "ready" : "action_required", detail: project.checks.length ? onlyWeakChecks(project.checks) ? weakChecksDetail(project.checks) : `${project.checks.length} command(s) configured. The app records actual exit codes; detection alone is not a passing test.` : "No reliable check was detected. Add validation commands in Repository settings.", action: project.checks.length ? undefined : "Repository settings" })),
     safe("aider", "Coding engine", async () => {
       const engine = options.repairEngine || getDefaultRegistry().getRepair(settings.engineRegistry?.repair);
       if (engine.checkReadiness) {

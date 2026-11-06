@@ -32,6 +32,7 @@ import type { EngineStatus, Project, Run, StoreData } from "./types";
 import { readRunEvents } from "./run-evidence";
 import { summarizeMetrics } from "./run-metrics";
 import { candidateVerified } from "./verification";
+import { explainError } from "./user-errors";
 
 const command = z.object({ command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(60) });
 // Keys can be sent to any of these endpoints, so plain HTTP is only accepted on loopback.
@@ -161,7 +162,7 @@ export class Api {
         ? this.workflow.memory.checkReadiness(settings)
         : this.workflow.memory.request<{ detail: string }>("health", null, settings),
     ]);
-    const failed = (result: PromiseRejectedResult) => redact(result.reason instanceof Error ? result.reason.message : String(result.reason));
+    const failed = (result: PromiseRejectedResult, step = "checking engines") => redact(explainError(result.reason, { step }));
     const row = (id: string, name: string, state: EngineStatus["state"], detail: string): EngineStatus => ({ id, name, ready: state === "ready", state, detail });
     const rows: EngineStatus[] = [];
 
@@ -203,7 +204,7 @@ export class Api {
         if (this.workflow.busy()) throw new Error("Wait for the current run before checking connections.");
         const connection = codingConnectionSchema.parse(await body(req));
         if (connection.mode === "local") {
-          const models = await localModels(connection);
+          const models = await localModels(connection).catch(error => { throw new Error(explainError(error, { step: "checking the local model server", endpoint: connection.baseUrl, provider: connection.provider })); });
           // `endpoint` is the address as it was understood and will be saved, so the form can show it.
           return json(res, 200, { endpoint: canonicalEndpoint(endpointKindFor(connection.provider) ?? "openai", connection.baseUrl), ready: models.length > 0, detail: models.length ? `Server reachable · ${models.length} model(s) available. Model inference is checked when a task starts.` : "Server reachable, but no models are loaded. Load a model and check again.", models });
         }
@@ -561,7 +562,8 @@ export class Api {
       }
       return json(res, 404, { error: "Unknown application endpoint." });
     } catch (error) {
-      const message = error instanceof z.ZodError ? error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; ") : (error as Error).message;
+      // Request validation reads as field messages; anything else that is a raw low-level error (fetch failed, a bare timeout, ENOENT) gets a sentence with the fix.
+      const message = error instanceof z.ZodError ? error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; ") : explainError(error);
       if (!res.headersSent && !res.destroyed) json(res, 400, { error: redact(message) });
     }
   }

@@ -178,7 +178,7 @@ test("the model reviewer reaches /v1 whatever form its endpoint was saved in, an
     }
     const missing = await new ModelReviewEngine().checkReadiness(project, { ...defaults(), engineRegistry: { review: "local-model" }, modelReview: { baseUrl: ollama.url, model: "not-installed" } });
     assert.equal(missing.status, "action_required");
-    assert.match(missing.detail, /not listed/);
+    assert.match(missing.detail, /not installed/);
     assert.equal(ollama.hits.filter(hit => hit === "GET /models").length, 0);
     assert.equal(ollama.hits.every(hit => hit === "GET /v1/models"), true, ollama.hits.join(", "));
   } finally { await close(ollama); }
@@ -264,4 +264,22 @@ test("--review-endpoint accepts an OpenAI-compatible address without /v1 but sti
   assert.equal(scheme !== "help" && scheme.reviewEndpoint, "http://localhost:1234/v1/");
   assert.throws(() => parseArguments([...base, "--review-endpoint", "https://api.openai.com"]), /must be on this machine/);
   assert.throws(() => parseArguments([...base, "--review-endpoint", "http://192.168.1.20:11434"]), /HTTPS or a loopback|must be on this machine/);
+});
+
+test("an ollama model with no saved connection goes to this machine's Ollama, never to a hosted provider", async () => {
+  const { generateText } = await import("../server/text-model");
+  const { isLocalModel } = await import("../server/model-timeout");
+  const { defaults } = await import("../server/store");
+  const urls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    urls.push(String(input instanceof Request ? input.url : input));
+    return new Response(JSON.stringify({ message: { content: "OK" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const settings = { ...defaults(), model: "ollama_chat/qwen2.5-coder:7b", codingConnection: undefined, codingBaseUrl: "", timeoutSeconds: 60 };
+    assert.equal(isLocalModel(settings), true);
+    assert.equal(await generateText(settings, "hi"), "OK");
+    assert.deepEqual(urls, ["http://127.0.0.1:11434/api/chat"]);
+  } finally { globalThis.fetch = original; }
 });

@@ -4,10 +4,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { redact } from "./process";
 import { verifyVerdict } from "./verification";
+import { weakCheckReason } from "./check-strength";
 import { endpointHost } from "./model-endpoint";
 import type { CheckResult, IntegrityFlag, Run, ReviewerRecord, VerifyVerdict } from "./types";
 
-export type EvidenceCheck = { index: number; command: string; args: string[]; exitCode: number | null; error: string | null; completedAt: string; outputSha256: string; logFile: string };
+export type EvidenceCheck = { index: number; command: string; args: string[]; exitCode: number | null; error: string | null; completedAt: string; outputSha256: string; logFile: string;
+  /** Added without a schema bump. Why this check cannot fail on a bug (for example `git status`), or null when it may be a real test. */
+  provesNothing?: string | null };
 export type Evidence = {
   schemaVersion: 1;
   tool: { name: string; version: string };
@@ -41,6 +44,7 @@ export function buildEvidence(run: Run, options: { createdAt: string; tool: { na
   const checks = (results: CheckResult[], prefix: string): EvidenceCheck[] => results.map((check, index) => ({
     index: index + 1, command: check.command.command, args: check.command.args, exitCode: check.code, error: check.error ?? null,
     completedAt: check.at, outputSha256: sha256(check.output), logFile: `${prefix}-check-${index + 1}.log`,
+    provesNothing: weakCheckReason(check.command) ?? null,
   }));
   const verify = run.verify;
   return {
@@ -90,7 +94,7 @@ export function renderEvidenceMarkdown(evidence: Evidence): string {
     ...(rows ? ["| # | Command | Baseline | Candidate |", "| --- | --- | --- | --- |",
       ...Array.from({ length: rows }, (_, i) => {
         const shown = evidence.candidate.checks[i] ?? evidence.baseline.checks[i];
-        return `| ${i + 1} | ${cell(code([shown.command, ...shown.args].join(" ")))} | ${outcome(evidence.baseline.checks[i])} | ${outcome(evidence.candidate.checks[i])} |`;
+        return `| ${i + 1} | ${cell(code([shown.command, ...shown.args].join(" ")))}${shown.provesNothing ? " (proves nothing: cannot fail on a bug)" : ""} | ${outcome(evidence.baseline.checks[i])} | ${outcome(evidence.candidate.checks[i])} |`;
       })] : ["No checks were recorded."]), "",
     "### Review", "",
     evidence.review.error ? `Review did not complete: ${oneLine(evidence.review.error, 600)}`

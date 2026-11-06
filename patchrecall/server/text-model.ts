@@ -36,7 +36,10 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
       return text;
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
-  const provider = connection?.provider || (settings.model.startsWith("gemini/") ? "gemini" : "openai");
+  // With no saved connection the model name decides. An `ollama…` model must never fall through to api.openai.com: that would send
+  // the prompt, which can hold repository source, to a hosted provider the user did not choose.
+  const provider = connection?.provider || (/^ollama(?:_chat)?\//.test(settings.model) ? "ollama"
+    : /^(gemini|anthropic|openrouter)\//.exec(settings.model)?.[1] || "openai");
   const model = settings.model.replace(/^(?:gemini|openai|anthropic|openrouter|ollama_chat|ollama)\//, "");
   if (!model) throw new Error("Choose a coding model before generating project intelligence.");
   const maxTokens = options?.maxTokens ?? 4096;
