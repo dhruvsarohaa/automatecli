@@ -34,9 +34,12 @@ Use Node.js 24 or newer. From this directory:
 
 ```powershell
 rtk npm ci
+rtk npm run doctor
 rtk npm run setup:engines
 rtk npm run dev
 ```
+
+`npm run doctor` checks Node, Git, dependencies, the build, the data directory, the port, Python and Aider, the saved model and reviewer, credentials (presence only), Docker and WSL, and gives a one-line fix for anything that is not a pass. The root README has the full first-run steps. Each engine shows a support level in Engines: Core, Supported or Experimental.
 
 Open http://127.0.0.1:3000/. RTK is the local command wrapper used on this machine; the application itself requires Node.js/npm, not RTK. For production, build with `npm run build` and start with `npm start`.
 
