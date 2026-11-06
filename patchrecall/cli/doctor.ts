@@ -11,7 +11,9 @@ import { effectiveCodingConnection } from "../server/context-policy";
 import { findExecutable, redact } from "../server/process";
 import { modelEndpoint } from "../server/model-endpoint";
 import { savedState } from "./automatecli";
-import type { Settings } from "../server/types";
+import { codingModelIsLocal, isLoopbackUrl, probeCodingModel, type ModelProbe } from "../server/model-probe";
+import { ModelReviewEngine } from "../server/engines/model-review";
+import type { Project, Settings } from "../server/types";
 
 export type DoctorStatus = "pass" | "warn" | "fail";
 export type DoctorCheck = { id: string; name: string; status: DoctorStatus; detail: string; fix?: string };
@@ -37,6 +39,10 @@ export type Probes = {
   credentialPresent(name: CredentialName): boolean;
   /** Where the engine installer records the commands it set up, as parsed JSON, or undefined. */
   installedCommands(): { aider?: { command?: string } } | undefined;
+  /** Only with --live: send one tiny request to a model that runs on this machine, the way a run would. */
+  live?: boolean;
+  probeCodingModel?(settings: Settings): Promise<ModelProbe>;
+  probeReviewer?(settings: Settings): Promise<{ ok: boolean; detail: string }>;
 };
 
 const PROBE_TIMEOUT_MS = 3_000;
@@ -86,6 +92,11 @@ export function defaultProbes(overrides: Partial<Probes> = {}): Probes {
     },
     credentialPresent: name => Boolean(credentialValue(name)),
     installedCommands: () => { try { return JSON.parse(readFileSync(path.join(packageRoot, ".engines", "commands.json"), "utf8")); } catch { return undefined; } },
+    probeCodingModel: settings => probeCodingModel(settings),
+    probeReviewer: async settings => {
+      const item = await new ModelReviewEngine().checkReadiness({} as Project, settings, undefined, { probeModel: true });
+      return { ok: item.status === "ready", detail: item.detail };
+    },
     ...overrides,
   };
 }
@@ -110,6 +121,16 @@ function codingProvider(settings: Settings): { provider: string; needsKey: Crede
 }
 
 const codingConfigured = (settings: Settings) => Boolean(settings.model.trim()) || effectiveCodingConnection(settings)?.mode === "account";
+
+async function liveCoding(settings: Settings, probe: NonNullable<Probes["probeCodingModel"]>): Promise<DoctorCheck> {
+  const result = await probe(settings);
+  return result.ok ? check("coding", "Coding model", result.slow ? "warn" : "pass", result.detail, result.slow ? "Raise the run time limit under Advanced settings in Engines, or use a smaller model." : undefined)
+    : check("coding", "Coding model", result.kind === "timeout" || result.kind === "unreachable" ? "warn" : "fail", result.detail, "Fix the model or endpoint in Engines, then run npm run doctor -- --live again.");
+}
+async function liveReviewer(settings: Settings, probe: NonNullable<Probes["probeReviewer"]>): Promise<DoctorCheck> {
+  const result = await probe(settings);
+  return check("reviewer", "Reviewer", result.ok ? "pass" : "fail", result.detail, result.ok ? undefined : "Fix the review model or endpoint in Engines, then run npm run doctor -- --live again.");
+}
 
 export async function runChecks(probes: Probes): Promise<DoctorCheck[]> {
   // Slow probes run together so the whole report stays well under the five second budget.
@@ -182,7 +203,8 @@ export async function runChecks(probes: Probes): Promise<DoctorCheck[]> {
       ? check("coding", "Coding model", "warn", settings ? "No coding model or account CLI is configured." : "No saved settings yet.", "Run npm run dev, open Engines, and choose a model or sign in with an account CLI. npm run verify does not need one.")
       : connection?.mode === "account"
         ? check("coding", "Coding model", probes.findExecutable(connection.executable?.command || (connection.tool === "antigravity" ? "agy" : connection.tool ?? "codex")) || connection.executable ? "pass" : "warn", `Account CLI ${connection.tool ?? "codex"} is configured.`, "Install it and sign in once in your terminal, then check the connection in Engines.")
-        : check("coding", "Coding model", "pass", `${settings.model} is configured.`));
+        : connection?.mode === "local" && probes.live && probes.probeCodingModel ? await liveCoding(settings, probes.probeCodingModel)
+          : check("coding", "Coding model", "pass", `${settings.model} is configured.${codingModelIsLocal(settings) ? " It was not asked anything; run npm run doctor -- --live to send it a test request." : ""}`));
 
     const review = settings?.engineRegistry?.review || "greptile";
     let reviewer: DoctorCheck;
@@ -191,7 +213,9 @@ export async function runChecks(probes: Probes): Promise<DoctorCheck[]> {
     else if (review === "local-model" || review === "automatecli-reviewer") {
       let endpoint = "";
       try { endpoint = modelEndpoint(settings.modelReview?.baseUrl || "").host; } catch { /* reported below */ }
-      reviewer = settings.modelReview?.model?.trim() && endpoint ? check("reviewer", "Reviewer", "pass", `${settings.modelReview.model} at ${endpoint}.`)
+      const loopback = isLoopbackUrl(settings.modelReview?.baseUrl);
+      reviewer = settings.modelReview?.model?.trim() && endpoint && probes.live && loopback && probes.probeReviewer ? await liveReviewer(settings, probes.probeReviewer)
+        : settings.modelReview?.model?.trim() && endpoint ? check("reviewer", "Reviewer", "pass", `${settings.modelReview.model} at ${endpoint}.${loopback ? " It was not asked anything; run npm run doctor -- --live to send it a test request." : ""}`)
         : check("reviewer", "Reviewer", "warn", "A model reviewer is selected but its model or endpoint is not set.", "Set the review model and endpoint in Engines, or pass --reviewer local --review-model <name> to npm run verify.");
     } else if (review === "greptile") {
       const ready = probes.credentialPresent("GREPTILE_API_KEY") || Boolean(settings.greptile.command && (path.isAbsolute(settings.greptile.command) ? probes.exists(settings.greptile.command) : probes.findExecutable(settings.greptile.command)));
@@ -241,11 +265,12 @@ export function formatReport(report: DoctorReport): string {
   return lines.join("\n");
 }
 
-export const USAGE = `Usage: npm run doctor [-- --json]
+export const USAGE = `Usage: npm run doctor [-- --live] [-- --json]
 
 Checks this machine for a first verified patch: Node, Git, dependencies, build, data directory, port, Python and Aider, the coding model,
-the reviewer, credentials (presence only), Docker and WSL. Offline, read-only and fast.
+the reviewer, credentials (presence only), Docker and WSL. Offline, read-only and fast unless you pass --live.
 
+  --live    Also send one tiny request to a coding or review model that runs on this machine (nothing hosted is ever called).
   --json    Print the report as JSON. Never contains a credential value.
   --help    Show this text.
 
@@ -255,10 +280,10 @@ export async function main(argv: string[], deps: { probes?: Probes; stdout?: (te
   const out = deps.stdout ?? ((text: string) => { process.stdout.write(text); });
   const err = deps.stderr ?? ((text: string) => { process.stderr.write(text); });
   if (argv.includes("--help") || argv.includes("-h")) { out(USAGE + "\n"); return 0; }
-  const unknown = argv.filter(arg => arg !== "--json");
+  const unknown = argv.filter(arg => arg !== "--json" && arg !== "--live");
   if (unknown.length) { err(`Unknown option "${unknown[0]}".\n\n${USAGE}\n`); return 2; }
   try {
-    const report = await runDoctor(deps.probes);
+    const report = await runDoctor(deps.probes ?? defaultProbes({ live: argv.includes("--live") }));
     out(argv.includes("--json") ? JSON.stringify(report, null, 2) + "\n" : formatReport(report));
     return report.ok ? 0 : 1;
   } catch (error) {

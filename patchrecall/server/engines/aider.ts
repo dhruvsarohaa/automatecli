@@ -7,13 +7,13 @@ import { memoryContext } from "../memory";
 import { baselineContext } from "../diagnostics";
 import { dataRoot } from "../store";
 import type { Project, Run, Settings } from "../types";
-import type { RepairEngine, RepairOptions, RepairResult } from "./types";
-import { localModels } from "../connections";
+import type { EngineReadiness, RepairEngine, RepairOptions, RepairResult } from "./types";
+import { codingModelIsLocal, probeCodingModel } from "../model-probe";
 import { questionAnswer, repositoryQuestionContext } from "./question";
 
 export class AiderRepairEngine implements RepairEngine {
   readonly id = "aider";
-  readonly name = "Autonomous Repair Subsystem (HF/Open-Weights Engine)";
+  readonly name = "Aider";
 
   async repair(run: Run, project: Project, options: RepairOptions = {}): Promise<RepairResult> {
     const folder = options.artifactsFolder || path.join(dataRoot, "runs", run.id);
@@ -96,13 +96,8 @@ export class AiderRepairEngine implements RepairEngine {
     };
   }
 
-  async checkReadiness(settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean } = {}): Promise<{ ready: boolean; detail: string }> {
+  async checkReadiness(settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean } = {}): Promise<EngineReadiness> {
     if (!settings.model.trim()) return { ready: false, detail: "Choose a coding model in Engines." };
-    if (settings.codingConnection?.mode === "local") {
-      const models = await localModels(settings.codingConnection, signal);
-      const model = settings.model.replace(/^(ollama_chat|ollama|openai)\//, "");
-      if (!models.includes(model)) return { ready: false, detail: "The selected model is not loaded on your local server. Load it or choose an available model in Engines." };
-    }
     const result = await execute({
       command: settings.aider.command || "aider",
       args: [...(settings.aider.args || []), "--version"],
@@ -112,8 +107,21 @@ export class AiderRepairEngine implements RepairEngine {
       inheritEnv: false,
       env: aiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl),
     });
-    if (result.code !== 0) return { ready: false, detail: result.output.trim().slice(-700) || "The coding executable did not report a version." };
-    if (!options.probeModel) return { ready: true, detail: `${result.output.trim().slice(-700)}. Coding model request access has not been checked through Aider/LiteLLM.` };
+    if (result.code !== 0) return { ready: false, detail: result.output.trim().slice(-700) || "The coding executable did not report a version. Install it with npm run setup:engines." };
+    const version = /\d+\.\d+(?:\.\d+)?/.exec(result.output)?.[0];
+    const installed = `Aider${version ? ` ${version}` : ""} is installed`;
+
+    // A local model costs nothing to ask, so ask it the way a run does: the server must be reachable, the model installed, and one tiny request answered.
+    let local = "";
+    if (codingModelIsLocal(settings)) {
+      const probe = await probeCodingModel(settings, { signal });
+      if (!probe.ok) return { ready: false, detail: probe.detail };
+      local = probe.detail;
+      if (!options.probeModel) return { ready: true, verified: true, detail: `${installed}. ${local}` };
+    } else if (!options.probeModel) {
+      // A hosted model is not called from a status check: that would spend money unprompted. Say so instead of claiming it works.
+      return { ready: true, verified: false, detail: `${installed}. The model was not called, so a wrong key, model name or exhausted quota would only show up when a run starts. A run checks it first.` };
+    }
 
     // Use the configured Aider command and its own LiteLLM/model settings, rather
     // than assuming a direct provider REST request exercises the same route.
@@ -155,7 +163,7 @@ export class AiderRepairEngine implements RepairEngine {
       return {
         ready,
         detail: ready
-          ? `A live request through Aider/LiteLLM succeeded for ${settings.model}. Future availability and successful file edits are not guaranteed.`
+          ? `A live request through Aider/LiteLLM succeeded for ${settings.model}.${local ? ` ${local}` : ""} Future availability and successful file edits are not guaranteed.`
           : `Aider/LiteLLM did not return the expected coding-model response (exit ${probe.code}).${providerStatus ? ` Provider status: ${providerStatus}.` : ""} Check coding model access, credentials, and provider availability.`,
       };
     } finally {

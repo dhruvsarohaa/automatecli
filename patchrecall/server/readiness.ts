@@ -2,7 +2,7 @@ import { execute, git, redact } from "./process";
 import { findExecutable } from "./projects";
 import { greptileAccountReady } from "./review";
 import type { MemoryEngine } from "./memory";
-import { AiderRepairEngine, GraphitiMemoryEngine, getDefaultRegistry } from "./engines";
+import { GraphitiMemoryEngine, getDefaultRegistry } from "./engines";
 import { credentialValue, localCredential } from "./credentials";
 import type { Project, ReadinessItem, ReadinessReport, Settings } from "./types";
 import { LocalMemory } from "./local-memory";
@@ -222,13 +222,11 @@ export async function checkReadiness(project: Project, settings: Settings, memor
     safe("aider", "Coding engine", async () => {
       const engine = options.repairEngine || getDefaultRegistry().getRepair(settings.engineRegistry?.repair);
       if (engine.checkReadiness) {
-        const res = engine instanceof AiderRepairEngine
-          ? await engine.checkReadiness(settings, options.signal, { probeModel: Boolean(options.probeModel) })
-          : await engine.checkReadiness(settings, options.signal);
+        const res = await engine.checkReadiness(settings, options.signal, { probeModel: Boolean(options.probeModel) });
         return {
           id: "aider",
           name: "Coding engine",
-          status: !res.ready ? "action_required" : engine instanceof AiderRepairEngine && !options.probeModel ? "warning" : "ready",
+          status: !res.ready ? "action_required" : res.verified === false ? "warning" : "ready",
           detail: res.detail,
           action: res.ready ? undefined : "Configure engines",
         };

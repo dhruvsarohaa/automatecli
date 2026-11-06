@@ -64,7 +64,7 @@ export class AccountCliRepairEngine implements RepairEngine {
     try {
       const result = await execute({ command: configured.command, args: [...configured.args, ...args] }, { signal, timeoutMs: 20_000, inheritEnv: false, env: accountEnvironment() });
       const ready = result.code === 0 && Boolean(result.output.trim()) && !/not logged in|not authenticated|unauthenticated|login required/i.test(result.output);
-      return { ready, detail: ready ? tool === "antigravity" ? "Antigravity CLI is installed. Its cached Google sign-in is checked when a task starts; sign in once in an interactive agy session." : `${tool === "codex" ? "Codex CLI" : "Claude Code"} has a local authenticated session. Model access and account limits are checked when a task starts.` : `Sign in to ${tool === "antigravity" ? "Antigravity using agy" : tool === "codex" ? "Codex CLI using codex login" : "Claude Code using claude auth login"} in your terminal, then check again.` };
+      return { ready, ...(ready && tool === "antigravity" ? { verified: false } : {}), detail: ready ? tool === "antigravity" ? "Antigravity CLI is installed. Its cached Google sign-in is checked when a task starts; sign in once in an interactive agy session." : `${tool === "codex" ? "Codex CLI" : "Claude Code"} has a local authenticated session. Model access and account limits are checked when a task starts.` : `Sign in to ${tool === "antigravity" ? "Antigravity using agy" : tool === "codex" ? "Codex CLI using codex login" : "Claude Code using claude auth login"} in your terminal, then check again.` };
     } catch {
       return { ready: false, detail: `The ${tool === "antigravity" ? "agy" : tool} executable could not be reached. Install the CLI or set its executable in Advanced settings.` };
     }

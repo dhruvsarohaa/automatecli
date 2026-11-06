@@ -11,7 +11,7 @@ import { HttpStatusError, modelRetryPolicy, parseRetryAfter, withRetry, type Ret
 import { BUILTIN_FETCH_LIMIT_MS, longFetch } from "./long-fetch";
 import { ModelTimeoutError, explainModelFailure, isLocalModel, modelDeadline, modelTimeout, settingTimeoutMs } from "./model-timeout";
 
-export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { /** A hosted-model limit for this call. A local model always gets the run-wide "Timeout (seconds)" setting instead. */ timeoutMs?: number; /** What the call is for, in words for the user ("Planning", "Review"). Named when the call times out. */ step?: string; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
+export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { /** A hosted-model limit for this call. A local model always gets the run-wide "Timeout (seconds)" setting instead. */ timeoutMs?: number; /** What the call is for, in words for the user ("Planning", "Review"). Named when the call times out. */ step?: string; /** A hard limit that applies to local models too, for checks that must not wait a whole run limit (readiness probes). */ capMs?: number; /** Cap on the reply length. Defaults to 4096; readiness probes ask for a handful. */ maxTokens?: number; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
 export const generateText: TextGenerator = async (settings, prompt, signal, options) => {
   const connection = effectiveCodingConnection(settings);
   if (connection?.mode === "account") {
@@ -39,6 +39,7 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
   const provider = connection?.provider || (settings.model.startsWith("gemini/") ? "gemini" : "openai");
   const model = settings.model.replace(/^(?:gemini|openai|anthropic|openrouter|ollama_chat|ollama)\//, "");
   if (!model) throw new Error("Choose a coding model before generating project intelligence.");
+  const maxTokens = options?.maxTokens ?? 4096;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   let url: string, body: unknown;
   if (provider === "gemini") {
@@ -46,24 +47,25 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
     if (!key) throw new Error("A Gemini key is required for the selected model.");
     headers["x-goog-api-key"] = key;
     url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 4096 } };
+    body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens } };
   } else if (provider === "anthropic") {
     const key = credentialValue("ANTHROPIC_API_KEY"); if (!key) throw new Error("An Anthropic key is required.");
     headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01";
-    url = "https://api.anthropic.com/v1/messages"; body = { model, max_tokens: 4096, messages: [{ role: "user", content: prompt }] };
+    url = "https://api.anthropic.com/v1/messages"; body = { model, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] };
   } else if (provider === "ollama") {
     url = ollamaBase(connection?.baseUrl || "http://127.0.0.1:11434") + "/api/chat";
-    body = { model, stream: false, messages: [{ role: "user", content: prompt }], options: { num_predict: 4096 } };
+    body = { model, stream: false, messages: [{ role: "user", content: prompt }], options: { num_predict: maxTokens } };
   } else {
     const base = connection?.baseUrl || (provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1");
     const key = connection?.mode === "local" ? undefined : credentialValue(provider === "openrouter" ? "OPENROUTER_API_KEY" : "OPENAI_API_KEY");
     if (key) headers.Authorization = `Bearer ${key}`;
     if (!key && connection?.mode !== "local") throw new Error("A key is required for the selected provider.");
     url = openaiBase(base) + "/chat/completions";
-    body = { model: provider === "openrouter" ? settings.model.replace(/^openrouter\//, "") : model, messages: [{ role: "user", content: prompt }], max_tokens: 4096 };
+    body = { model: provider === "openrouter" ? settings.model.replace(/^openrouter\//, "") : model, messages: [{ role: "user", content: prompt }], max_tokens: maxTokens };
   }
   // A model on this machine gets the whole run-wide limit (a 7B model can need minutes for a long prompt); a hosted one the short per-call default.
-  const limit = modelTimeout(settings, options?.timeoutMs, isLocalModel(settings));
+  const chosen = modelTimeout(settings, options?.timeoutMs, isLocalModel(settings));
+  const limit = options?.capMs && options.capMs < chosen.ms ? { ...chosen, ms: options.capMs, fromSetting: false } : chosen;
   const deadline = modelDeadline(limit.ms, signal);
   // The model call only reads and answers, so repeating it after a transient failure has no side effect. The limit above caps all attempts together.
   let data: any;

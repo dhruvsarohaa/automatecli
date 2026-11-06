@@ -56,6 +56,8 @@ function CredentialInput({ name, label, credentials, onSaved, onError }: { name:
 
 /** The health check reports one row per role, keyed by the role's historical engine id; name the role, not the id. */
 const CHECK_LABELS: Record<string, string> = { git: "Git", aider: "Coding", greptile: "Review", graphiti: "Memory" };
+/** "Ready" means the essential thing was tried and worked. "Not checked" means the tool is there but nothing was asked of the model. */
+const CHECK_STATES: Record<EngineStatus["state"], string> = { ready: "Ready", not_checked: "Not checked", not_ready: "Not ready" };
 
 export function EngineSettings({ settings, engines, checking, onCheck, onSave, onError, onRun }: Props) {
   const [form, setForm] = useState<Settings>({ ...settings, codingConnection: inferConnection(settings) });
@@ -133,8 +135,8 @@ export function EngineSettings({ settings, engines, checking, onCheck, onSave, o
     <div className="engine-check-results" aria-live="polite">
       {engines.length > 0 && <section className="engine-status-list" aria-label="Engine check results">
         {engines.map(engine => <div className="engine-status-row" key={engine.id}>
-          <span className="engine-symbol">{engine.ready ? <CheckCircle size={18} weight="regular" /> : <WarningCircle size={18} weight="regular" />}</span>
-          <div><strong>{CHECK_LABELS[engine.id] || engine.name}</strong><span>{engine.ready ? "Ready" : "Not ready"}</span></div>
+          <span className="engine-symbol">{engine.state === "ready" ? <CheckCircle size={18} weight="regular" /> : <WarningCircle size={18} weight="regular" />}</span>
+          <div><strong>{CHECK_LABELS[engine.id] || engine.name}</strong><span>{CHECK_STATES[engine.state]} · {engine.name}</span></div>
           <p>{engine.detail}</p>
         </div>)}
       </section>}

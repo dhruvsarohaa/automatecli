@@ -1,12 +1,26 @@
 import { z } from "zod";
 import { generateText, jsonResponse, type TextGenerator } from "../text-model";
 import type { ReviewEngine } from "./types";
+import type { Project, ReadinessItem, Settings } from "../types";
+import { providerlessModelName, codingModelIsLocal, probeCodingModel } from "../model-probe";
 import { allowedContextFile, assertModelAccess } from "../context-policy";
 const findings = z.array(z.object({ file: z.string(), line: z.number().int().positive().optional(), severity: z.string().max(50), body: z.string().min(1).max(6000) })).max(40);
 export class ContextReviewEngine implements ReviewEngine {
   readonly id = "context-review";
   readonly name = "Review with the selected context policy";
   constructor(private generate: TextGenerator = generateText) {}
+  /** This reviewer asks the coding model, so it is ready exactly when the coding model answers. Only a local model is asked here: that costs nothing. */
+  async checkReadiness(_project: Project, settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean; probeLocal?: boolean } = {}): Promise<ReadinessItem> {
+    const model = providerlessModelName(settings.model.trim());
+    const name = model ? `Review by ${model}` : this.name;
+    if (!model) return { id: "greptile", name, status: "action_required", detail: "Choose a coding model in Engines; this reviewer uses it.", action: "Configure engines" };
+    // A hosted coding model is never asked from here: that would cost money, and the coding check already covers the same model.
+    if (!(codingModelIsLocal(settings) && (options.probeModel || options.probeLocal))) return { id: "greptile", name, status: "warning", detail: `Review uses the coding model (${model}). It was not asked anything here, so whether it answers a review is not known until a run needs it.`, action: "Check readiness" };
+    const probe = await probeCodingModel(settings, { signal, generate: this.generate });
+    return probe.ok
+      ? { id: "greptile", name, status: "ready", detail: `Review uses the coding model. ${probe.detail}` }
+      : { id: "greptile", name, status: "action_required", detail: probe.detail, action: "Configure engines" };
+  }
   async review(run: Parameters<ReviewEngine["review"]>[0], project: Parameters<ReviewEngine["review"]>[1], options: Parameters<ReviewEngine["review"]>[2] = {}) {
     assertModelAccess(project, run.settings);
     if (run.changedFiles.some(file => !allowedContextFile(project, file))) throw new Error("Candidate changed a file outside the allowed context paths. Review is blocked.");
