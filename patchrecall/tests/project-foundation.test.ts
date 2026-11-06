@@ -19,7 +19,8 @@ async function fixture(t: TestContext, committed = true) {
   const cleanup: (() => Promise<void>)[] = [];
   t.after(async () => {
     for (const action of cleanup) await action();
-    assert.equal(path.dirname(directory), path.resolve(tmpdir()));
+    // Real paths on both sides: Windows may name temp by its 8.3 short form.
+    assert.equal(path.dirname(directory), await realpath(tmpdir()));
     assert.ok(path.basename(directory).startsWith("automatecli-foundation-"));
     await rm(directory, { recursive: true, force: true });
   });

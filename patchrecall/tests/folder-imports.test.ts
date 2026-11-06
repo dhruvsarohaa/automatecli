@@ -15,7 +15,8 @@ import type { Project, Run } from "../server/types";
 
 async function fixture(t: TestContext, empty = false) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), "automatecli-folder-")));
-  t.after(async () => { assert.equal(path.dirname(directory), path.resolve(tmpdir())); assert.ok(path.basename(directory).startsWith("automatecli-folder-")); await rm(directory, { recursive: true, force: true }); });
+  // Guard before deleting: the folder must sit directly in the temp folder. Both sides are real paths, since Windows may name temp by its 8.3 short form.
+  t.after(async () => { assert.equal(path.dirname(directory), await realpath(tmpdir())); assert.ok(path.basename(directory).startsWith("automatecli-folder-")); await rm(directory, { recursive: true, force: true }); });
   const source = path.join(directory, "Uncommitted Project With Spaces"); await mkdir(source);
   if (!empty) {
     await writeFile(path.join(source, "sum.mjs"), "export const sum=(a,b)=>a-b;\n");
