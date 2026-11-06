@@ -184,13 +184,15 @@ export async function runChecks(probes: Probes): Promise<DoctorCheck[]> {
   // Python and Aider
   const commands = probes.installedCommands();
   const aiderCommand = commands?.aider?.command || effective.aider.command;
-  const aiderInstalled = (path.isAbsolute(aiderCommand) && probes.exists(aiderCommand)) || (!path.isAbsolute(aiderCommand) && Boolean(probes.findExecutable(aiderCommand)));
+  // Judge paths by the platform the probes describe, not the one running this code, so a Windows path is absolute on Windows.
+  const absolute = (file: string) => (probes.platform === "win32" ? path.win32 : path.posix).isAbsolute(file);
+  const aiderInstalled = (absolute(aiderCommand) && probes.exists(aiderCommand)) || (!absolute(aiderCommand) && Boolean(probes.findExecutable(aiderCommand)));
   const pythonVersion = /Python (\d+\.\d+)/.exec(python.output)?.[1];
   checks.push(uv.ok || aiderInstalled
     ? check("python", "Python", "pass", aiderInstalled && !uv.ok ? "Aider already has its own Python." : `uv ${uv.output.trim().replace(/^uv /, "").split(" ")[0]} provisions Python 3.12 for Aider${pythonVersion ? `; system Python ${pythonVersion} found` : ""}.`)
     : check("python", "Python", "warn", `uv was not found${pythonVersion ? ` (system Python ${pythonVersion} is not used by the installer)` : ", and no Python was found either"}.`, "Install uv (https://docs.astral.sh/uv/); npm run setup:engines uses it to provision Python 3.12."));
   const usesAider = !(effective.engineRegistry?.repair === "account-cli" || effective.codingConnection?.mode === "account" || effective.engineRegistry?.repair === "automatecli-fixer");
-  checks.push(aiderInstalled ? check("aider", "Aider", "pass", `Found ${path.isAbsolute(aiderCommand) ? "the installed copy in .engines" : aiderCommand}.`)
+  checks.push(aiderInstalled ? check("aider", "Aider", "pass", `Found ${absolute(aiderCommand) ? "the installed copy in .engines" : aiderCommand}.`)
     : check("aider", "Aider", usesAider && settings && codingConfigured(settings) ? "fail" : "warn", "Aider is not installed.", usesAider ? "In the patchrecall folder, run: npm run setup:engines" : "Only needed for the Aider engine. To use it: npm run setup:engines"));
 
   // Saved settings: coding model, reviewer, credentials
@@ -218,7 +220,7 @@ export async function runChecks(probes: Probes): Promise<DoctorCheck[]> {
         : settings.modelReview?.model?.trim() && endpoint ? check("reviewer", "Reviewer", "pass", `${settings.modelReview.model} at ${endpoint}.${loopback ? " It was not asked anything; run npm run doctor -- --live to send it a test request." : ""}`)
         : check("reviewer", "Reviewer", "warn", "A model reviewer is selected but its model or endpoint is not set.", "Set the review model and endpoint in Engines, or pass --reviewer local --review-model <name> to npm run verify.");
     } else if (review === "greptile") {
-      const ready = probes.credentialPresent("GREPTILE_API_KEY") || Boolean(settings.greptile.command && (path.isAbsolute(settings.greptile.command) ? probes.exists(settings.greptile.command) : probes.findExecutable(settings.greptile.command)));
+      const ready = probes.credentialPresent("GREPTILE_API_KEY") || Boolean(settings.greptile.command && (absolute(settings.greptile.command) ? probes.exists(settings.greptile.command) : probes.findExecutable(settings.greptile.command)));
       reviewer = check("reviewer", "Reviewer", ready ? "pass" : "warn", ready ? "Greptile is selected and its CLI or key is present." : "Greptile is selected but its CLI or API key was not found.", "Run npm run setup:engines, or choose a model reviewer in Engines.");
     } else reviewer = check("reviewer", "Reviewer", "pass", `${review} is selected.`);
     checks.push(reviewer);
