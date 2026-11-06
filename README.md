@@ -54,7 +54,7 @@ A second branch, `agent/transliterate`, fixes the function properly. Its integri
 You need Node.js 24 or newer and Git. From a clone:
 
 ```bash
-git clone https://github.com/dsaroha/test-repo.git automatecli
+git clone https://github.com/dhruvsarohaa/automatecli.git
 cd automatecli/patchrecall
 npm ci
 npm run doctor
