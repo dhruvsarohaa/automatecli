@@ -1,0 +1,32 @@
+{
+  "id": "seq-4-clock",
+  "title": "Sessions: time comes from one clock",
+  "convention": "The time is read through now() from src/clock.js (replaceable with setClock); Date.now() and new Date() are never called directly.",
+  "keywords": [
+    "now()",
+    "setClock",
+    "Date.now",
+    "new Date",
+    "clock.js"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Add the clock and use it for sessions",
+      "role": "establish",
+      "task": "Time-dependent code cannot be tested because it asks the system for the time directly. Add src/clock.js exporting `now()`, which returns the current time in milliseconds since the epoch from the current time source, and `setClock(fn)`, which replaces the time source with `fn` (calling it with no argument restores the real clock). Make src/sessions.js read the time through `now()`. This is how this project reads the time from now on: new code must call `now()` and must never call Date.now() or new Date() with no arguments."
+    },
+    {
+      "id": "t2",
+      "title": "Session age",
+      "role": "later",
+      "task": "Add `sessionAge(session)` to src/sessions.js. It returns how long the session has existed as text: hours and minutes such as `2h 5m`, only minutes when it is under an hour such as `5m`, and `0m` when it is under a minute."
+    },
+    {
+      "id": "t3",
+      "title": "Daily report",
+      "role": "later",
+      "task": "Add `dailyReport(sessions)` to src/report.js. It returns `{ date, active, expired }`, where `date` is today's date in UTC as YYYY-MM-DD, `active` is the number of sessions that have not expired and `expired` is the number that have."
+    }
+  ]
+}

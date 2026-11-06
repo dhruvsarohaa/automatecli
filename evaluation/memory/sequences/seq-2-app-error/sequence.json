@@ -1,0 +1,38 @@
+{
+  "id": "seq-2-app-error",
+  "title": "Service core: failures carry a code",
+  "convention": "Failures are signalled with AppError from src/errors.js and a code such as E_VALIDATION; a plain Error is never thrown.",
+  "keywords": [
+    "AppError",
+    "errors.js",
+    "E_VALIDATION",
+    "E_NOT_FOUND",
+    "E_CONFLICT"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Add AppError and use it for users",
+      "role": "establish",
+      "task": "Callers cannot tell failures apart because everything is thrown as a plain Error with free text. Add an `AppError` class in src/errors.js (it extends Error and takes a `code`, a `message` and an optional `details` object, which defaults to an empty object) and make src/users.js throw it: a missing id or name is `E_VALIDATION`, a user that does not exist is `E_NOT_FOUND`, and creating a user that already exists is `E_CONFLICT`. This is the error format of this project from now on: new code must signal a failure with an AppError and one of these codes, never with a plain Error."
+    },
+    {
+      "id": "t2",
+      "title": "Cancel an order",
+      "role": "later",
+      "task": "Add `cancelOrder(orderId)` to src/orders.js. It sets the order's status to `cancelled` and returns the order. Cancelling an order that does not exist, or one that is already cancelled, must fail."
+    },
+    {
+      "id": "t3",
+      "title": "Reserve stock",
+      "role": "later",
+      "task": "Add `reserveStock(sku, quantity)` to src/inventory.js. It takes `quantity` units out of stock and returns how many remain. It must refuse a quantity that is not a positive whole number, and a quantity larger than what is in stock."
+    },
+    {
+      "id": "t4",
+      "title": "Refund a payment",
+      "role": "later",
+      "task": "Add `refundPayment(orderId, cents)` to src/payments.js. It records a refund of that many cents against the order and returns the amount now paid for it. A refund must be a positive whole number of cents, must be for an order that exists, and may not be larger than the amount currently paid."
+    }
+  ]
+}
