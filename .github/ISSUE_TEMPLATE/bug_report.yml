@@ -1,0 +1,88 @@
+name: Bug report
+description: Something does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Please do not report security vulnerabilities here. Read `patchrecall/SECURITY.md` and contact the maintainer privately.
+
+        Do not paste API keys, tokens or private source code. Redact them from logs and evidence files first.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - verify CLI (npm run verify)
+        - Verify branch in the workspace
+        - Workbench run (change code)
+        - Ask repository
+        - Connecting a project
+        - Engines, models or review settings
+        - Evaluation or SWE-bench tooling
+        - Landing page
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The exact command or clicks. For verify, include the flags you passed and your configured checks.
+      placeholder: |
+        1. npm run verify -- --repo ../my-project --head fix-branch
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or evidence
+      description: The error message, or the relevant part of `evidence.md`. Redact secrets.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: AutomateCLI version or commit
+      description: The `version` in `patchrecall/package.json`, or the commit SHA you are running.
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js and Git versions
+      placeholder: node 24.x, git 2.4x
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: execution
+    attributes:
+      label: How do your checks run?
+      options:
+        - On the host
+        - In Docker
+        - Not sure
+  - type: textarea
+    id: engines
+    attributes:
+      label: Engines and models, if relevant
+      description: Which coding engine, reviewer and model you used, and whether the endpoint is local or hosted. Never include keys.

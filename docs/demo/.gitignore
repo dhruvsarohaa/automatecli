@@ -1,0 +1,4 @@
+# `npm run demo:record` writes these. Commit demo.gif once it is the recording you want to show.
+*.webm
+.recording/
+evidence/
