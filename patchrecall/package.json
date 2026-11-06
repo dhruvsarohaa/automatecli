@@ -16,6 +16,7 @@
     "verify": "tsx cli/automatecli.ts verify",
     "eval": "tsx cli/eval.ts",
     "eval:fixtures": "tsx cli/eval-fixtures.ts",
+    "eval:memory": "tsx cli/eval-memory.ts",
     "swebench": "tsx cli/swebench.ts",
     "test": "tsx --test tests/*.test.ts",
     "setup:engines": "node scripts/setup-engines.mjs"

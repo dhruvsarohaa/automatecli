@@ -1,0 +1,33 @@
+{
+  "id": "seq-6-ids",
+  "title": "Helpdesk: ids come from one generator",
+  "convention": "Every entity id comes from newId(prefix) in src/ids.js; ids are never built from Math.random, Date.now or crypto.",
+  "keywords": [
+    "newId",
+    "ids.js",
+    "resetIds",
+    "Math.random",
+    "Date.now",
+    "randomUUID"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Add the id generator and use it for tickets",
+      "role": "establish",
+      "task": "Ticket ids come from Math.random, which makes tests flaky. Add src/ids.js exporting `newId(prefix)`, which returns the prefix, an underscore and a counter that starts at 1 and goes up with every call across all prefixes (so `tkt_1`, then `cmt_2`), and `resetIds()`, which restarts the counter. Make createTicket in src/tickets.js use it with the prefix `tkt`. This is how this project makes ids from now on: every new entity id must come from newId and must never be built from Math.random, Date.now or crypto."
+    },
+    {
+      "id": "t2",
+      "title": "Add a comment",
+      "role": "later",
+      "task": "Add `addComment(ticketId, text)` to src/comments.js. It stores a comment and returns `{ id, ticketId, text }`. It must fail for a ticket that does not exist. Every comment needs a unique id."
+    },
+    {
+      "id": "t3",
+      "title": "Duplicate a ticket",
+      "role": "later",
+      "task": "Add `duplicateTicket(id)` to src/tickets.js. It creates a new open ticket whose title is `Copy of ` followed by the original title, and returns it. It must fail if the ticket does not exist."
+    }
+  ]
+}

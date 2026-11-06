@@ -32,7 +32,7 @@ export async function runNodeTest(directory: string, args: readonly string[], ti
 }
 
 const TEXT_LIMIT = 2_000_000;
-async function* textFiles(directory: string): AsyncGenerator<string> {
+export async function* textFiles(directory: string): AsyncGenerator<string> {
   for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
     if (entry.name === ".git" || entry.name === "node_modules") continue;
     const full = path.join(directory, entry.name);

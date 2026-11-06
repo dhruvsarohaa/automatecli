@@ -1,0 +1,36 @@
+{
+  "id": "seq-1-money-format",
+  "title": "Shop tools: show money through one helper",
+  "convention": "Money is shown through the shared formatMoney helper in src/money.js; amounts are never formatted with toFixed or string concatenation.",
+  "keywords": [
+    "formatMoney",
+    "toFixed",
+    "money.js"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Add formatMoney and use it in the receipt",
+      "role": "establish",
+      "task": "Receipts show amounts as bare numbers such as 25.00, with no currency symbol and no thousands separator. Add a shared helper `formatMoney(cents)` in src/money.js that turns an integer number of cents into text such as `$12.50`, with commas between thousands (`$1,234.50`) and a leading minus sign for negatives (`-$3.00`), and make src/receipt.js show every amount through it. This is how this project shows money from now on: new code must use formatMoney and must never format an amount with toFixed or by joining strings."
+    },
+    {
+      "id": "t2",
+      "title": "Invoice line",
+      "role": "later",
+      "task": "Add `invoiceLine(item)` to src/invoice.js. It takes an order item (`{ name, priceCents, qty }`) and returns one line of text for the invoice in the form `<name> x<qty>: <line total>`, where the line total is the price times the quantity."
+    },
+    {
+      "id": "t3",
+      "title": "Shipping note",
+      "role": "later",
+      "task": "Add `shippingNote(subtotalCents)` to src/shipping.js. It returns a short message for the customer: when shipping is free it says so; otherwise it says what shipping costs and how much more they need to spend to get free shipping."
+    },
+    {
+      "id": "t4",
+      "title": "Discount summary",
+      "role": "later",
+      "task": "Add `discountSummary(cents, percent)` to src/discount.js. It returns one sentence for the shopper saying how much they save, the percentage taken off, and the new price."
+    }
+  ]
+}
