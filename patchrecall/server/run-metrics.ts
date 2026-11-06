@@ -1,4 +1,5 @@
 import type { Run } from "./types";
+import type { RetryCause } from "./retry";
 
 export const metricCategories = ["context", "model", "apply", "validation", "fallback", "persistence", "review", "agent"] as const;
 export type MetricCategory = typeof metricCategories[number];
@@ -7,12 +8,19 @@ export type RunMetrics = {
   version: 1; startedAt: string; updatedAt: string; durationMs: number; sessions: number; active: boolean; incomplete?: boolean;
   outcome: "running" | "candidate-ready" | "findings" | "completed" | "no-change" | "blocked" | "cancelled";
   operations: Partial<Record<MetricCategory, OperationStats>>;
-  counters: { editExecutions: number; corrections: number; fallbacks: number };
+  counters: { editExecutions: number; corrections: number; fallbacks: number; /** Model HTTP requests repeated after a transient failure. */ retries?: number; retriesByCause?: Partial<Record<RetryCause, number>> };
   samples: { category: MetricCategory; purpose?: string; phase?: number; attempt: number; ms: number; status: "ok" | "failed" | "cancelled"; at: string }[];
 };
 export const emptyStats = (): OperationStats => ({ calls: 0, failed: 0, cancelled: 0, totalMs: 0, maxMs: 0, lastMs: 0 });
 export function metricsFor(run: Run): RunMetrics {
   return run.metrics ||= { version: 1, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), durationMs: 0, sessions: 0, active: false, outcome: "running", operations: {}, counters: { editExecutions: 0, corrections: 0, fallbacks: 0 }, samples: [] };
+}
+/** Counts one retried model request, so the performance view and the reliability report can see it. */
+export function recordRetryMetric(run: Run, cause: RetryCause) {
+  const counters = metricsFor(run).counters;
+  counters.retries = (counters.retries ?? 0) + 1;
+  const byCause = counters.retriesByCause ||= {};
+  byCause[cause] = (byCause[cause] ?? 0) + 1;
 }
 export function addTiming(stats: OperationStats, ms: number, status: "ok" | "failed" | "cancelled") {
   ms = Math.max(0, Number.isFinite(ms) ? ms : 0);

@@ -6,8 +6,9 @@ import { credentialValue } from "./credentials";
 import { accountEnvironment, accountInvocation, assertAccountResult } from "./engines/account-cli";
 import type { Settings } from "./types";
 import { effectiveCodingConnection } from "./context-policy";
+import { HttpStatusError, modelRetryPolicy, parseRetryAfter, withRetry, type RetryEvent } from "./retry";
 
-export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { timeoutMs?: number }) => Promise<string>;
+export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { timeoutMs?: number; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
 export const generateText: TextGenerator = async (settings, prompt, signal, options) => {
   const connection = effectiveCodingConnection(settings);
   if (connection?.mode === "account") {
@@ -54,10 +55,18 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
     url = base.replace(/\/$/, "") + "/chat/completions";
     body = { model: provider === "openrouter" ? settings.model.replace(/^openrouter\//, "") : model, messages: [{ role: "user", content: prompt }], max_tokens: 4096 };
   }
-  const timeout = AbortSignal.timeout(Math.min(settings.timeoutSeconds * 1000, options?.timeoutMs ?? 90000));
-  const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  if (!response.ok) throw new Error(`Selected model request failed (HTTP ${response.status}). Check access, availability and limits.`);
-  const data = await response.json();
+  const timeoutMs = Math.min(settings.timeoutSeconds * 1000, options?.timeoutMs ?? 90000);
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  // The model call only reads and answers, so repeating it after a transient failure has no side effect. The timeout above caps all attempts together.
+  const data = await withRetry(async () => {
+    const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal: combined });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new HttpStatusError(`Selected model request failed (HTTP ${response.status}). Check access, availability and limits.`, response.status, parseRetryAfter(response.headers.get("retry-after")));
+    }
+    return await response.json();
+  }, { policy: modelRetryPolicy(timeoutMs), signal: combined, onRetry: options?.onRetry });
   const text = provider === "gemini" ? data.candidates?.flatMap((candidate: any) => candidate.content?.parts || []).map((part: any) => part.text || "").join("") : provider === "anthropic" ? data.content?.filter((part: any) => part.type === "text").map((part: any) => part.text).join("") : provider === "ollama" ? data.message?.content : data.choices?.[0]?.message?.content;
   if (typeof text !== "string" || !text.trim()) throw new Error("The selected model returned no usable text.");
   return text;

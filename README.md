@@ -96,10 +96,22 @@ npm run verify -- --repo ../my-project --head fix-branch --reviewer hosted
 - **Three ways to connect a project.** A GitHub HTTPS URL, a local Git repository, or a folder without Git, which is copied into a managed snapshot. Connecting only inspects source: it doesn't contact model providers, install dependencies or run scripts.
 - **Toolchain detection.** Suggests setup and check commands for Node (npm, pnpm, Yarn), Python and uv, Maven, Gradle, Cargo, Go, .NET and CMake. You can edit them in Repository settings.
 - **Host or container execution.** Checks run on the host in the worktree, or in Docker with dropped capabilities, no privilege escalation and CPU and memory limits.
-- **Coding engines.** Aider, supported signed-in account CLIs, or the built-in structured fixer. Models can be hosted or local, for example Ollama at `127.0.0.1:11434`.
-- **Review options.** Greptile hosted review, any OpenAI-compatible `/v1` model endpoint, the AutomateCLI reviewer, or an explicit skip. Review is required by default.
+- **Coding engines.** Aider (core), supported signed-in account CLIs, or the built-in structured fixer (experimental). Models can be hosted or local, for example Ollama at `127.0.0.1:11434`.
+- **Review options.** Any OpenAI-compatible `/v1` model endpoint (core), Greptile hosted review, the AutomateCLI reviewer, or an explicit skip. Review is required by default.
 - **Project memory as an audit trail.** Every important outcome is written to a fsynced journal under `.patchrecall/memory-journal/` and indexed locally in SQLite, with no model API needed. Recalling from it is experimental; see [Experimental](#experimental).
 - **Workspace views.** Project, Workbench, Memory, History, Performance and Engines, in light and dark themes.
+
+## Support levels
+
+Every engine has one of three levels. The level is declared once, in [`patchrecall/server/engines/support-levels.ts`](patchrecall/server/engines/support-levels.ts), and the engines API, the Engines screen and this table all read from it.
+
+| Level | What it means | What is at this level |
+| --- | --- | --- |
+| Core | The default path. Covered by the test suite and the target of the reliability run. | `verify`, Aider, one OpenAI-compatible reviewer (the model reviewer, `local-model`), and local memory |
+| Supported | Works through a tool you sign in to yourself. Tested against stand-ins; the tool and its limits are yours. | The signed-in account CLIs (Codex CLI, Claude Code, Antigravity) |
+| Experimental | Built and tested, but nothing yet shows it improves results, and it may change or be removed. | Graphiti and Neo4j graph memory, Greptile review, the AutomateCLI structured fixer and reviewer, and the [learning pipeline](#experimental) |
+
+An engine that has no declared level is shown as experimental. A test fails if a registered engine is missing from the table.
 
 ## Limits it enforces
 
@@ -120,7 +132,7 @@ npm run verify -- --repo ../my-project --head fix-branch --reviewer hosted
 These parts are built and exercised by the test suite, but nothing yet shows that they improve results. A measured evaluation is in progress; see [Evaluation](#evaluation).
 
 - **Memory recall.** The Recall step searches the local SQLite index using the task and the observed failures, and passes the matches to the coding engine as context. Optional Graphiti and Neo4j graph recall adds a graph lookup, and **Local only · no graph access** mode keeps every lookup on your machine. Recall has not yet been shown to improve results.
-- **Learning pipeline.** [`patchrecall/experimental/learning/`](patchrecall/experimental/learning) holds code for evidence capture, curation, LoRA training jobs and paired evaluation. No fine-tuned weights have been produced, and the workflow uses pretrained models. The workflow adds candidate training records to a local quarantine inbox by default, which you can turn off in **Engines → Learning capture**. Nothing is trained automatically.
+- **Learning pipeline.** [`patchrecall/experimental/learning/`](patchrecall/experimental/learning) holds code for evidence capture, curation, LoRA training jobs and paired evaluation. No fine-tuned weights have been produced, and the workflow uses pretrained models. The workflow adds candidate training records to a local quarantine inbox by default, which you can turn off in **Engines → Learning capture**. Nothing is trained automatically. It stays here, outside the main story, until trained weights beat the base model on the Phase 3 SWE-bench tasks.
 
 ## Quick start
 
@@ -133,20 +145,57 @@ These parts are built and exercised by the test suite, but nothing yet shows tha
 
 ### Install and run
 
-```bash
-git clone <repository-url>
-cd <repository-folder>/patchrecall
-npm ci
-npm run setup:engines
-cp .env.example .env.local
-npm run dev
-```
+The goal is a first verified patch in under 10 minutes from a clone. That is a goal, not a measurement: nobody has timed it yet, and the model download or sign-in is usually the slow part.
 
-`npm run setup:engines` installs pinned upstream engines into `patchrecall/.engines/`: Aider 0.86.2, Graphiti 0.31.1 and the Greptile CLI 3.6.2. It downloads packages but makes no model or review requests.
+1. Clone the repository and install its packages:
 
-On Windows PowerShell, use `Copy-Item .env.example .env.local` in place of `cp`.
+   ```bash
+   git clone <repository-url>
+   cd <repository-folder>/patchrecall
+   npm ci
+   ```
 
-Open **http://127.0.0.1:3000**. Use `127.0.0.1` rather than `localhost`: the API only accepts its exact origin, and page requests to `localhost` are redirected.
+2. Check this machine:
+
+   ```bash
+   npm run doctor
+   ```
+
+   It checks Node, Git and its identity, dependencies, the build, the data directory, port 3000, Python and uv, Aider, the saved coding model and reviewer, credentials (presence only, never the values), Docker and WSL. Each line is `pass`, `warn` or `fail` with a one-line fix. It is offline, read-only and takes a few seconds, and it exits 1 only when something fails. On a fresh clone expect warnings for the build, Aider and the model: the next steps set those up. Use `npm run doctor -- --json` for a machine-readable report.
+
+3. Install the pinned engines (Aider, Graphiti and the Greptile CLI) into `patchrecall/.engines/`:
+
+   ```bash
+   npm run setup:engines
+   ```
+
+   It downloads packages but makes no model or review requests. It needs `uv`, from the requirements above.
+
+4. Optional: copy the example environment file if you want to keep provider keys in a file rather than in the app. You can skip it and save keys in **Engines → Connections** instead.
+
+   ```bash
+   cp .env.example .env.local
+   ```
+
+   On Windows PowerShell, use `Copy-Item .env.example .env.local`.
+
+5. Start the app and configure a model:
+
+   ```bash
+   npm run dev
+   ```
+
+   Open **http://127.0.0.1:3000**. Use `127.0.0.1` rather than `localhost`: the API only accepts its exact origin, and page requests to `localhost` are redirected. In **Engines → Connections**, choose a coding model (or sign in to an account CLI) and a reviewer. A model on this machine, such as Ollama, needs no key.
+
+6. Run `npm run doctor` again. The warnings about the model, reviewer and Aider should be gone.
+
+7. Verify a first patch. In a second terminal, from `patchrecall/`, point `verify` at any Git repository and a branch that holds a change:
+
+   ```bash
+   npm run verify -- --repo ../my-project --head fix-branch --reviewer local --review-model <model-name>
+   ```
+
+   Leave out `--reviewer local --review-model` to use the reviewer you saved in the app. The verdict is Verified, Needs attention or Blocked, and `evidence.md` says why.
 
 For a production build:
 
@@ -259,7 +308,7 @@ npm run eval -- --pilot --fixtures fixture-01-off-by-one --repeats 1 # a pilot: 
 ## Status
 
 - **Engine connections:** each engine has been checked against its live service. Aider completed a model call, Greptile authenticated, and Graphiti passed a database read, extraction and embedding. See [ENGINE_STATUS.md](patchrecall/ENGINE_STATUS.md).
-- **Not yet established:** repeatable reliability of the full Aider → review → Graphiti chain.
+- **Not yet established:** repeatable reliability of the full coding → review → memory chain. `npm run reliability` measures it against a 95% target on a built-in fixture, but it has not been run yet, so the Reliability section of [ENGINE_STATUS.md](patchrecall/ENGINE_STATUS.md) is a placeholder. Model requests retry transient failures (429, 5xx, dropped connections) up to three attempts; Aider and account CLI edits are never retried.
 - **Provider availability** can change at any time.
 - **Memory recall and the learning pipeline:** experimental, as described above. Recall has not been shown to improve results, and no fine-tuned weights have been produced. The workflow uses pretrained models.
 - **Toolchain detection** is a suggestion, not proof of compatibility. Monorepos and custom builds may need commands set by hand.

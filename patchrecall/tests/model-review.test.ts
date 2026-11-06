@@ -227,3 +227,37 @@ test("endpoint validation and coding environment preserve local routing without 
   assert.equal(aiderEnvironment("openai/coder", "http://127.0.0.1:1234/v1").OPENAI_API_BASE, "http://127.0.0.1:1234/v1");
   assert.equal(aiderEnvironment("ollama_chat/coder").AUTOMATECLI_REVIEW_API_KEY, undefined);
 });
+
+test("the reviewer's model request is repeated after a 429 and a 503, each retry is reported, and the review still binds to the candidate", async t => {
+  const previous = process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS; process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS = "5";
+  t.after(() => { if (previous === undefined) delete process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS; else process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS = previous; });
+  const statuses = [429, 503]; const requests: Request[] = [];
+  const server = createServer(async (req, res) => {
+    let body = ""; for await (const chunk of req) body += chunk;
+    const request = { url: req.url || "", body: body ? JSON.parse(body) : undefined }; requests.push(request);
+    const next = statuses.shift();
+    if (next) { res.writeHead(next, next === 429 ? { "Retry-After": "0" } : {}); res.end("{}"); return; }
+    res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(successfulReply(request)));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  t.after(async () => { server.closeAllConnections(); server.close(); await once(server, "close"); });
+  const f = await candidate(t, `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`);
+  const retries: { status?: number; cause: string }[] = [];
+  const result = await new ModelReviewEngine().review(f.run, f.project, { artifactsFolder: f.folder, onRetry: event => { retries.push({ status: event.status, cause: event.cause }); } });
+  assert.equal(result.reviewedSha, f.run.candidateSha); assert.equal(result.evidence?.coverage, "complete");
+  assert.deepEqual(retries, [{ status: 429, cause: "rate_limit" }, { status: 503, cause: "server_error" }]);
+  assert.equal(requests.length, 3);
+});
+
+test("the reviewer does not repeat a 400 or 401, and the failure stays incomplete", async t => {
+  for (const code of [400, 401]) {
+    let hits = 0;
+    const server = createServer((_req, res) => { hits++; res.writeHead(code); res.end("{}"); });
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(async () => { server.closeAllConnections(); server.close(); await once(server, "close"); });
+    const f = await candidate(t, `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`);
+    const retries: unknown[] = [];
+    await assert.rejects(new ModelReviewEngine().review(f.run, f.project, { artifactsFolder: f.folder, onRetry: event => { retries.push(event); } }), new RegExp(`HTTP ${code}`));
+    assert.equal(hits, 1); assert.equal(retries.length, 0); assert.equal(f.run.reviewEvidence?.coverage, "incomplete");
+  }
+});

@@ -2,6 +2,8 @@
 
 > [!WARNING]
 > Experimental. No fine-tuned weights have been produced, and nothing here is part of the default workflow. The commands below are run by hand from `patchrecall/`.
+>
+> This pipeline stays experimental, outside the main story, until trained weights beat the base model on the Phase 3 SWE-bench tasks.
 
 Implemented foundation: two model roles, local evidence collection, curated dataset releases, independent LoRA training jobs, paired evaluation, explicit promotion and a budgeted provider gateway. **There are no newly trained weights yet.** This machine has 16 GB RAM and Intel integrated graphics; no CUDA worker or training packages were available. The supplied dry run correctly reports blocked prerequisites.
 

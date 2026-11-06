@@ -17,6 +17,8 @@
     "eval": "tsx cli/eval.ts",
     "eval:fixtures": "tsx cli/eval-fixtures.ts",
     "swebench": "tsx cli/swebench.ts",
+    "doctor": "tsx cli/doctor.ts",
+    "reliability": "tsx cli/reliability.ts",
     "test": "tsx --test tests/*.test.ts",
     "setup:engines": "node scripts/setup-engines.mjs",
     "demo:record": "node scripts/record-demo.mjs"

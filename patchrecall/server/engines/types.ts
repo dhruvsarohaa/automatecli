@@ -1,3 +1,4 @@
+import type { RetryEvent } from "../retry";
 import type { Command, Finding, Project, ReadinessItem, Run, Settings } from "../types";
 
 export interface RepairOptions {
@@ -25,6 +26,8 @@ export interface RepairEngine {
 export interface ReviewOptions {
   signal?: AbortSignal;
   artifactsFolder?: string;
+  /** Called before the review's model request is repeated after a transient failure (429, 5xx, a dropped connection). */
+  onRetry?: (event: RetryEvent) => void | Promise<void>;
 }
 
 export interface ReviewResult {
@@ -54,6 +57,7 @@ export interface MemoryEngine {
 export interface EngineAttribution {
   id: string;
   role: "repair" | "review" | "memory";
+  supportLevel: import("./support-levels").SupportLevel;
   name: string;
   adapter: string;
   authors: string;
