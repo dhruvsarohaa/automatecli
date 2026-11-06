@@ -1,3 +1,4 @@
+// SUPERSEDED. Not used by the current evaluation (see PROTOCOL.md and patchrecall/eval). It calls Aider directly, copies the hidden tests where the editor can see them, and ignores whether the Aider call succeeded. Kept for reference only; do not run it to produce evidence.
 import { spawnSync, execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 import os from "node:os";

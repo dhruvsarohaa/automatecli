@@ -1,3 +1,4 @@
+// SUPERSEDED. Not used by the current evaluation (see PROTOCOL.md and patchrecall/eval). It writes memory text that states the answer and hidden tests into the same folders the editor sees, and running it would overwrite the fixtures. Kept for reference only; do not run it.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

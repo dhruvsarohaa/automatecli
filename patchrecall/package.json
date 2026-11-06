@@ -14,6 +14,8 @@
     "start": "tsx server/index.ts --production",
     "typecheck": "tsc --noEmit",
     "verify": "tsx cli/automatecli.ts verify",
+    "eval": "tsx cli/eval.ts",
+    "eval:fixtures": "tsx cli/eval-fixtures.ts",
     "test": "tsx --test tests/*.test.ts",
     "setup:engines": "node scripts/setup-engines.mjs"
   },

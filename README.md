@@ -193,7 +193,7 @@ npm run typecheck
 npm run build
 ```
 
-The suite has 331 tests across 40 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
+The suite has 345 tests across 41 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
 
 Opt-in verifiers exercise real engines and consume provider requests:
 
@@ -208,7 +208,20 @@ node --import tsx scripts/verify-local.ts
 
 The earlier experiment in [`evaluation/`](evaluation) used 12 fixtures to compare Aider alone with AutomateCLI's feedback loop, with and without recalled memory. It is superseded and should not be read as evidence for or against memory, for four reasons. The hidden tests were copied into the repository the editor could see. Each fixture's memory text stated the answer. The harness called Aider directly instead of the app's workflow, Greptile and Graphiti. And it ignored whether the Aider call succeeded when scoring a condition. [UNDERSTAND.md](UNDERSTAND.md) describes these flaws in detail.
 
-The files stay in `evaluation/` for reference. A rebuilt evaluation is in progress, and its protocol will be committed before any run.
+The old files stay in `evaluation/` for reference only. `harness.mjs`, `setup_fixtures.mjs`, `results.json` and `report.md` are not used by anything now.
+
+The rebuilt evaluation has a harness and a written protocol, and **no results yet**. [`evaluation/PROTOCOL.md`](evaluation/PROTOCOL.md) states the questions, conditions, metrics, repeats, stopping rules and what would count as no effect or a negative result. The model, the number of repeats and the verify reviewer are still placeholders in it. They must be set and committed before the first registered run, and the harness refuses to start one while any placeholder remains.
+
+It asks two things. How often does AutomateCLI verify's verdict agree with hidden tests, compared with the agent's own claim and with the visible tests alone? And does the app's loop (up to N attempts, check output fed back) beat one attempt with no feedback, with the same model? Memory is not part of it. Each run drives the app's real `Workflow` in a fresh repository that holds only the source, the visible test and the task. The hidden test is copied into a separate clean checkout of the final commit after the agent has finished, and never into any path the agent works in. Invalid runs are recorded and reported, never retried.
+
+```bash
+cd patchrecall
+npm run eval:fixtures                 # which fixtures can tell a fix from no fix (needs no model)
+npm run eval -- --pilot --fixtures fixture-01-off-by-one --dry-run   # print the plan, run nothing
+npm run eval -- --pilot --fixtures fixture-01-off-by-one --repeats 1 # a pilot: uses the model in the app's saved settings
+```
+
+`npm run eval` reads the app's saved settings and credentials without writing them (`--settings <dir>` points it at another data directory). A pilot is labelled pilot in every record and summary and is not a result. Output goes to `evaluation/runs/<timestamp>/`, which git ignores: `runs.jsonl` (one line per run), `summary.json`, `summary.md` and `artifacts/`. Two of the twelve fixtures (`fixture-11-retry-predicate`, `fixture-12-event-emitter`) have a hidden test that already passes on the buggy code, so the harness leaves them out.
 
 ## Status
 

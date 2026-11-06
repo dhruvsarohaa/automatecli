@@ -110,7 +110,7 @@ export function parseArguments(argv: string[]): VerifyOptions | "help" {
 }
 
 /** Read-only: AutomateCLI's saved settings and project policies, migrated the way the app loads them. */
-async function savedState(directory: string): Promise<{ settings: Settings; projects: Project[] }> {
+export async function savedState(directory: string): Promise<{ settings: Settings; projects: Project[] }> {
   let parsed: unknown;
   try { parsed = JSON.parse(await readFile(path.join(directory, "state.json"), "utf8")); }
   catch (error) {
