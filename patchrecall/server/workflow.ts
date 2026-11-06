@@ -26,6 +26,8 @@ import { testIntegrityFlags } from "./verify-integrity";
 import { buildEvidence, toolInfo, writeEvidence } from "./evidence";
 import { buildTaskContext } from "./task-context";
 import { generateText, jsonResponse, type TextGenerator } from "./text-model";
+import { errorContext, explainError, technicalDetail } from "./user-errors";
+import { describeCommand, onlyWeakChecks, weakChecks } from "./check-strength";
 import { beginReceipt, candidateIdentity, finishReceipt, phaseBudgetMs, phaseScope, savePhaseSnapshot, saveReceipt, type ExecutionReceipt } from "./phase-execution";
 import { ContextReviewEngine } from "./engines/context-review";
 import { ScopedPatchRepairEngine } from "./engines/scoped-patch";
@@ -384,6 +386,7 @@ export class Workflow {
     const results = kind === "baseline" ? run.baseline!.checks : run.checks;
     const commitSha = await git(run.worktree, ["rev-parse", "HEAD"], signal).catch(() => undefined);
     const treeHash = await git(run.worktree, ["rev-parse", "HEAD^{tree}"], signal).catch(() => undefined);
+    if (kind === "baseline") for (const weak of weakChecks(commands)) await this.event(run, "diagnose", `Warning: check ${weak.index + 1} (${describeCommand(weak.command)}) proves nothing: ${weak.reason}. A pass from it is not evidence${onlyWeakChecks(commands) ? "; with no real test configured this run cannot be Verified. Set a test command in Repository settings" : ""}.`, true);
     for (const command of commands) {
       if (signal.aborted) throw new Error("Run cancelled.");
       let check: CheckResult;
@@ -392,7 +395,10 @@ export class Workflow {
         check = { command: structuredClone(command), code: result.code, output: result.output, at: iso(), commitSha, treeHash };
       } catch (error) {
         const captured = error instanceof CommandExecutionError ? error.result : undefined;
-        check = { command: structuredClone(command), code: captured?.code ?? null, output: captured?.output || "", error: redact((error as Error).message), at: iso(), commitSha, treeHash };
+        const label = `${command.command} ${command.args.join(" ")}`.trim();
+        const explained = redact(explainError(error, { step: `running the ${kind} check "${label.length > 80 ? label.slice(0, 77) + "..." : label}"`, tool: command.command }));
+        check = { command: structuredClone(command), code: captured?.code ?? null, output: captured?.output || "", error: explained, at: iso(), commitSha, treeHash };
+        if (explained !== redact(technicalDetail(error))) await this.event(run, kind === "baseline" ? "diagnose" : "validate", `Technical detail: ${redact(technicalDetail(error))}`);
       }
       check.observations = checkPassed(check) ? [] : extractObservations(check.output);
       results.push(check);
@@ -411,20 +417,24 @@ export class Workflow {
       try {
         await task(controller.signal);
       } catch (error) {
+        const phase = run.phases.find(p => p.status === "running");
+        let technical: string | undefined;
         if (controller.signal.aborted) {
           run.status = "cancelled";
           run.error = "Stopped by you. Generated changes remain in the worktree.";
         } else {
           run.status = "blocked";
-          run.error = redact((error as Error).message);
+          // Raw low-level errors (a bare timeout, "fetch failed", spawn ENOENT) become a sentence with the step, model, host and fix.
+          run.error = redact(explainError(error, errorContext(run, phase?.id)));
+          technical = redact(technicalDetail(error));
         }
         interruptImplementation(run, controller.signal.aborted, run.error);
-        const phase = run.phases.find(p => p.status === "running");
         if (phase) {
           phase.status = "failed";
           phase.detail = run.error;
         }
         await this.event(run, phase?.id || "edit", run.error);
+        if (technical && technical !== run.error) await this.event(run, phase?.id || "edit", `Technical detail: ${technical}`);
         await this.captureLearning(run, phase?.id === "review" ? "reviewer" : "fixer");
         try {
           if (!run.snapshotId && run.worktree) {
@@ -491,7 +501,7 @@ export class Workflow {
     } catch (error) {
       const reason = scope.signal.aborted ? scope.signal.reason : error;
       phase.status = signal.aborted ? "cancelled" : "failed";
-      phase.error = redact(reason instanceof Error ? reason.message : String(reason));
+      phase.error = redact(explainError(reason, errorContext(run, "edit")));
       finishReceipt(receipt, reason, scope.signal);
       try {
         // Checkpoint only after transactional rollback has settled. Never resume
@@ -625,7 +635,8 @@ export class Workflow {
     } catch (caught) {
       signal.throwIfAborted();
       const error = this.withReviewHint(run, caught);
-      run.reviewError = redact((error as Error).message);
+      run.reviewError = redact(explainError(error, errorContext(run, "review")));
+      if (run.reviewError !== redact(technicalDetail(error))) await this.event(run, "review", `Technical detail: ${redact(technicalDetail(error))}`);
       run.findings = []; run.reviewedSha = "";
       if (run.settings.reviewPolicy !== "best_effort" && reviewEngine.id !== "none") {
         await this.phase(run, "review", "failed", "Review incomplete: " + run.reviewError);
@@ -665,7 +676,7 @@ export class Workflow {
             await this.event(run, "edit", `Phase ${p.number}: ${p.status}. Candidate checks and review remain separate.`, true);
           } catch (phaseErr) {
             p.status = signal.aborted ? "cancelled" : "failed";
-            p.error = redact((phaseErr as Error).message);
+            p.error = redact(explainError(phaseErr, errorContext(run, "edit")));
             throw phaseErr;
           }
         }

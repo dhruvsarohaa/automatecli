@@ -344,6 +344,43 @@ test("the verdict is derived from recorded evidence alone, and agrees with candi
   assert.equal(verifyVerdict({ ...ok, checks: [{ ...ok.checks[0], commitSha: "e".repeat(40) }] }).status, "blocked");
 });
 
+test("a run whose only check cannot fail on a bug is never Verified, in the verdict or in candidateVerified", () => {
+  const ok = synthetic();
+  const asCommand = (command: { command: string; args: string[] }) => ({
+    checks: [{ ...ok.checks[0], command }], baseline: { ...ok.baseline!, plan: [command], checks: [{ ...ok.baseline!.checks[0], command }] },
+  });
+  for (const command of [{ command: "git", args: ["status"] }, { command: "echo", args: ["ok"] }, { command: "true", args: [] }, { command: "sh", args: ["-c", "exit 0"] }]) {
+    const weak = { ...ok, ...asCommand(command) };
+    const verdict = verifyVerdict(weak);
+    assert.equal(verdict.status, "needs_attention", command.command);
+    assert.match(verdict.reasons[0], /^No test ran: the only configured check cannot fail on a bug, so no pass is claimed\./);
+    assert.match(verdict.reasons.join("\n"), /Check 1 \(.+\) proves nothing: /);
+    assert.equal(candidateVerified(weak), false, command.command);
+  }
+});
+
+test("a check that cannot fail is only noted when a real test also passes", () => {
+  const ok = synthetic();
+  const status = { command: "git", args: ["status"] };
+  const weak = { ...ok.checks[0], command: status }, base = { ...ok.baseline!.checks[0], command: status };
+  const mixed = { ...ok, checks: [ok.checks[0], weak], baseline: { ...ok.baseline!, plan: [ok.baseline!.plan[0], status], checks: [ok.baseline!.checks[0], base] } };
+  const verdict = verifyVerdict(mixed);
+  assert.equal(verdict.status, "verified");
+  assert.match(verdict.reasons.join("\n"), /Check 2 \(git status\) proves nothing: git status only reports repository state\. It was not counted as a test\./);
+  assert.equal(candidateVerified(mixed), true);
+});
+
+test("the evidence marks a check that proves nothing", async () => {
+  const run = synthetic();
+  const status = { command: "git", args: ["status"] };
+  const weak = { ...run, checks: [{ ...run.checks[0], command: status }], baseline: { ...run.baseline!, plan: [status], checks: [{ ...run.baseline!.checks[0], command: status }] } };
+  const evidence = buildEvidence(weak, { createdAt: "2026-01-01T00:00:00.000Z", tool: { name: "automatecli", version: "test" } });
+  assert.match(evidence.candidate.checks[0].provesNothing!, /only reports repository state/);
+  assert.equal(buildEvidence(run, { createdAt: "2026-01-01T00:00:00.000Z", tool: { name: "automatecli", version: "test" } }).candidate.checks[0].provesNothing, null);
+  assert.match(renderEvidenceMarkdown(evidence), /proves nothing: cannot fail on a bug/);
+  assert.equal(evidence.verdict.status, "needs_attention");
+});
+
 test("evidence is a pure function of the run: identical input gives identical output apart from createdAt", () => {
   const run = synthetic({ findings: [{ id: "1", file: "src/a.ts", line: 4, severity: "high", body: "Pipes | and `ticks` stay\ninside one line" }] });
   run.verify!.verdict = verifyVerdict(run);

@@ -113,7 +113,7 @@ test("account coding and local recall do not inherit graph model requirements", 
 
 test("preflight does not contact a graph adapter when recall is local or graph access is forbidden", async t => {
   const f = await fixture(t);
-  f.project.checks = [{ command: process.execPath, args: ["--version"] }];
+  f.project.checks = [{ command: process.execPath, args: ["-e", "0"] }];
   let calls = 0;
   const memory: MemoryEngine = { async request() { calls++; throw new Error("Graph must not be used"); } };
   const repairEngine = { id: "fixture-readiness", name: "Fixture", async repair() { return { code: 0, output: "" }; }, async checkReadiness() { return { ready: true, detail: "Fixture engine" }; } };
@@ -177,7 +177,7 @@ test("convention writes require matching evidence while historical accepted note
     id: crypto.randomUUID(), projectId: f.project.id, projectName: f.project.name, task: "Keep the original task.", createdAt: at, updatedAt: at,
     status: "awaiting_memory", phases: [{ id: "review", status: "done", detail: "Fixture review" }, { id: "remember", status: "pending", detail: "" }],
     branch: "main", events: [], attempt: 1, worktree: f.repo, baseSha: sha, candidateSha: sha, reviewedSha: sha, settings: defaults(), facts: [], findings: [], changedFiles: [], diff: "",
-    checks: [{ command: { command: process.execPath, args: ["--version"] }, code: 0, output: "Fixture check record", at, commitSha: "older-candidate" }],
+    checks: [{ command: { command: process.execPath, args: ["--test"] }, code: 0, output: "Fixture check record", at, commitSha: "older-candidate" }],
   };
   f.store.data.runs.push(run);
   assert.equal((await f.post(`runs/${run.id}/action`, { action: "remember", note: "Must not be accepted" })).status, 400);

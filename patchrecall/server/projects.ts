@@ -75,6 +75,9 @@ function npmCommand(args: string[]): Command {
   return { command: process.execPath, args: [cli, ...args] };
 }
 
+/** A JavaScript file Node's built-in test runner finds by itself: *.test.js, *-test.js, or any .js file in a test/ folder. */
+const JS_TEST_FILE = /(?:^|\/)[^/]+[.-]test\.[cm]?js$|(?:^|\/)tests?\/[^/]+\.[cm]?js$/;
+
 export async function detectToolchain(folder: string, files: string[], readText?: (file: string) => Promise<string>): Promise<Pick<Project, "language" | "setup" | "checks" | "runtime">> {
   const has = (file: string) => files.includes(file);
   const text = readText || (async (file: string) => readFile(path.join(folder, file), "utf8"));
@@ -83,7 +86,9 @@ export async function detectToolchain(folder: string, files: string[], readText?
   const notes: string[] = [];
   let container = false;
   if (has("package.json")) {
-    const pkg = JSON.parse(await text("package.json"));
+    let pkg: any = {};
+    try { pkg = JSON.parse(await text("package.json")) ?? {}; }
+    catch { notes.push("package.json is not valid JSON, so its scripts could not be read. Fix it, or add a validation command in Repository settings."); }
     language = files.some(f => /\.tsx?$/.test(f)) ? "TypeScript" : "JavaScript";
     toolchain = "Node.js"; requirements = [process.execPath];
     const scripts = pkg.scripts || {};
@@ -94,13 +99,25 @@ export async function detectToolchain(folder: string, files: string[], readText?
     const managerPackage = modernYarn ? managerSpec.replace(/^yarn@/, "@yarnpkg/cli-dist@") : managerSpec;
     const command = (args: string[]) => manager === "npm" ? npmCommand(args) : npmCommand(["exec", "--yes", `--package=${managerPackage}`, "--", manager, ...args]);
     setup = [command(manager === "npm" ? has("package-lock.json") || has("npm-shrinkwrap.json") ? ["ci", "--no-audit", "--no-fund"] : ["install", "--package-lock=false", "--no-audit", "--no-fund"] : manager === "pnpm" ? ["install", "--frozen-lockfile"] : ["install", modernYarn ? "--immutable" : "--frozen-lockfile"])];
+    const usable = (name: string) => typeof scripts[name] === "string" && !/no test specified|--watch(?:\s|$|=)|\b(?:next dev|vite dev)\b/.test(scripts[name]);
     for (const name of ["test", "typecheck", "lint", "build"]) {
-      if (typeof scripts[name] !== "string" || /no test specified|--watch(?:\s|$|=)|\b(?:next dev|vite dev)\b/.test(scripts[name])) continue;
+      if (!usable(name)) continue;
       const args = name === "test" && /\bvitest\b/.test(scripts[name]) && !/\brun\b/.test(scripts[name]) ? ["run", name, "--", "--run"] : ["run", name];
       checks.push(command(args));
     }
+    if (!usable("test")) {
+      // No `test` script is common: CI-style names, or plain JavaScript test files that Node's own runner can run.
+      const alternative = ["test:ci", "test:unit"].find(usable);
+      const dependencies = { ...pkg.dependencies, ...pkg.devDependencies };
+      const framework = ["jest", "vitest", "mocha", "ava", "jasmine", "tap", "@playwright/test"].find(name => name in dependencies);
+      if (alternative) { checks.unshift(command(["run", alternative])); notes.push(`There is no "test" script, so the "${alternative}" script is used as the test check.`); }
+      else if (!framework && files.some(f => JS_TEST_FILE.test(f))) {
+        checks.unshift({ command: process.execPath, args: ["--test"] });
+        notes.push('There is no "test" script, but JavaScript test files exist, so the check is Node\'s built-in test runner (node --test).');
+      } else if (framework) notes.push(`${framework} is a dependency but no "test" script runs it. Add one to package.json, or set the check in Repository settings.`);
+    }
     if (manager !== "npm") notes.push(`${managerSpec} is provisioned by npm exec in its package cache; dependencies install in the run worktree.`);
-    if (!scripts.test || /no test specified/.test(scripts.test)) notes.push("No usable test script was detected. Build/lint checks do not establish behavioral correctness.");
+    if (!checks.some(check => check.args.includes("test") || check.args.includes("--test") || /^test:/.test(check.args[check.args.length - 1] ?? ""))) notes.push("No usable test script was detected. Build/lint checks do not establish behavioral correctness.");
     if (pkg.engines?.node) notes.push(`Repository requests Node ${pkg.engines.node}; host Node is ${process.version}. Setup reports incompatible versions explicitly.`);
   } else if (has("pom.xml")) {
     language = "Java"; toolchain = "Maven / Java"; image = "maven:3-eclipse-temurin-21";
@@ -160,11 +177,20 @@ export async function detectToolchain(folder: string, files: string[], readText?
     setup.push(uv ? { command: uv, args: ["pip", "install", "--python", python, "pytest"] } : { command: python, args: ["-m", "pip", "install", "pytest"] });
     checks = [{ command: python, args: ["-m", "pytest"] }];
     notes.push("Python dependencies are isolated in the run's .venv. Inferred from stray Python source files without an explicit manifest.");
-  } else if (files.some(f => /(?:^|\/)[^/]+[.-]test\.[cm]?js$|(?:^|\/)tests?\/[^/]+\.[cm]?js$/.test(f))) {
+  } else if (has("deno.json") || has("deno.jsonc")) {
+    language = files.some(f => /\.tsx?$/.test(f)) ? "TypeScript" : "JavaScript"; toolchain = "Deno"; image = "denoland/deno:2"; const deno = findExecutable("deno"); container = !deno;
+    requirements = [deno || "docker"]; checks = [{ command: deno || "deno", args: ["test"] }];
+    notes.push("Deno projects declare no install step; deno test downloads and caches imports when it runs.");
+  } else if (files.some(f => JS_TEST_FILE.test(f))) {
     // Plain JavaScript with test files and no manifest: Node's built-in runner finds them itself, with nothing to install.
     language = "JavaScript"; toolchain = "Node.js test runner"; requirements = [process.execPath];
     checks = [{ command: process.execPath, args: ["--test"] }];
     notes.push("No package.json, so the check is Node's built-in test runner (node --test), which finds *.test.js and test/ files itself.");
+  } else if (has("Makefile") && /^test\s*:/m.test(await text("Makefile").catch(() => ""))) {
+    // Last resort: a make test target is the repository's own statement of how it is tested.
+    language = "Mixed"; toolchain = "make"; const make = findExecutable("make"); requirements = [make || "make"];
+    checks = [{ command: make || "make", args: ["test"] }];
+    notes.push("The check is the Makefile's test target (make test). make and the project's own toolchain must be installed on this machine.");
   }
   if (!checks.length) notes.push("No reliable validation command could be inferred. Add an executable validation command in Repository settings before running.");
   if (container) notes.push("A container supplies the missing toolchain. Docker must be installed and running; the selected image is pulled automatically on first use.");

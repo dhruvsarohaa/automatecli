@@ -90,7 +90,7 @@ test("source inspection works without checks, model credentials, hosted review, 
 test("an unborn repository is inspectable while repairs still require a committed baseline", async t => {
   const f = await fixture(t, false);
   const project = await inspectProject(f.repo);
-  project.checks = [{ command: process.execPath, args: ["--version"] }];
+  project.checks = [{ command: process.execPath, args: ["-e", "0"] }];
   project.readiness = await inspectReadiness(project);
   assert.equal(project.readiness.inspection?.ready, true);
   assert.equal(project.readiness.inspection?.revision, undefined);
