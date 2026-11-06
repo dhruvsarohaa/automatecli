@@ -21,3 +21,14 @@ python tests/gemini_scoring_test.py
 ```
 
 These observations establish the tested connection capabilities at this time. Repository authorization and review credits are still established when a real Greptile review runs; they are not proven by authentication alone. Provider availability may change.
+
+## Reliability
+
+<!-- reliability:start -->
+The full chain (coding, review, memory) has not been run through `npm run reliability` yet, so no reliability figure is claimed. The target is 95% of runs finishing without an infrastructure error. Run it with your own saved settings and it rewrites this section:
+
+```text
+npm run reliability -- --dry-run
+npm run reliability -- --update-status
+```
+<!-- reliability:end -->
