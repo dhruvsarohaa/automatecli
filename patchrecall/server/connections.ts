@@ -9,9 +9,14 @@ export function codingModel(model: string, connection?: CodingConnection) {
   return model.startsWith(prefix) ? model : prefix + model;
 }
 
+/** Ollama's native API lives at the server root. People often paste its OpenAI-compatible address (`…/v1`), so accept both. */
+export function ollamaBase(endpoint: string) {
+  return endpoint.replace(/\/+$/, "").replace(/\/v1$/i, "");
+}
+
 export async function localModels(connection: CodingConnection, signal?: AbortSignal) {
   if (connection.mode !== "local" || !connection.baseUrl) throw new Error("Choose a local server and enter its endpoint first.");
-  const base = connection.baseUrl.replace(/\/+$/, "");
+  const base = connection.provider === "ollama" ? ollamaBase(connection.baseUrl) : connection.baseUrl.replace(/\/+$/, "");
   const route = connection.provider === "ollama" ? "/api/tags" : "/models";
   const response = await fetch(base + route, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000), redirect: "error" });
   if (!response.ok) throw new Error(`The local server returned HTTP ${response.status}. Check the endpoint and start the server.`);

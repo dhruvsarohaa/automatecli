@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { credentialValue, localCredential } from "./credentials";
 import type { CodingConnection } from "./types";
 import { modelEndpoint } from "./model-endpoint";
+import { ollamaBase } from "./connections";
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const searchDirs = [
@@ -64,7 +65,7 @@ export function aiderEnvironment(model?: string, connectionOrUrl?: CodingConnect
   }
   if (model?.startsWith("ollama")) {
     const endpoint = baseUrl || process.env.OLLAMA_API_BASE || "http://127.0.0.1:11434";
-    env.OLLAMA_API_BASE = modelEndpoint(endpoint).href.replace(/\/$/, "");
+    env.OLLAMA_API_BASE = ollamaBase(modelEndpoint(endpoint).href);
     if (process.env.OLLAMA_API_KEY) env.OLLAMA_API_KEY = process.env.OLLAMA_API_KEY;
   } else if (baseUrl) {
     if (!model?.startsWith("openai/")) throw new Error("A custom coding endpoint requires an openai/ or ollama_chat/ model identifier.");

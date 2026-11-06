@@ -224,6 +224,7 @@ test("endpoint validation and coding environment preserve local routing without 
   assert.equal(modelEndpoint("http://127.0.0.1:11434/v1").href, "http://127.0.0.1:11434/v1/");
   for (const input of ["http://remote.example/v1", "https://secret@remote.example/v1", "https://remote.example/v1?key=secret", "file:///tmp"]) assert.throws(() => modelEndpoint(input));
   assert.equal(aiderEnvironment("ollama_chat/coder", "http://127.0.0.1:11434").OLLAMA_API_BASE, "http://127.0.0.1:11434");
+  assert.equal(aiderEnvironment("ollama_chat/coder", "http://127.0.0.1:11434/v1").OLLAMA_API_BASE, "http://127.0.0.1:11434", "Aider gets the Ollama root even when /v1 was entered");
   assert.equal(aiderEnvironment("openai/coder", "http://127.0.0.1:1234/v1").OPENAI_API_BASE, "http://127.0.0.1:1234/v1");
   assert.equal(aiderEnvironment("ollama_chat/coder").AUTOMATECLI_REVIEW_API_KEY, undefined);
 });
