@@ -31,7 +31,8 @@ import { ContextReviewEngine } from "./engines/context-review";
 import { ScopedPatchRepairEngine } from "./engines/scoped-patch";
 import { applyPhasePatch, preparePhasePatch, PhasePatchError, PhaseRollbackError } from "./engines/phase-patch";
 import { parseImplementationPhases, interruptImplementation, isPhaseApplied } from "./implementation-plan";
-import { beginRunSession, measureRun, measureRunSync, metricsFor } from "./run-metrics";
+import { beginRunSession, measureRun, measureRunSync, metricsFor, recordRetryMetric } from "./run-metrics";
+import { describeRetry, type RetryEvent } from "./retry";
 export { parseImplementationPhases } from "./implementation-plan";
 const iso = () => new Date().toISOString();
 
@@ -125,7 +126,12 @@ export class Workflow {
     await this.phase(run, "recall", "done", detail);
   }
   private modelText(run: Run, settings: Settings, prompt: string, signal?: AbortSignal, purpose = "edit") {
-    return measureRun(run, "model", () => this.textGenerator(settings, prompt, signal), { signal, purpose, phase: purpose === "edit" ? run.implementationPhases?.[run.currentPhaseIndex ?? -1]?.number : undefined });
+    return measureRun(run, "model", () => this.textGenerator(settings, prompt, signal, { onRetry: event => this.retried(run, purpose === "review" ? "review" : purpose === "planning" ? "plan" : "edit", event, `Model request (${purpose})`) }), { signal, purpose, phase: purpose === "edit" ? run.implementationPhases?.[run.currentPhaseIndex ?? -1]?.number : undefined });
+  }
+  /** Records one repeated model request in the run's events and metrics, so a flaky provider is visible instead of silent. */
+  private async retried(run: Run, phase: PhaseId, event: RetryEvent, label: string) {
+    recordRetryMetric(run, event.cause);
+    await this.event(run, phase, describeRetry(event, label));
   }
   async event(run: Run, phase: PhaseId, message: string, immediate = false) {
     run.updatedAt = iso(); run.events.push({ at: iso(), phase, message: redact(message).slice(-16_000) });
@@ -548,7 +554,7 @@ export class Workflow {
       try {
         execution.receipt.stage = request ? "correction" : "generation";
         await saveReceipt(execution.folder, execution.receipt);
-        const raw = await measureRun(run, "model", () => execution.scope.wait(() => this.textGenerator(run.settings, prompt + correction, signal)), { signal, phase: phase.number, purpose: request ? "correction" : "edit" });
+        const raw = await measureRun(run, "model", () => execution.scope.wait(() => this.textGenerator(run.settings, prompt + correction, signal, { onRetry: event => this.retried(run, "edit", event, "Model request (edit)") })), { signal, phase: phase.number, purpose: request ? "correction" : "edit" });
         const output = `response-${request + 1}.txt`;
         await writeFile(path.join(execution.folder, output), redact(raw).slice(0, 2_000_000), { mode: 0o600 });
         execution.receipt.outputs.push(`phases/${execution.receipt.id}/${output}`);
@@ -608,6 +614,7 @@ export class Workflow {
     try {
       const reviewResult = await measureRun(run, "review", () => reviewEngine.review(run, project, {
         signal, artifactsFolder: this.artifacts(run),
+        onRetry: event => this.retried(run, "review", event, `${reviewEngine.name} request`),
       }), { signal });
       if (reviewResult.reviewedSha !== run.candidateSha || reviewResult.evidence?.coverage === "incomplete") throw new Error("Reviewer returned incomplete evidence or a different candidate revision. No complete review was recorded.");
       if (await git(run.worktree, ["rev-parse", "HEAD"], signal) !== run.candidateSha || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("The candidate changed during review. No complete review was recorded.");

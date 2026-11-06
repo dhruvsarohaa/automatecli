@@ -5,6 +5,7 @@ import { GraphitiMemoryEngine } from "./graphiti";
 import { ModelReviewEngine, SkippedReviewEngine } from "./model-review";
 import { StructuredFixerEngine, AutomateCLIReviewEngine } from "./structured-fixer";
 import type { EngineAttribution, MemoryEngine, RepairEngine, ReviewEngine } from "./types";
+import { OTHER_SUPPORT, supportLevelOrDefault, type EngineRole, type SupportLevel } from "./support-levels";
 
 export class EngineRegistry {
   private repairEngines = new Map<string, RepairEngine>();
@@ -75,7 +76,24 @@ export class EngineRegistry {
     };
   }
 
+  /** Support level of every registered engine, by role. An engine without a declared level is reported as experimental. */
+  getSupport(): { repair: Record<string, SupportLevel>; review: Record<string, SupportLevel>; memory: Record<string, SupportLevel>; other: Record<string, SupportLevel> } {
+    const levels = (role: EngineRole, ids: string[]) => Object.fromEntries(ids.map(id => [id, supportLevelOrDefault(role, id)]));
+    const registered = this.listRegistered();
+    return {
+      repair: levels("repair", registered.repair),
+      review: levels("review", registered.review),
+      // Local memory is built in rather than registered, and is the memory Core depends on.
+      memory: levels("memory", ["local-memory", ...registered.memory]),
+      other: { ...OTHER_SUPPORT },
+    };
+  }
+
   getAttributions(): EngineAttribution[] {
+    return this.attributionEntries().map(entry => ({ ...entry, supportLevel: supportLevelOrDefault(entry.role, entry.id) }));
+  }
+
+  private attributionEntries(): Omit<EngineAttribution, "supportLevel">[] {
     return [
       {
         id: "aider",

@@ -1,3 +1,5 @@
+import { HttpStatusError, parseRetryAfter, withRetry, type RetryOptions } from "./retry";
+
 export function modelEndpoint(value: string): URL {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("Set a valid model endpoint, for example http://127.0.0.1:11434/v1."); }
@@ -21,12 +23,23 @@ export function endpointHost(value?: string): string | null {
   try { return value ? new URL(value).host || null : null; } catch { return null; }
 }
 
-// Bounds both successful and error bodies, including chunked responses without Content-Length.
-export async function modelJson(url: URL, init: RequestInit, signal: AbortSignal, limit = 262_144): Promise<unknown> {
+export type ModelRetry = Pick<RetryOptions, "policy" | "onRetry" | "deps">;
+
+/**
+ * Bounds both successful and error bodies, including chunked responses without Content-Length.
+ * With `retry`, a transient failure (429, 5xx, a dropped connection) is repeated under that policy. Only pass it for a request that
+ * reads and answers: the whole request, body included, is sent again.
+ */
+export async function modelJson(url: URL, init: RequestInit, signal: AbortSignal, limit = 262_144, retry?: ModelRetry): Promise<unknown> {
+  if (!retry) return modelJsonOnce(url, init, signal, limit);
+  return withRetry(() => modelJsonOnce(url, init, signal, limit), { ...retry, signal });
+}
+
+async function modelJsonOnce(url: URL, init: RequestInit, signal: AbortSignal, limit: number): Promise<unknown> {
   const response = await fetch(url, { ...init, signal, redirect: "error" });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`Model endpoint returned HTTP ${response.status}. Check the model, endpoint, authentication and provider availability.`);
+    throw new HttpStatusError(`Model endpoint returned HTTP ${response.status}. Check the model, endpoint, authentication and provider availability.`, response.status, parseRetryAfter(response.headers.get("retry-after")));
   }
   if (!response.body) throw new Error("Model endpoint returned an empty response.");
   const reader = response.body.getReader();

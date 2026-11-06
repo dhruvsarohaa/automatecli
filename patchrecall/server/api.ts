@@ -219,6 +219,7 @@ export class Api {
         return json(res, 200, {
           registered: getDefaultRegistry().listRegistered(),
           attributions: getDefaultRegistry().getAttributions(),
+          support: getDefaultRegistry().getSupport(),
           notices: getDefaultRegistry().getThirdPartyNotices(),
           current: this.store.data.settings.engineRegistry || {
             repair: "aider",
