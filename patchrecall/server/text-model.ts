@@ -6,6 +6,7 @@ import { credentialValue } from "./credentials";
 import { accountEnvironment, accountInvocation, assertAccountResult } from "./engines/account-cli";
 import type { Settings } from "./types";
 import { effectiveCodingConnection } from "./context-policy";
+import { ollamaBase } from "./connections";
 import { HttpStatusError, modelRetryPolicy, parseRetryAfter, withRetry, type RetryEvent } from "./retry";
 
 export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { timeoutMs?: number; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
@@ -45,7 +46,7 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
     headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01";
     url = "https://api.anthropic.com/v1/messages"; body = { model, max_tokens: 4096, messages: [{ role: "user", content: prompt }] };
   } else if (provider === "ollama") {
-    url = (connection?.baseUrl || "http://127.0.0.1:11434").replace(/\/$/, "") + "/api/chat";
+    url = ollamaBase(connection?.baseUrl || "http://127.0.0.1:11434") + "/api/chat";
     body = { model, stream: false, messages: [{ role: "user", content: prompt }], options: { num_predict: 4096 } };
   } else {
     const base = connection?.baseUrl || (provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1");

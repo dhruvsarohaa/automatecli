@@ -160,6 +160,11 @@ export async function detectToolchain(folder: string, files: string[], readText?
     setup.push(uv ? { command: uv, args: ["pip", "install", "--python", python, "pytest"] } : { command: python, args: ["-m", "pip", "install", "pytest"] });
     checks = [{ command: python, args: ["-m", "pytest"] }];
     notes.push("Python dependencies are isolated in the run's .venv. Inferred from stray Python source files without an explicit manifest.");
+  } else if (files.some(f => /(?:^|\/)[^/]+[.-]test\.[cm]?js$|(?:^|\/)tests?\/[^/]+\.[cm]?js$/.test(f))) {
+    // Plain JavaScript with test files and no manifest: Node's built-in runner finds them itself, with nothing to install.
+    language = "JavaScript"; toolchain = "Node.js test runner"; requirements = [process.execPath];
+    checks = [{ command: process.execPath, args: ["--test"] }];
+    notes.push("No package.json, so the check is Node's built-in test runner (node --test), which finds *.test.js and test/ files itself.");
   }
   if (!checks.length) notes.push("No reliable validation command could be inferred. Add an executable validation command in Repository settings before running.");
   if (container) notes.push("A container supplies the missing toolchain. Docker must be installed and running; the selected image is pulled automatically on first use.");

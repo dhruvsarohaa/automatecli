@@ -64,6 +64,16 @@ test("toolchain detection chooses declared package manager, setup and terminatin
   assert.equal((await detectToolchain(directory, ["package.json"])).checks.length, 0);
 });
 
+test("plain JavaScript test files without a package.json get Node's built-in test runner", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-detect-"));
+  const result = await detectToolchain(directory, ["README.md", "slug.mjs", "tests/slug.test.mjs"]);
+  assert.deepEqual(result.checks, [{ command: process.execPath, args: ["--test"] }]);
+  assert.deepEqual(result.setup, [], "nothing to install");
+  assert.equal(result.runtime?.mode, "host");
+  assert.equal((await detectToolchain(directory, ["README.md", "slug.mjs"])).checks.length, 0, "source without tests infers no check");
+  assert.equal((await detectToolchain(directory, ["src/latest.js", "contest.js"])).checks.length, 0, "a name merely containing 'test' is not a test file");
+});
+
 test("repository checks run without inheriting provider credentials", async () => {
   const old = process.env.AUTOMATECLI_TEST_SECRET; process.env.AUTOMATECLI_TEST_SECRET = "must-not-reach-the-check";
   try {
