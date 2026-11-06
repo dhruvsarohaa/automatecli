@@ -5,7 +5,8 @@ import { z } from "zod";
 import { execute, git, redact } from "../process";
 import { gitEnvironment } from "../env";
 import { dataRoot } from "../store";
-import { modelEndpoint, modelJson } from "../model-endpoint";
+import { openaiEndpoint, modelJson } from "../model-endpoint";
+import { bareModelName } from "../endpoint-forms";
 import { modelRetryPolicy } from "../retry";
 import type { Project, ReadinessItem, Run, Settings } from "../types";
 import type { ReviewEngine, ReviewOptions, ReviewResult } from "./types";
@@ -35,7 +36,8 @@ export async function assertReviewCandidate(run: Run, folder: string, signal?: A
 function config(settings: Settings) {
   const configured = settings.modelReview || { baseUrl: "http://127.0.0.1:11434/v1", model: "" };
   if (!configured.model.trim()) throw new ModelAccessError("Choose a reviewer model in the execution profile.");
-  return { base: modelEndpoint(configured.baseUrl), model: configured.model.trim() };
+  // The reviewer speaks the OpenAI-compatible API, whose model names are bare: `ollama_chat/qwen…` (the coding form) is not a model there.
+  return { base: openaiEndpoint(configured.baseUrl), model: bareModelName(configured.model) };
 }
 
 function headers(): Record<string, string> {

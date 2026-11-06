@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { credentialValue, localCredential } from "./credentials";
 import type { CodingConnection } from "./types";
-import { modelEndpoint } from "./model-endpoint";
+import { modelEndpoint, openaiEndpoint } from "./model-endpoint";
 import { ollamaBase } from "./connections";
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
@@ -69,8 +69,10 @@ export function aiderEnvironment(model?: string, connectionOrUrl?: CodingConnect
     if (process.env.OLLAMA_API_KEY) env.OLLAMA_API_KEY = process.env.OLLAMA_API_KEY;
   } else if (baseUrl) {
     if (!model?.startsWith("openai/")) throw new Error("A custom coding endpoint requires an openai/ or ollama_chat/ model identifier.");
-    env.OPENAI_API_BASE = modelEndpoint(baseUrl).href.replace(/\/$/, "");
-    if (!env.OPENAI_API_KEY && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseUrl).hostname)) env.OPENAI_API_KEY = "local-endpoint";
+    // LiteLLM appends /chat/completions to this, so it must include the /v1 mount even if the endpoint was entered without it.
+    const endpoint = openaiEndpoint(baseUrl);
+    env.OPENAI_API_BASE = endpoint.href.replace(/\/$/, "");
+    if (!env.OPENAI_API_KEY && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)) env.OPENAI_API_KEY = "local-endpoint";
   }
   if (connection?.mode === "local") {
     delete env.GOOGLE_API_KEY; delete env.GEMINI_API_KEY; delete env.ANTHROPIC_API_KEY; delete env.OPENROUTER_API_KEY;

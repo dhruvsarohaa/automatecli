@@ -9,7 +9,7 @@ import { loadCredentials } from "../server/credentials";
 import { execute, git, redact } from "../server/process";
 import { gitEnvironment } from "../server/env";
 import { loopbackModel } from "../server/context-policy";
-import { modelEndpoint } from "../server/model-endpoint";
+import { openaiEndpoint } from "../server/model-endpoint";
 import { hostedReviewerProblem, openForHostedReview } from "../server/reviewer-route";
 import { resolveVerifyRefs } from "../server/verify";
 import type { ReviewEngine } from "../server/engines";
@@ -73,7 +73,7 @@ export function parseCheck(text: string): Command {
 /** A --review-endpoint must be OpenAI-compatible and on this machine, so a local review can never send a diff elsewhere. */
 function loopbackEndpoint(value: string): string {
   let url: URL;
-  try { url = modelEndpoint(value); } catch (error) { throw new UsageError(`--review-endpoint: ${(error as Error).message} The endpoint must be on this machine (localhost, 127.0.0.1 or [::1]).`); }
+  try { url = openaiEndpoint(value); } catch (error) { throw new UsageError(`--review-endpoint: ${(error as Error).message} The endpoint must be on this machine (localhost, 127.0.0.1 or [::1]).`); }
   if (!loopbackModel({ mode: "local", provider: "compatible", baseUrl: url.href })) throw new UsageError(`--review-endpoint must be on this machine (localhost, 127.0.0.1 or [::1]), not ${url.hostname}. Use --reviewer hosted to send the diff to the hosted reviewer saved in the app.`);
   return url.href;
 }
@@ -130,7 +130,7 @@ function localReviewerSettings(settings: Settings, options: VerifyOptions): Sett
   const savedLocal = saved?.baseUrl && loopbackModel({ mode: "local", provider: "compatible", baseUrl: saved.baseUrl }) ? saved : undefined;
   const model = options.reviewModel ?? (savedLocal?.model?.trim() || "");
   if (!model) throw new UsageError("--reviewer local needs a model: pass --review-model <name>, or choose a review model on a loopback endpoint in the app's Engines.");
-  return { ...settings, engineRegistry: { ...settings.engineRegistry, review: "local-model" }, modelReview: { baseUrl: modelEndpoint(options.reviewEndpoint ?? savedLocal?.baseUrl ?? DEFAULT_REVIEW_ENDPOINT).href, model } };
+  return { ...settings, engineRegistry: { ...settings.engineRegistry, review: "local-model" }, modelReview: { baseUrl: openaiEndpoint(options.reviewEndpoint ?? savedLocal?.baseUrl ?? DEFAULT_REVIEW_ENDPOINT).href, model } };
 }
 /**
  * The in-memory project for --reviewer hosted: opened up for this review only, as scoped to the patch's own changed files.
