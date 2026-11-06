@@ -4,6 +4,15 @@
 
 AutomateCLI is a local workbench for AI coding agents. It runs the agent on a separate Git worktree, runs your own checks before and after the change, asks for a review that names the exact candidate commit, and journals the outcome locally. Your checkout stays untouched and nothing merges until you decide.
 
+Point it at a branch that any agent or person wrote and it gathers the evidence for deciding whether to trust it: your checks at the base and at the head, a scan for tests that were deleted or weakened, and a review of exactly the head commit. The result is a verdict (Verified, Needs attention or Blocked) and an evidence file you can paste into a pull request.
+
+<!-- Demo slot. Record it with `npm run demo:record`, then uncomment the next line once docs/demo/demo.gif exists:
+![A recording of AutomateCLI verifying an agent branch that went green by deleting a test](docs/demo/demo.gif)
+-->
+Demo recording: `npm run demo:record` (see [`patchrecall/scripts/record-demo.mjs`](patchrecall/scripts/record-demo.mjs)). No recording is published yet.
+
+**Benchmark:** not measured yet. The protocol is registered in [`evaluation/swebench/PROTOCOL.md`](evaluation/swebench/PROTOCOL.md) and no model has been run on it. This line will carry the measured number once there is one.
+
 ![AutomateCLI landing page with the Workbench window](docs/images/landing.png)
 
 > [!NOTE]
@@ -16,6 +25,28 @@ A coding agent can propose a patch in seconds. Deciding whether to trust it take
 - **The baseline.** Your configured checks run on the committed source before any edit, so you can see what was failing to begin with.
 - **The candidate.** The same checks run again on the candidate commit, with captured output and exit codes.
 - **The review.** A review only counts when it names the exact candidate commit and covers every supplied change.
+
+## Works with your agent, not instead of it
+
+AutomateCLI is not trying to be a better coding agent. It is the part that comes after the agent has written something. There are two ways to use it:
+
+- **Judge a patch from any agent.** `verify` takes a branch, tag or commit from Claude Code, Codex, Cursor, Aider, a script or a teammate. It needs only a Git ref and your checks. It runs the checks at the base and at the head in a separate worktree, flags deleted test files and removed assertions, and asks for a review of exactly the head commit.
+- **Run an agent inside it.** The workbench can drive Aider or a supported signed-in account CLI in its own worktree, with your checks before and after and the same review, so the evidence is collected as the agent works.
+
+What it guarantees, because the code enforces it:
+
+- Your checkout is never edited, and nothing is pushed or merged. Every run happens in a separate worktree.
+- Check results are tied to commit SHAs. A review counts only if it names the head commit and covers every changed file.
+- The verdict is computed from the recorded evidence alone. A check that cannot start or times out gives Blocked, never a pass.
+- Oversized input is rejected, never silently truncated, and `evidence.json` records the SHA-256 of the diff that was judged.
+
+What it does not guarantee:
+
+- **It does not prove a patch is correct.** It shows that your configured checks passed on that commit. Weak or missing checks give weak evidence.
+- **The test-integrity scan is a heuristic.** It looks for deleted or renamed test files and for fewer assertion-like lines. A test weakened in some other way can get past it.
+- **A review is a model's opinion, not proof.** A hosted reviewer sees the diff; a reviewer on your machine does not send it anywhere.
+- **Checks run on your machine.** Host mode separates worktrees but does not isolate processes, so only verify code you trust.
+- **No measurement yet shows how often the verdict agrees with hidden tests.** See [Evaluation](#evaluation).
 
 ## How a run works
 

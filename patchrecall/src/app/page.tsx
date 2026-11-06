@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpRight, Brain, Check, ClockCounterClockwise, Code, Fo
 import { WorkflowReveal } from "@/components/workflow-reveal";
 import { WorkflowNarrative } from "@/components/workflow-narrative";
 import { CopyStartCommand } from "@/components/copy-start-command";
+import { BenchmarkProofCells } from "@/components/benchmark-proof";
 
 const phases = ["Prepare", "Baseline", "Recall", "Plan", "Edit", "Checks", "Review", "Save outcome"];
 
@@ -149,6 +150,7 @@ export default function HomePage() {
         <div><dt>Separate worktree</dt><dd>Your checkout is never edited</dd></div>
         <div><dt>Local SQLite memory</dt><dd>No model API needed to remember</dd></div>
         <div><dt>Commit-bound review</dt><dd>A review must name the exact commit</dd></div>
+        <BenchmarkProofCells />
       </dl>
       <p className="works-with">Works with <span>Aider</span><span>Ollama</span><span>Greptile</span><span>Graphiti</span><span>Signed-in account CLIs</span></p>
     </section>

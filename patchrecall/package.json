@@ -18,7 +18,8 @@
     "eval:fixtures": "tsx cli/eval-fixtures.ts",
     "swebench": "tsx cli/swebench.ts",
     "test": "tsx --test tests/*.test.ts",
-    "setup:engines": "node scripts/setup-engines.mjs"
+    "setup:engines": "node scripts/setup-engines.mjs",
+    "demo:record": "node scripts/record-demo.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.2.6",
