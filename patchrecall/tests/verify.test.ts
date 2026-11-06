@@ -552,6 +552,9 @@ test("without --reviewer the saved settings and policy apply unchanged, and a bl
   assert.match(evidence.verdict.reasons[0], /--reviewer hosted/); assert.match(outcome.evidenceMarkdown!, /--reviewer local --review-model <name>/);
   assert.match(outcome.evidenceMarkdown!, /Reviewer: saved-settings, the reviewer in the app's saved settings \(engine `context-review`\)\./);
   const project = await cliProject(app.directory); assert.equal(project.contextPolicy, "local-only"); assert.notEqual(project.allowHostedReview, true);
+  const storeDir = (await readdir(path.join(app.directory, "cli-runs"))).sort().at(-1)!;
+  const savedRun = JSON.parse(await readFile(path.join(app.directory, "cli-runs", storeDir, "state.json"), "utf8")).runs[0] as Run;
+  assert.equal(savedRun.verify?.reviewerUnavailable, true, "a policy refusal is recorded as a fact for the workspace");
   assert.equal(await app.read(), app.saved);
   // A failure that is not a missing reviewer carries no advice about one.
   const failing = await fixture(); await branch(failing.repo, "fix", FIX);

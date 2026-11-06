@@ -588,6 +588,8 @@ export class Workflow {
 
   /** A verify run started without --reviewer says how to get a reviewer when none could run; any other failure is left as it was. */
   private withReviewHint(run: Run, error: unknown) {
+    // Recorded as a fact so the workspace can point to reviewer setup without matching message text.
+    if (run.verify && error instanceof ModelAccessError) run.verify.reviewerUnavailable = true;
     const hint = run.verify?.reviewHint;
     return hint && error instanceof ModelAccessError ? new ModelAccessError(`${error.message} ${hint}`) : error;
   }

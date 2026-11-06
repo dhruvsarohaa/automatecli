@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRight, ArrowUpRight, ArrowClockwise, ArrowsLeftRight, Brain, Check, CheckCircle, ClockCounterClockwise, Code, Copy, Cpu, DownloadSimple, FileCode, FolderSimple, GearSix, GitBranch, GitDiff, GithubLogo, ListChecks, MagnifyingGlass, PencilSimple, Plus, PushPin, Stack, Stop, TerminalWindow, Trash, WarningCircle, WarningOctagon, X } from "@phosphor-icons/react";
+import { ArrowRight, ArrowUpRight, ArrowClockwise, ArrowsLeftRight, Brain, Check, CheckCircle, ClockCounterClockwise, Code, Copy, Cpu, DownloadSimple, FileCode, FolderSimple, GearSix, GitBranch, GitDiff, GithubLogo, ListChecks, MagnifyingGlass, PencilSimple, Plus, PushPin, ShieldCheck, Stack, Stop, TerminalWindow, Trash, WarningCircle, WarningOctagon, X } from "@phosphor-icons/react";
 import { Button } from "./ui/button";
 import { Modal } from "./ui/dialog";
 import { EngineSettings as EnginesView } from "./engine-settings";
@@ -13,8 +13,11 @@ import { FolderSource, FolderRunActions } from "./folder-source";
 import { ProjectReadiness, ImportActivity } from "./project-readiness";
 import { ReviewCoverage } from "./execution-profile";
 import { CandidateReceipt } from "./candidate-receipt";
+import { VerifyEntry } from "./verify-entry";
+import { VerifyResult } from "./verify-result";
 import { candidateVerified, historyReason, historyStatusLabel } from "@/lib/evidence-presentation";
 import { cn } from "@/lib/utils";
+import { runTitle, stageTitle, statusTone } from "@/lib/verify-presentation";
 import { RunPerformance, PerformanceReport } from "./run-performance";
 import { ThemeControl } from "./theme-control";
 import { currentRun, WorkspacePoller } from "@/lib/workspace-sync";
@@ -76,7 +79,7 @@ function Status({ status, run, children, compact = false }: { status: string; ru
   }
 
   return (
-    <span className={cn("status", `status-${status}`)} title={historyReason(run) || (run?.status === "awaiting_memory" ? finishExplanation : info?.explanation || (typeof label === "string" ? label : undefined))}>
+    <span className={cn("status", `status-${statusTone(run, status)}`)} title={historyReason(run) || (run?.status === "awaiting_memory" ? finishExplanation : info?.explanation || (typeof label === "string" ? label : undefined))}>
       {iconNode}
       <span>{label}</span>
     </span>
@@ -92,7 +95,7 @@ export function Workspace() {
   const [runId, setRunId] = useState("");
   const [runDetail, setRunDetail] = useState<Run | null>(null);
   const [task, setTask] = useState("");
-  const [taskKind, setTaskKind] = useState<"change" | "ask">("change");
+  const [taskKind, setTaskKind] = useState<"change" | "ask" | "verify">("change");
   const [connectOpen, setConnectOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [engines, setEngines] = useState<EngineStatus[]>([]);
@@ -175,14 +178,14 @@ export function Workspace() {
             <div className="welcome-bottom"><div><h3>A workflow you can inspect</h3><p>From first instruction to checked candidate, with the details one step away.</p></div><ol className="welcome-sequence"><li><Code size={18} weight="regular" /><span>Make the change</span></li><li><ListChecks size={18} weight="regular" /><span>Check the result</span></li><li><Brain size={18} weight="regular" /><span>Keep the context</span></li></ol></div>
             <button className="welcome-tools" onClick={() => setView("engines")}><Cpu size={18} weight="regular" /><span><strong>Bring your own intelligence</strong><small>Local models, API keys, Codex, Claude Code & Antigravity</small></span><ArrowRight size={18} weight="regular" /></button>
           </div> : <><div className={cn("workbench-grid", !run && "workbench-idle")}><div className="primary-column">
-            <section className="composer" aria-label="New repository task"><div className="composer-heading"><span className="section-heading">{taskKind === "ask" ? "Ask about this repository" : "Describe a change"}</span></div>
-              <div className="query-modes" role="group" aria-label="Task mode"><button type="button" aria-pressed={taskKind === "change"} disabled={running} onClick={() => setTaskKind("change")}><Code size={18} weight="regular" />Change code</button><button type="button" aria-pressed={taskKind === "ask"} disabled={running} onClick={() => setTaskKind("ask")}><MagnifyingGlass size={18} weight="regular" />Ask repository</button></div><form onSubmit={startTask}><label htmlFor="task" className="sr-only">{taskKind === "ask" ? "Ask a repository question" : "Describe your coding task"}</label><textarea id="task" value={task} onChange={event => setTask(event.target.value)} placeholder={taskKind === "ask" ? "Ask how the committed source works, or where a behavior is implemented…" : "Describe a fix or a feature"} disabled={running} minLength={taskKind === "ask" ? 3 : 10} maxLength={12000} /><div className="composer-footer"><span><GitBranch size={16} weight="regular" />{taskKind === "ask" ? "Committed source · no edits or checks" : "Changes use a separate branch"}</span><Button type="submit" disabled={task.trim().length < (taskKind === "ask" ? 3 : 10) || running || pending === "run"}>{pending === "run" ? "Starting…" : taskKind === "ask" ? "Ask repository" : "Run task"}<ArrowRight size={16} weight="regular" /></Button></div></form>
+            <section className="composer" aria-label="New repository task"><div className="composer-heading"><span className="section-heading">{taskKind === "ask" ? "Ask about this repository" : taskKind === "verify" ? "Verify a branch" : "Describe a change"}</span></div>
+              <div className="query-modes" role="group" aria-label="Task mode"><button type="button" aria-pressed={taskKind === "change"} disabled={running} onClick={() => setTaskKind("change")}><Code size={18} weight="regular" />Change code</button><button type="button" aria-pressed={taskKind === "ask"} disabled={running} onClick={() => setTaskKind("ask")}><MagnifyingGlass size={18} weight="regular" />Ask repository</button><button type="button" aria-pressed={taskKind === "verify"} disabled={running} onClick={() => setTaskKind("verify")}><ShieldCheck size={18} weight="regular" />Verify branch</button></div>{taskKind === "verify" ? <VerifyEntry key={project.id} project={project} disabled={Boolean(running)} onStarted={async started => { setRunId(started.id); setStage("diagnose"); await refresh(); }} /> : <form onSubmit={startTask}><label htmlFor="task" className="sr-only">{taskKind === "ask" ? "Ask a repository question" : "Describe your coding task"}</label><textarea id="task" value={task} onChange={event => setTask(event.target.value)} placeholder={taskKind === "ask" ? "Ask how the committed source works, or where a behavior is implemented…" : "Describe a fix or a feature"} disabled={running} minLength={taskKind === "ask" ? 3 : 10} maxLength={12000} /><div className="composer-footer"><span><GitBranch size={16} weight="regular" />{taskKind === "ask" ? "Committed source · no edits or checks" : "Changes use a separate branch"}</span><Button type="submit" disabled={task.trim().length < (taskKind === "ask" ? 3 : 10) || running || pending === "run"}>{pending === "run" ? "Starting…" : taskKind === "ask" ? "Ask repository" : "Run task"}<ArrowRight size={16} weight="regular" /></Button></div></form>}
             </section>
-            {run && <><RunPanel run={run} stage={stage} setStage={setStage} pending={pending} onAction={action} /><FolderRunActions run={run} project={project} /></>}
+            {run && <><RunPanel run={run} stage={stage} setStage={setStage} pending={pending} onAction={action} onOpenEngines={() => setView("engines")} onOpenContext={() => openProject("context")} />{run.kind !== "verify" && <FolderRunActions run={run} project={project} />}</>}
             {!run && <div className="ready-workbench"><CheckCircle size={18} weight="regular" /><div><h2>Describe your next task</h2><p>Describe one change above. Your patch, checks and review will appear here.</p></div><button className="text-link" onClick={() => setView("engines")}>Configure engines<ArrowRight size={16} weight="regular" /></button></div>}
             <details className="project-setup-disclosure"><summary>Source and execution setup<ArrowRight size={16} weight="regular" /></summary><ProjectReadiness project={project} settings={state.settings} pending={pending === "prepare" || pending === "inspect"} onInspect={() => void perform("inspect", async () => { await api(`projects/${project.id}/inspect`, {}); await refresh(); })} onCheck={() => void prepareProject()} onDetect={() => void prepareProject(true)} onSettings={() => setProfileOpen(true)} onEngines={() => setView("engines")} /></details>
             <div className="project-feature-links"><button onClick={() => openProject()}><FolderSimple size={16} weight="regular" /><span>Repository overview</span><ArrowRight size={16} weight="regular" /></button><button onClick={() => openProject("issues")}><GithubLogo size={16} weight="regular" /><span>Open issues</span><ArrowRight size={16} weight="regular" /></button><button onClick={() => openProject("tests")}><ListChecks size={16} weight="regular" /><span>Validation history</span><ArrowRight size={16} weight="regular" /></button></div>
-          </div>{run && <aside className="evidence-column"><section className="workflow-panel"><div className="panel-heading"><h2>Progress</h2><span className="quiet-label">Attempt {run.attempt}</span></div><div className="workflow-steps">{stages.filter(item => run.phases.some(phase => phase.id === item.id)).map((item, index) => {
+          </div>{run && <aside className="evidence-column"><section className="workflow-panel"><div className="panel-heading"><h2>Progress</h2>{run.kind !== "verify" && <span className="quiet-label">Attempt {run.attempt}</span>}</div><div className="workflow-steps">{stages.filter(item => run.phases.some(phase => phase.id === item.id)).map((item, index) => {
             const phase = run.phases.find(phase => phase.id === item.id);
             const buildingPhase = item.id === "edit" && run.implementationPhases?.find(p => p.status === "building");
             const stepDesc = buildingPhase
@@ -191,7 +194,7 @@ export function Workspace() {
               ? "In progress"
               : phase?.status === "failed" ? "Failed"
               : undefined;
-            return <button key={item.id} onClick={() => setStage(item.id)} className={cn("workflow-step", phase?.status === "running" && "step-running", phase?.status === "done" && "step-done", stage === item.id && "step-selected")} aria-current={stage === item.id ? "step" : undefined}><span className="step-number">{phase?.status === "done" ? <Check size={16} weight="regular" /> : index + 1}</span><span><strong>{item.title}</strong>{stepDesc && <span className="step-description">{stepDesc}</span>}</span>{phase?.status === "failed" && <WarningCircle className="phase-error" size={16} weight="regular" />}</button>;
+            return <button key={item.id} onClick={() => setStage(item.id)} className={cn("workflow-step", phase?.status === "running" && "step-running", phase?.status === "done" && "step-done", stage === item.id && "step-selected")} aria-current={stage === item.id ? "step" : undefined}><span className="step-number">{phase?.status === "done" ? <Check size={16} weight="regular" /> : index + 1}</span><span><strong>{stageTitle(run, item.id, item.title)}</strong>{stepDesc && <span className="step-description">{stepDesc}</span>}</span>{phase?.status === "failed" && <WarningCircle className="phase-error" size={16} weight="regular" />}</button>;
           })}</div></section><button className="memory-shortcut" onClick={() => setView("memory")}><Brain size={18} weight="regular" /><span>Project memory</span><ArrowRight size={16} weight="regular" /></button></aside>}</div></>}
           <footer className="workspace-footer"><span>Changes are kept for your review. Nothing is merged automatically.</span><button className="text-link" onClick={() => setView("engines")}>Manage connections<ArrowUpRight size={16} weight="regular" /></button></footer>
         </>}
@@ -678,7 +681,7 @@ function HistoryView({
                       onClick={() => onSelectRun(item.id, item.projectId)}
                     >
                       <span className="history-task-col">
-                        <strong>{item.task}</strong>
+                        <strong>{runTitle(item)}</strong>
                         <span className="history-outcome-line">{historyReason(item) || formatRunOutcome(item)}</span>
                         <small>{item.projectName} · {item.branch}</small>
                       </span>
@@ -780,7 +783,7 @@ function RecentRunsCard({ runs, onSelectRun }: { runs: Run[]; onSelectRun?: (run
               title={`${item.task} — ${historyReason(item) || formatRunOutcome(item)}`}
             >
               <Status status={item.status} run={item} compact />
-              <span className="chip-task">{item.task}</span>
+              <span className="chip-task">{runTitle(item)}</span>
               <span className="chip-outcome">{historyReason(item) || formatRunOutcome(item)}</span>
             </button>
           ))}
@@ -806,7 +809,7 @@ function ProjectDialog({ open, onOpenChange, project, onSave }: { open: boolean;
   </form></Modal>;
 }
 
-export function RunPanel({ run, stage: requestedStage, setStage, pending, onAction }: { run: Run; stage: PhaseId; setStage: (value: PhaseId) => void; pending: string; onAction: (action: string, note?: string) => Promise<void> }) {
+export function RunPanel({ run, stage: requestedStage, setStage, pending, onAction, onOpenEngines, onOpenContext }: { run: Run; stage: PhaseId; setStage: (value: PhaseId) => void; pending: string; onAction: (action: string, note?: string) => Promise<void>; onOpenEngines?: () => void; onOpenContext?: () => void }) {
   const [note, setNote] = useState(""); const [copied, setCopied] = useState(false);
   const reducedMotion = useReducedMotion();
   useEffect(() => { setNote(""); setCopied(false); }, [run.id]);
@@ -815,10 +818,11 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
   const phase = run.phases.find(phase => phase.id === stage) || { status: "pending", detail: "No phase evidence is available." };
   const statusInfo = getRunStatusInfo(run);
   const canAccept = candidateVerified(run);
+  const verifying = run.kind === "verify";
   return <section className="run-panel">
     <div className="run-panel-header">
       <div className="run-status-cluster">
-        <span className="section-heading">Current attempt</span>
+        <span className="section-heading">{verifying ? "Verification" : "Current attempt"}</span>
         <Status status={run.status} run={run} compact />
         {statusInfo.action && (
           <span className="status-inline-action">
@@ -836,7 +840,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
             )}
           </span>
         )}
-        {run.status === "awaiting_memory" && (
+        {!verifying && run.status === "awaiting_memory" && (
           <span className="status-inline-action">
             <Button size="small" variant="secondary" title={finishExplanation} disabled={Boolean(pending)} onClick={() => onAction("finish")}>
               Finish (keep evidence)
@@ -858,7 +862,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
       </div>
       <span className="run-id">{run.id.slice(0, 8)}</span>
     </div>
-    {run.status === "blocked" && (
+    {run.status === "blocked" && !(verifying && run.verify?.verdict) && (
       <div className="status-action-banner status-action-blocked" role="alert">
         <div className="status-banner-content">
           <WarningOctagon size={18} weight="regular" />
@@ -883,15 +887,15 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
         </div>
       </div>
     )}
-    <h2 className="run-task">{run.task}</h2><div className="run-meta"><span><GitBranch size={16} weight="regular" />{run.branch}</span><span>{dateLabel(run.createdAt)}</span>{run.status === "running" && <button className="text-link" onClick={() => onAction("cancel")} disabled={pending === "cancel"}><Stop size={16} weight="regular" />Stop run</button>}</div>
+    <h2 className="run-task">{runTitle(run)}</h2><div className="run-meta"><span><GitBranch size={16} weight="regular" />{verifying ? run.verify?.headRef : run.branch}</span><span>{dateLabel(run.createdAt)}</span>{run.status === "running" && <button className="text-link" onClick={() => onAction("cancel")} disabled={pending === "cancel"}><Stop size={16} weight="regular" />Stop run</button>}</div>
     {run.error && run.status !== "blocked" && <ErrorMessage message={run.error} />}
-    {run.phaseResume && ["blocked", "failed", "cancelled"].includes(run.status) && <div className="run-action-bar"><p>Completed phase work is preserved. Resume checks that this candidate is unchanged before continuing.</p><Button size="small" disabled={Boolean(pending)} onClick={() => onAction("resume")}>Resume phase {run.implementationPhases?.[run.phaseResume.index]?.number ?? run.phaseResume.index + 1}<ArrowRight size={16} weight="regular" /></Button></div>}
-    <CandidateReceipt run={run} />
-    <div className="evidence-tabs" role="tablist" aria-label="Run evidence">{evidenceStages.map((item, index) => <button role="tab" tabIndex={stage === item.id ? 0 : -1} aria-selected={stage === item.id} aria-controls={`evidence-${item.id}`} id={`tab-${item.id}`} key={item.id} onClick={() => setStage(item.id)} onKeyDown={event => { const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0; if (offset) { event.preventDefault(); const next = evidenceStages[(index + offset + evidenceStages.length) % evidenceStages.length].id; setStage(next); document.getElementById(`tab-${next}`)?.focus(); } }} className={cn(stage === item.id && "selected")}>{({ prepare: "Prepare", diagnose: "Diagnose", plan: "Implementation plan", recall: "Context", edit: "Patch", validate: "Checks", review: "Review", remember: "Memory" })[item.id]}{item.id === "review" && run.findings.length > 0 && <span>{run.findings.length}</span>}</button>)}</div>
+    {!verifying && run.phaseResume && ["blocked", "failed", "cancelled"].includes(run.status) && <div className="run-action-bar"><p>Completed phase work is preserved. Resume checks that this candidate is unchanged before continuing.</p><Button size="small" disabled={Boolean(pending)} onClick={() => onAction("resume")}>Resume phase {run.implementationPhases?.[run.phaseResume.index]?.number ?? run.phaseResume.index + 1}<ArrowRight size={16} weight="regular" /></Button></div>}
+    {verifying ? <><VerifyResult run={run} onOpenEngines={onOpenEngines} onOpenContext={onOpenContext} /><div className="verify-section"><CheckComparison run={run} /></div></> : <CandidateReceipt run={run} />}
+    <div className="evidence-tabs" role="tablist" aria-label="Run evidence">{evidenceStages.map((item, index) => <button role="tab" tabIndex={stage === item.id ? 0 : -1} aria-selected={stage === item.id} aria-controls={`evidence-${item.id}`} id={`tab-${item.id}`} key={item.id} onClick={() => setStage(item.id)} onKeyDown={event => { const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0; if (offset) { event.preventDefault(); const next = evidenceStages[(index + offset + evidenceStages.length) % evidenceStages.length].id; setStage(next); document.getElementById(`tab-${next}`)?.focus(); } }} className={cn(stage === item.id && "selected")}>{({ prepare: "Prepare", diagnose: verifying ? "Base checks" : "Diagnose", plan: "Implementation plan", recall: "Context", edit: "Patch", validate: verifying ? "Head checks" : "Checks", review: "Review", remember: "Memory" })[item.id]}{item.id === "review" && run.findings.length > 0 && <span>{run.findings.length}</span>}</button>)}</div>
     <motion.div key={stage} className="evidence-content" role="tabpanel" id={`evidence-${stage}`} aria-labelledby={`tab-${stage}`} initial={{ opacity: .75 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? .08 : .16 }}>
-      <div className="evidence-label"><strong>{stages.find(item => item.id === stage)?.title}</strong><span className={cn("phase-state", `phase-${phase.status}`)}>{phase.status}</span></div>
+      <div className="evidence-label"><strong>{stageTitle(run, stage, stages.find(item => item.id === stage)?.title || "")}</strong><span className={cn("phase-state", `phase-${phase.status}`)}>{phase.status}</span></div>
       {stage === "prepare" && <EmptyEvidence icon={<GitBranch size={24} weight="regular" />} text={`${phase.detail}. Dependency setup output is preserved in the activity log. Baseline commit: ${run.baseSha.slice(0, 12)}.`} />}
-      {stage === "diagnose" && <><CheckComparison run={run} /><p className="diagnostic-caption">Locations and messages below are extracted from failing command output. They are observations, not a proven cause.</p>{run.baseline?.checks.length ? <CheckEvidence checks={run.baseline.checks} prefix="baseline" /> : <EmptyEvidence icon={<ListChecks size={24} weight="regular" />} text={phase.detail} />}</>}
+      {stage === "diagnose" && <>{!verifying && <CheckComparison run={run} />}<p className="diagnostic-caption">Locations and messages below are extracted from failing command output. They are observations, not a proven cause.</p>{run.baseline?.checks.length ? <CheckEvidence checks={run.baseline.checks} prefix="baseline" /> : <EmptyEvidence icon={<ListChecks size={24} weight="regular" />} text={phase.detail} />}</>}
       {stage === "recall" && <>{run.facts.length ? run.facts.map(fact => <FactRow key={fact.uuid} fact={fact} />) : <EmptyEvidence icon={<Brain size={24} weight="regular" />} text={phase.status === "done" ? "No matching project memory was found. This run starts with repository context." : phase.detail} />}</>}
       {stage === "edit" && <>
         {run.implementationPhases && run.implementationPhases.length > 0 && (
@@ -935,7 +939,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
         )}
         {run.diff ? <><div className="diff-heading"><span>{run.changedFiles.length} changed file(s)</span><a className="text-link" href={`/api/runs/${run.id}/patch`} download><DownloadSimple size={16} weight="regular" />Download patch</a></div><div className="diff-view"><pre>{run.diff.split("\n").map((line, index) => <span key={index} className={cn("diff-line", line.startsWith("+") && "diff-add", line.startsWith("-") && "diff-remove", line.startsWith("@@") && "diff-location")}>{line || " "}</span>)}</pre></div></> : <EmptyEvidence icon={<FileCode size={24} weight="regular" />} text={phase.status === "running" ? "Coding engine is building the implementation phases. Active progress is displayed above." : "The patch will appear after Coding engine completes its edits."} />}
       </>}
-      {stage === "validate" && <><CheckComparison run={run} />{run.checks.length ? <CheckEvidence checks={run.checks} prefix={`candidate-${run.attempt}`} /> : <EmptyEvidence icon={<ListChecks size={24} weight="regular" />} text="Candidate results appear after Coding engine edits. A passing baseline does not claim the candidate passed." />}</>}
+      {stage === "validate" && <>{!verifying && <CheckComparison run={run} />}{run.checks.length ? <CheckEvidence checks={run.checks} prefix={`candidate-${run.attempt}`} /> : <EmptyEvidence icon={<ListChecks size={24} weight="regular" />} text="Candidate results appear after Coding engine edits. A passing baseline does not claim the candidate passed." />}</>}
       {stage === "review" && <><ReviewCoverage run={run} />{run.reviewError && <ErrorMessage message={run.reviewError} />}{run.reviewedSha && <p className="review-sha">Reviewed commit <code>{run.reviewedSha.slice(0, 12)}</code></p>}{run.findings.map(finding => <article className="finding" key={finding.id}><div><span className="finding-severity">{finding.severity}</span><code>{finding.file}{finding.line ? `:${finding.line}` : ""}</code></div><p>{finding.body}</p></article>)}{!run.findings.length && <EmptyEvidence icon={phase.status === "done" ? <CheckCircle size={24} weight="regular" /> : <Code size={24} weight="regular" />} text={phase.status === "done" ? "The configured reviewer returned no findings for this candidate. This feedback is not a guarantee of correctness." : phase.detail || "Review findings appear after the checks pass."} />}</>}
       {stage === "plan" && (
         <div className="plan-display-container">
@@ -995,8 +999,8 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
       {stage === "edit" && run.kind === "ask" && <section className="repository-answer" aria-label="Repository answer"><div className="evidence-provenance"><span className="source-badge">Model interpretation</span>{run.baseSha && <code className="commit-tag" title={run.baseSha}>{run.baseSha.slice(0, 12)}</code>}</div><p>Read-only answer from committed source. No code changes, test passes or completed candidate review are claimed.</p>{run.answer ? <div className="answer-prose">{run.answer}</div> : <p>The answer will appear after the source question completes.</p>}</section>}
       {stage === "remember" && <>{run.memoryReceipts?.length ? <div className="memory-receipts"><p>Important outcomes are saved automatically. Diagnostic history is kept separate from checked solutions.</p>{run.memoryReceipts.map(receipt => <div key={receipt.id}><span>{receipt.kind === "accepted" ? "Accepted convention" : receipt.kind === "diagnostic" ? "Diagnostic outcome" : "Checked candidate"}</span><Status status={receipt.status === "pending" ? "blocked" : "completed"}>{receipt.status === "synced" ? "Graph synchronized" : ["local", "local_only"].includes(receipt.status) ? "Saved locally" : "Saved locally · sync pending"}</Status>{receipt.error && <small>{receipt.error}</small>}</div>)}</div> : <EmptyEvidence icon={<Brain size={24} weight="regular" />} text={phase.status === "skipped" ? "This historical run predates automatic memory. Its existing evidence is preserved." : "Run outcomes will be saved automatically, with their verification status and source commit."} />}{run.memoryNote && <div className="accepted-note"><CheckCircle size={18} weight="regular" /><p>{run.memoryNote}</p><small>{phase.detail}</small></div>}</>}
     </motion.div>
-    {run.status === "awaiting_fix" && <div className="run-action-bar"><p>{run.findings.length} finding(s) to inspect. {run.attempt >= run.settings.maxAttempts ? "The attempt limit has been reached." : "Send them to Coding engine for another attempt."}</p><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish with findings</Button><Button size="small" disabled={Boolean(pending) || run.attempt >= run.settings.maxAttempts} onClick={() => onAction("fix")}>Repair findings<ArrowRight size={16} weight="regular" /></Button></div></div>}
-    {run.status === "awaiting_memory" && <div className="remember-form"><label htmlFor="memory-note">Add an accepted convention</label><p>{canAccept ? "The outcome is already saved. Add a specific lesson to accept it as a project convention, or finish without one. Finishing keeps the candidate and recorded evidence." : "This candidate has no complete matching check and review evidence. Finish to keep it as diagnostics; an accepted convention requires completed checks and review."}</p>{run.reviewError && <ErrorMessage message={run.reviewError} />}<textarea disabled={!canAccept} id="memory-note" rows={3} maxLength={6000} value={note} onChange={event => setNote(event.target.value)} placeholder="For this project, preserve… Its commit and check results will be attached." /><div><Button variant="secondary" size="small" title={finishExplanation} disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish (keep evidence)</Button><Button size="small" disabled={!canAccept || !note.trim() || Boolean(pending)} onClick={() => onAction("remember", note)}>Accept convention<Brain size={16} weight="regular" /></Button></div></div>}
+    {!verifying && run.status === "awaiting_fix" && <div className="run-action-bar"><p>{run.findings.length} finding(s) to inspect. {run.attempt >= run.settings.maxAttempts ? "The attempt limit has been reached." : "Send them to Coding engine for another attempt."}</p><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish with findings</Button><Button size="small" disabled={Boolean(pending) || run.attempt >= run.settings.maxAttempts} onClick={() => onAction("fix")}>Repair findings<ArrowRight size={16} weight="regular" /></Button></div></div>}
+    {!verifying && run.status === "awaiting_memory" && <div className="remember-form"><label htmlFor="memory-note">Add an accepted convention</label><p>{canAccept ? "The outcome is already saved. Add a specific lesson to accept it as a project convention, or finish without one. Finishing keeps the candidate and recorded evidence." : "This candidate has no complete matching check and review evidence. Finish to keep it as diagnostics; an accepted convention requires completed checks and review."}</p>{run.reviewError && <ErrorMessage message={run.reviewError} />}<textarea disabled={!canAccept} id="memory-note" rows={3} maxLength={6000} value={note} onChange={event => setNote(event.target.value)} placeholder="For this project, preserve… Its commit and check results will be attached." /><div><Button variant="secondary" size="small" title={finishExplanation} disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish (keep evidence)</Button><Button size="small" disabled={!canAccept || !note.trim() || Boolean(pending)} onClick={() => onAction("remember", note)}>Accept convention<Brain size={16} weight="regular" /></Button></div></div>}
     {run.worktree && <div className="worktree-path"><span>Worktree</span><code>{run.worktree}</code><button className="icon-button" aria-label="Copy worktree path" onClick={async () => { await navigator.clipboard.writeText(run.worktree); setCopied(true); setTimeout(() => setCopied(false), 1800); }}>{copied ? <Check size={16} weight="regular" /> : <Copy size={16} weight="regular" />}</button></div>}
     <RunPerformance run={run} />
     <ActivityLog key={run.id} run={run} />
@@ -1025,12 +1029,13 @@ function CheckComparison({ run }: { run: Run }) {
   const failures = baseline.checks.filter(check => !checkPassed(check));
   const review = run.phases.find(phase => phase.id === "review");
   const reviewed = Boolean(run.reviewedSha) && review?.status === "done";
-  return <section className="check-comparison" aria-label="Baseline and candidate comparison">
-    <h3>Before and after repair</h3>
-    <p>{!baseline.completedAt ? "Baseline incomplete. Results below show only commands captured so far." : failures.length ? `${failures.length} of ${baseline.checks.length} baseline command(s) did not pass.` : "All baseline checks passed. No failing baseline was observed; this task can still add a feature or refactor."}</p>
-    <div className="comparison-table-wrap"><table><caption className="sr-only">Configured command outcomes before Coding engine edits and in candidate attempt {run.attempt}</caption><thead><tr><th scope="col">Evidence</th><th scope="col">Before repair</th><th scope="col">Candidate{run.attempt ? ` · ${run.attempt}` : ""}</th></tr></thead><tbody>
+  const verifying = run.kind === "verify";
+  return <section className="check-comparison" aria-label={verifying ? "Base and head comparison" : "Baseline and candidate comparison"}>
+    <h3>{verifying ? "Checks at base and head" : "Before and after repair"}</h3>
+    <p>{!baseline.completedAt ? "Baseline incomplete. Results below show only commands captured so far." : verifying ? failures.length ? `${failures.length} of ${baseline.checks.length} check(s) did not pass at the base commit.` : "All checks passed at the base commit." : failures.length ? `${failures.length} of ${baseline.checks.length} baseline command(s) did not pass.` : "All baseline checks passed. No failing baseline was observed; this task can still add a feature or refactor."}</p>
+    <div className="comparison-table-wrap"><table><caption className="sr-only">{verifying ? "Configured command outcomes at the base and head commits" : `Configured command outcomes before Coding engine edits and in candidate attempt ${run.attempt}`}</caption><thead><tr><th scope="col">Evidence</th><th scope="col">{verifying ? `Base · ${run.baseSha.slice(0, 8)}` : "Before repair"}</th><th scope="col">{verifying ? `Head · ${run.candidateSha.slice(0, 8)}` : `Candidate${run.attempt ? ` · ${run.attempt}` : ""}`}</th></tr></thead><tbody>
       {baseline.plan.map((command, index) => <tr key={index}><th scope="row"><span>Check {index + 1}</span><code>{command.command} {command.args.join(" ")}</code></th><td className={baseline.checks[index] ? checkPassed(baseline.checks[index]) ? "check-pass" : "check-fail" : ""}>{baseline.checks[index] ? checkLabel(baseline.checks[index]) : "Not run"}</td><td className={run.checks[index] ? checkPassed(run.checks[index]) ? "check-pass" : "check-fail" : ""}>{run.checks[index] ? checkLabel(run.checks[index]) : "Not run"}</td></tr>)}
-      <tr><th scope="row">Code review</th><td>Not run on baseline</td><td>{reviewed ? `${run.findings.length} finding(s) · ${run.reviewedSha.slice(0, 8)}` : review?.status === "running" ? "Review in progress" : review?.status === "failed" ? "Review incomplete" : "Not yet run"}</td></tr>
+      {!verifying && <tr><th scope="row">Code review</th><td>Not run on baseline</td><td>{reviewed ? `${run.findings.length} finding(s) · ${run.reviewedSha.slice(0, 8)}` : review?.status === "running" ? "Review in progress" : review?.status === "failed" ? "Review incomplete" : "Not yet run"}</td></tr>}
     </tbody></table></div>
     <small>Base <code>{run.baseSha.slice(0, 12)}</code> · Same configured commands and runtime selection. Results apply to these checks; no root cause is inferred.</small>
   </section>;

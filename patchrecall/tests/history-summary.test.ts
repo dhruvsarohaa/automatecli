@@ -331,3 +331,9 @@ test("Api exposes GET /api/runs/compare?a=:id&b=:id endpoint", async () => {
   }
 });
 
+
+test("formatRunOutcome states a verify run's verdict reason, but a stopped verify run reads as stopped", () => {
+  const run: Partial<Run> = { kind: "verify", status: "completed", changedFiles: ["a.ts"], verify: { headRef: "fix-branch", integrity: [], verdict: { status: "verified", reasons: ["All 2 check(s) pass on the candidate commit abc12345."] } } };
+  assert.equal(formatRunOutcome(run), "All 2 check(s) pass on the candidate commit abc12345.");
+  assert.match(formatRunOutcome({ ...run, status: "cancelled" }), /^Stopped by you/);
+});

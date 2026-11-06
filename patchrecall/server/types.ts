@@ -131,7 +131,7 @@ export type VerifyVerdict = { status: "verified" | "needs_attention" | "blocked"
 export type ReviewerKind = "local" | "hosted" | "saved-settings";
 /** Recorded in the evidence. The endpoint is a host (and port) only: never a path, a query or a key. */
 export type ReviewerRecord = { kind: ReviewerKind; engine: string | null; model: string | null; endpointHost: string | null };
-export type VerifyState = { headRef: string; baseRef?: string; diffSha256?: string; integrity: IntegrityFlag[]; reviewEngine?: string; reviewerKind?: ReviewerKind; reviewer?: ReviewerRecord; reviewHint?: string; verdict?: VerifyVerdict };
+export type VerifyState = { headRef: string; baseRef?: string; diffSha256?: string; integrity: IntegrityFlag[]; reviewEngine?: string; reviewerKind?: ReviewerKind; reviewer?: ReviewerRecord; reviewHint?: string; reviewerUnavailable?: boolean; verdict?: VerifyVerdict };
 export type Run = {
   metrics?: import("./run-metrics").RunMetrics;
   revision?: number;

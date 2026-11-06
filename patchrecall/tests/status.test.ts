@@ -135,3 +135,31 @@ test("getRunStatusInfo handles completed, running, failed, and cancelled states"
   assert.equal(getRunStatusInfo({ status: "cancelled" }).label, "Stopped by you");
   assert.equal(getRunStatusInfo({ status: "cancelled" }).iconName, "cancelled");
 });
+
+const verifyRun = (status: Run["status"], verdict?: NonNullable<Run["verify"]>["verdict"]): Partial<Run> => ({ kind: "verify", status, error: status === "blocked" ? "Review did not complete: raw internal error." : undefined, verify: { headRef: "fix-branch", integrity: [], ...(verdict ? { verdict } : {}) } });
+
+test("a verify run is labelled by its verdict, whether it ended completed or blocked", () => {
+  const verified = getRunStatusInfo(verifyRun("completed", { status: "verified", reasons: ["All 2 check(s) pass."] }));
+  assert.equal(verified.label, "Verified");
+  assert.equal(verified.iconName, "completed");
+  const attention = getRunStatusInfo(verifyRun("completed", { status: "needs_attention", reasons: ["Review reported 1 finding(s)."] }));
+  assert.equal(attention.label, "Needs attention");
+  assert.equal(attention.iconName, "awaiting_fix");
+  const blocked = getRunStatusInfo(verifyRun("blocked", { status: "blocked", reasons: ["Check 1 passed at baseline and fails on the candidate.", "Second reason."] }));
+  assert.equal(blocked.status, "blocked");
+  assert.equal(blocked.label, "Blocked");
+  assert.equal(blocked.iconName, "blocked");
+  assert.equal(blocked.explanation, "Check 1 passed at baseline and fails on the candidate. Second reason.");
+});
+
+test("a stopped or running verify run keeps its run status even when a verdict was recorded while it unwound", () => {
+  const stopped = getRunStatusInfo(verifyRun("cancelled", { status: "blocked", reasons: ["Verification stopped before it finished: Stopped by you."] }));
+  assert.equal(stopped.label, "Stopped by you");
+  const running = getRunStatusInfo(verifyRun("running"));
+  assert.equal(running.label, "In progress");
+  assert.equal(running.iconName, "running");
+});
+
+test("a blocked verify run without a verdict falls back to the generic blocked status", () => {
+  assert.match(getRunStatusInfo(verifyRun("blocked")).label, /^Blocked: /);
+});

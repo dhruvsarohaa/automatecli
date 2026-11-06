@@ -193,7 +193,7 @@ npm run typecheck
 npm run build
 ```
 
-The suite has 307 tests across 38 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
+The suite has 331 tests across 40 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
 
 Opt-in verifiers exercise real engines and consume provider requests:
 

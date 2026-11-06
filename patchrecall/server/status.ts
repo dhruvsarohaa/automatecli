@@ -1,4 +1,4 @@
-import type { Run, RunStatus } from "./types";
+import type { Run, RunStatus, VerifyVerdict } from "./types";
 import { checkPassed } from "./diagnostics";
 
 export interface RunStatusAction {
@@ -18,8 +18,18 @@ export interface RunStatusInfo {
   actions?: RunStatusAction[];
 }
 
+/** What a verify run's verdict is called wherever a status label is shown. */
+export const verifyVerdictLabels: Record<VerifyVerdict["status"], string> = { verified: "Verified", needs_attention: "Needs attention", blocked: "Blocked" };
+
 export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
   const status: RunStatus = run?.status || "running";
+
+  // A verify run ends as completed (verified, needs attention) or blocked (evidence missing or a check regressed). Its verdict, not the
+  // generic run status, is the outcome. A stopped run keeps its stopped status even though a verdict was recorded while it unwound.
+  if (run?.kind === "verify" && run.verify?.verdict && (status === "completed" || status === "blocked" || status === "failed")) {
+    const verdict = run.verify.verdict, label = verifyVerdictLabels[verdict.status];
+    return { status, label, shortLabel: label, iconName: verdict.status === "verified" ? "completed" : verdict.status === "blocked" ? "blocked" : "awaiting_fix", explanation: verdict.reasons.join(" ") };
+  }
 
   switch (status) {
     case "blocked": {
@@ -149,11 +159,6 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
 
     case "completed": {
       if (run?.kind === "ask") return { status, label: "Answered", shortLabel: "Answered", iconName: "completed", explanation: "Answer saved from committed repository source. No repository changes or test passes were claimed." };
-      if (run?.kind === "verify" && run.verify?.verdict) {
-        const verdict = run.verify.verdict;
-        const label = { verified: "Verified", needs_attention: "Verify: needs attention", blocked: "Verify: blocked" }[verdict.status];
-        return { status, label, shortLabel: label, iconName: verdict.status === "verified" ? "completed" : verdict.status === "blocked" ? "blocked" : "awaiting_fix", explanation: verdict.reasons.join(" ") };
-      }
       if (run?.reviewError) return { status, label: "Finished · unreviewed", shortLabel: "Unreviewed", iconName: "awaiting_fix", explanation: "Configured checks passed. Hosted review did not complete; the candidate and diagnostic evidence were retained." };
       return {
         status: "completed",
@@ -165,6 +170,7 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
     }
 
     case "running": {
+      if (run?.kind === "verify") return { status: "running", label: "In progress", shortLabel: "In progress", explanation: "Running the configured checks at the base and head, then reviewing the head.", iconName: "running" };
       const attempt = run?.attempt || 1;
       return {
         status: "running",
