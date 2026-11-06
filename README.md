@@ -193,7 +193,7 @@ npm run typecheck
 npm run build
 ```
 
-The suite has 345 tests across 41 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
+The suite has 373 tests across 43 files. They use real temporary Git repositories, clones, worktrees, subprocesses and HTTP, with deterministic stand-ins for the model and review services. Passing tests show the orchestration works. They say nothing about model quality.
 
 Opt-in verifiers exercise real engines and consume provider requests:
 
@@ -222,6 +222,8 @@ npm run eval -- --pilot --fixtures fixture-01-off-by-one --repeats 1 # a pilot: 
 ```
 
 `npm run eval` reads the app's saved settings and credentials without writing them (`--settings <dir>` points it at another data directory). A pilot is labelled pilot in every record and summary and is not a result. Output goes to `evaluation/runs/<timestamp>/`, which git ignores: `runs.jsonl` (one line per run), `summary.json`, `summary.md` and `artifacts/`. Two of the twelve fixtures (`fixture-11-retry-predicate`, `fixture-12-event-emitter`) have a hidden test that already passes on the buggy code, so the harness leaves them out.
+
+**SWE-bench Verified (Phase 3).** The same two questions are built to run on 100 SWE-bench Verified instances, graded only by the official SWE-bench Docker harness. [`evaluation/swebench/PROTOCOL.md`](evaluation/swebench/PROTOCOL.md) fixes the selection (seeded, stratified by repository), the leak controls, the judges and the analysis (a paired exact McNemar test for the loop, Wilson intervals for the false-verified rate), and it has placeholders that must be filled and committed before a registered run. The agent sees a typed six-field view of each instance, never the gold patch, the tests or the hints, and the loop's check runs only the repository's own existing tests that relate to the changed files, inside the instance's official image. The harness is built and tested with stand-ins; **no model has been run and there are no results**. Setup and run order are in [`evaluation/swebench/README.md`](evaluation/swebench/README.md); the commands are `npm run swebench -- select | run | grade | gold-check`.
 
 ## Status
 
