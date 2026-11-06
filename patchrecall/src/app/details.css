@@ -1,0 +1,293 @@
+/* Pass 7: predictable surfaces, keyboard focus and state feedback. */
+/* Frosted surfaces adapted from the supplied reference. */
+html[data-theme] body :is(.sidebar, .topbar) {
+  background: rgba(247, 249, 251, .88); -webkit-backdrop-filter: blur(24px) saturate(145%); backdrop-filter: blur(24px) saturate(145%);
+}
+html[data-theme="dark"] body :is(.sidebar, .topbar) { background: rgba(17, 20, 24, .86); }
+html[data-theme] body :is(.composer, .run-panel, .project-insights, .memory-search-surface, .history-table, .performance-disclosure, .coding-connection, .connection-disclosure, .memory-storage) {
+  background-color: rgba(255, 255, 255, .91);
+  -webkit-backdrop-filter: blur(20px) saturate(145%); backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 8px 24px rgba(21, 31, 38, .07);
+}
+html[data-theme="dark"] body :is(.composer, .run-panel, .project-insights, .memory-search-surface, .history-table, .performance-disclosure, .coding-connection, .connection-disclosure, .memory-storage) {
+  background-color: rgba(27, 32, 36, .9);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 12px 32px rgba(0, 0, 0, .3);
+}
+html body :is(.button, .theme-trigger, .query-modes button, .insight-tabs button) { position: relative; isolation: isolate; overflow: hidden; }
+html body :is(.button, .theme-trigger) { border-radius: 999px; }
+html body :is(.button, .theme-trigger, .query-modes button, .insight-tabs button)::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
+  background: linear-gradient(115deg, transparent 20%, rgba(255, 255, 255, .42) 48%, transparent 76%);
+  transform: translateX(-130%); transition: transform 650ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  html body :is(.button, .theme-trigger, .query-modes button, .insight-tabs button):hover::after { transform: translateX(130%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html body :is(.button, .theme-trigger, .query-modes button, .insight-tabs button)::after { display: none; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html[data-theme] body :is(.sidebar, .topbar, .composer, .run-panel, .project-insights, .memory-search-surface, .history-table, .performance-disclosure, .coding-connection, .connection-disclosure, .memory-storage) { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+/* Shared visual hierarchy for the project workspace. */
+html body .page-title h1 { letter-spacing: -.025em; font-weight: 500; }
+html body .page-title p { max-width: 68ch; line-height: 1.55; }
+html body .topbar { background: var(--surface); }
+html body :is(.composer, .run-panel, .project-insights, .memory-search-surface, .history-table, .performance-disclosure, .coding-connection, .connection-disclosure) {
+  border-color: var(--border);
+  border-radius: 12px;
+}
+html body :is(.flow-link, .history-row, .connection-disclosure > summary, .memory-document) {
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+@media (hover: hover) {
+  html body :is(.flow-link, .history-row, .connection-disclosure > summary):hover { background-color: var(--surface-raised); }
+}
+html body .memory-storage { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+html body .memory-storage > summary { min-height: 56px; padding: 12px 16px; }
+html body .memory-search-surface { overflow: hidden; }
+html body .history-day-header { background: var(--surface-raised); }
+html body .history-row { padding-block: 16px; }
+html body .performance-facts { gap: 24px 32px; }
+html body .performance-facts dd { font-variant-numeric: tabular-nums; }
+html body .connection-disclosure > summary { min-height: 72px; border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  html body :is(.flow-link, .history-row, .connection-disclosure > summary, .memory-document) { transition: none; }
+}
+/* Shared tactile feedback across the application. */
+@media (hover: hover) {
+  :is(.button, .nav-item, .repository-item, .theme-trigger) { transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out; }
+}
+:is(.button, .nav-item, .repository-item, .theme-trigger):active:not(:disabled) { filter: brightness(.96); }
+@media (prefers-reduced-motion: reduce) {
+  :is(.button, .nav-item, .repository-item, .theme-trigger) { transition: none; }
+}
+:is(button, a, input, select, textarea, summary, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
+}
+.credential-input input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.credential-input:has(input:focus-visible) { outline: none; }
+.atlas-node:focus-visible rect { stroke: var(--accent); stroke-width: 2px; }
+
+.modal-content { border-radius: var(--radius-modal); box-shadow: var(--shadow-modal); padding: var(--panel-padding); }
+.modal-actions { gap: var(--space-4); flex-wrap: wrap; }
+.modal-actions .button-danger { margin-inline-start: var(--space-6); }
+.credential-field .credential-remove { margin-top: var(--space-4); }
+
+.insight-empty, .loading-page, .table-empty {
+  max-width: 480px;
+  margin-inline: auto;
+  gap: var(--space-4);
+}
+.insight-empty h2, .table-empty h2 { font-size: 16px; line-height: 24px; }
+.insight-empty p, .insight-empty small, .loading-page p, .table-empty p,
+.error-message, .insight-notice { font-size: 14px; line-height: 22px; }
+.insight-empty .button, .table-empty .button { min-height: 44px; }
+@media (max-width: 767px) {
+  .modal-actions .button-danger { margin-inline-start: 0; }
+}
+
+/* Frosted controls: retain semantic colors and clear selected states. */
+html body :is(.button, .icon-button, .theme-trigger, .query-modes button, .insight-tabs button, .source-switch button, .history-filter-pills button) {
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  transition: transform 160ms cubic-bezier(.23, 1, .32, 1), background-color 160ms ease, border-color 160ms ease;
+}
+html body :is(.button-secondary, .theme-trigger) {
+  background-color: color-mix(in srgb, var(--surface) 78%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 55%, transparent), 0 1px 3px rgb(20 30 35 / 8%);
+}
+html body .button-primary:not(:disabled) {
+  background-color: color-mix(in srgb, var(--action-fill) 94%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%), 0 1px 3px rgb(20 30 35 / 10%);
+}
+html body :is(.query-modes button[aria-pressed="true"], .insight-tabs button[aria-pressed="true"], .source-switch button[aria-pressed="true"], .history-filter-pills button[aria-selected="true"]) {
+  background-color: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 48%, transparent), 0 1px 3px rgb(20 30 35 / 8%);
+}
+html body :is(.button, .icon-button, .theme-trigger, .query-modes button, .insight-tabs button, .source-switch button, .history-filter-pills button):active:not(:disabled) {
+  transform: scale(.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  html body :is(.button, .icon-button, .theme-trigger, .query-modes button, .insight-tabs button, .source-switch button, .history-filter-pills button) { transition: none; }
+  html body :is(.button, .icon-button, .theme-trigger, .query-modes button, .insight-tabs button, .source-switch button, .history-filter-pills button):active { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html body :is(.button, .icon-button, .theme-trigger, .query-modes button, .insight-tabs button, .source-switch button, .history-filter-pills button) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html body :is(.button-secondary, .theme-trigger) { background-color: var(--surface); }
+  html body .button-primary:not(:disabled) { background-color: var(--action-fill); }
+  html body :is(.query-modes button[aria-pressed="true"], .insight-tabs button[aria-pressed="true"], .source-switch button[aria-pressed="true"], .history-filter-pills button[aria-selected="true"]) { background-color: var(--surface-raised); }
+}
+
+/* The source graph and candidate receipt use recorded evidence as the visual. */
+.atlas-edge { stroke-width: 1; }
+.atlas-edge-active { stroke-width: 2; }
+.atlas-node text { font-size: 12px; }
+.atlas-node-selected rect { stroke-width: 2; }
+.candidate-receipt { margin: 0 var(--panel-padding) var(--space-4); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); color: var(--text-primary); }
+.candidate-receipt[data-verified="true"] { background: var(--success-surface); }
+.candidate-receipt-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); font-size: 14px; line-height: 22px; }
+.candidate-receipt-heading span, .candidate-receipt dt { color: var(--text-secondary); }
+.candidate-receipt-heading strong { font-weight: var(--weight-medium); }
+.candidate-receipt[data-verified="true"] .candidate-receipt-heading strong { color: var(--success-text); }
+.candidate-receipt dl { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin: var(--space-2) 0 0; }
+.candidate-receipt dl > div { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; min-width: 0; font-size: 14px; line-height: 22px; }
+.candidate-receipt dd { margin: 0; overflow-wrap: anywhere; }
+.candidate-receipt code { font: 400 12px/16px var(--font-mono); }
+.candidate-receipt p { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: 13px; line-height: 20px; }
+
+/* Theme choices use the same controls and surfaces as the rest of the app. */
+html body .theme-control { position: relative; height: auto; padding: 0; border: 0; background: transparent; }
+html body .theme-trigger {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--surface); color: var(--text-primary); font: inherit; font-size: var(--text-meta);
+}
+html body .theme-trigger:hover, html body .theme-trigger[aria-expanded="true"] { background: var(--surface-raised); }
+html body .theme-options {
+  position: absolute; z-index: 50; top: calc(100% + 8px); right: 0; width: 152px;
+  padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .12);
+}
+html body .theme-options button {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px;
+  border: 0; border-radius: 4px; background: transparent; color: var(--text-primary);
+  text-align: left; font: inherit; font-size: var(--text-support);
+}
+html body .theme-options button span { flex: 1; }
+html body .theme-options button:hover, html body .theme-options button[aria-pressed="true"] { background: var(--surface-raised); }
+
+/* Workbench: keep task entry quiet and let recorded evidence carry the detail. */
+html .view-workspace .workbench-context {
+  gap: 24px;
+  padding: 0 0 24px;
+  color: var(--text-secondary);
+}
+html .view-workspace .composer-heading { padding: 16px 24px 0; }
+html .view-workspace .composer-heading .section-heading {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: var(--weight-medium);
+}
+html .view-workspace .query-modes { gap: 4px; padding: 8px 24px 0; }
+html .view-workspace .query-modes button { border-radius: var(--radius-control); }
+html body .view-workspace .composer textarea { min-height: 224px; padding: 12px 24px; line-height: 24px; }
+/* The writing area and its surrounding panel share one focus boundary. */
+html body .view-workspace .composer textarea:focus-visible { outline: none !important; }
+html body .view-workspace .composer:has(textarea:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (forced-colors: active) {
+  html body .view-workspace .composer:has(textarea:focus-visible) { outline-color: Highlight; }
+}
+html .view-workspace .composer-footer { padding: 8px 24px; background: var(--surface); }
+
+/* Keep repository context compact so the task area leads the Workbench. */
+html body .view-workspace > .page-title { margin-bottom: 8px; }
+html body .view-workspace .workbench-context { gap: 8px 20px; padding: 0 0 16px; margin-bottom: 0; }
+html body .view-workspace .workbench-context button { min-height: 44px; }
+
+/* Project views are controls, with the same selected surface as task modes. */
+html body .project-insights > .insight-toolbar { background: var(--surface); padding: 8px 16px; }
+html body .insight-toolbar .insight-tabs { gap: 4px; padding: 0; background: transparent; }
+html body .insight-toolbar .insight-tabs button {
+  min-height: 44px; padding: 8px 12px; border: 0; border-radius: var(--radius-control);
+  background: transparent; color: var(--text-secondary); font-size: var(--text-support);
+}
+html body .insight-toolbar .insight-tabs button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text-primary); box-shadow: none; }
+@media (hover: hover) {
+  html body .insight-toolbar .insight-tabs button:hover { background: var(--surface-raised); color: var(--text-primary); }
+}
+html .view-workspace .run-panel { margin-top: 24px; }
+/* Recorded attempt details read as one ledger inside the existing panel. */
+html[data-theme] body .view-workspace :is(.composer, .run-panel) { box-shadow: 0 1px 3px rgba(20, 30, 35, .05); }
+html[data-theme] body .view-workspace .run-panel > .performance-disclosure {
+  margin-block: 16px; padding: 0 16px; border-radius: var(--radius-control);
+  background: var(--surface); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html[data-theme] body .view-workspace .run-panel > .performance-disclosure > summary {
+  min-height: 48px; padding: 14px 0;
+}
+html[data-theme] body .view-workspace .run-panel > .performance-disclosure > summary > span { margin-inline-start: 12px; }
+@media (max-width: 600px) {
+  html[data-theme] body .view-workspace .run-panel > .performance-disclosure > summary > span { margin: 4px 0 0; }
+}
+html[data-theme] body .view-workspace .run-panel > .performance-disclosure[open] { padding-bottom: 16px; }
+html body .view-workspace .empty-evidence { min-height: 104px; padding: 16px; gap: 8px; }
+html .view-workspace .workflow-panel { padding-top: 4px; }
+html .view-workspace .workflow-steps { gap: 4px; }
+html .view-workspace .workflow-step { min-height: 44px; padding: 8px; }
+html .view-workspace .workflow-step .step-number { width: 24px; height: 24px; }
+html .view-workspace .evidence-tabs { gap: 24px; }
+html .view-workspace .evidence-tabs button.selected::after { background: var(--accent); }
+
+/* Workbench: context is metadata, the composer is the working surface,
+   and the progress rail reads as a quiet sequence beside the evidence. */
+html[data-theme] body .view-workspace .workbench-context {
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  margin: 0; padding: 0 0 16px; color: var(--text-secondary);
+}
+html[data-theme] body .view-workspace .workbench-context button { color: var(--text-secondary); }
+html[data-theme] body .view-workspace :is(.composer, .run-panel) {
+  background: var(--surface); border: 1px solid var(--border);
+  box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html[data-theme] body .view-workspace .composer textarea { background: transparent; color: var(--text-primary); }
+html[data-theme] body .view-workspace .composer-footer { background: transparent; border-top: 1px solid var(--border); }
+html[data-theme] body .view-workspace .workflow-panel .panel-heading { padding: 0 8px 8px; }
+html[data-theme] body .view-workspace .workflow-step { background: transparent; color: var(--text-secondary); }
+html[data-theme] body .view-workspace .workflow-step strong { font-weight: 500; }
+html[data-theme] body .view-workspace .workflow-step .step-number { background: transparent; border-color: var(--border); color: var(--text-secondary); }
+html[data-theme] body .view-workspace .workflow-step.step-selected {
+  background: var(--surface-raised); color: var(--text-primary); box-shadow: inset 2px 0 var(--accent);
+}
+html[data-theme] body .view-workspace .workflow-step.step-done .step-number { color: var(--success-text); }
+html[data-theme] body .view-workspace .evidence-tabs { background: transparent; }
+html[data-theme] body .view-workspace .evidence-tabs button { color: var(--text-secondary); }
+html[data-theme] body .view-workspace .evidence-tabs button.selected { color: var(--text-primary); }
+@media (hover: hover) {
+  html[data-theme] body .view-workspace .workflow-step:hover { background: var(--surface-raised); }
+}
+
+/* Each phase is a row in the evidence ledger, not a tinted card. */
+html .view-workspace .edit-phases-tracker {
+  padding: 0;
+  margin: 0 0 24px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+html .view-workspace .edit-tracker-header { gap: 8px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+html .view-workspace .edit-tracker-status { color: var(--text-secondary); font-weight: 400; }
+html .view-workspace .edit-tracker-progress-bar { height: 2px; margin-bottom: 4px; background: var(--border); }
+html .view-workspace .edit-tracker-progress-fill { background: var(--text-secondary); transition: none; }
+html .view-workspace .edit-tracker-stepper { gap: 0; }
+html .view-workspace .tracker-step-card,
+html .view-workspace .tracker-step-card[data-phase-status="verified"],
+html .view-workspace .tracker-step-card.step-card-building {
+  padding: 16px 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+}
+html .view-workspace .step-card-lead { gap: 4px 8px; }
+html .view-workspace .step-card-desc { margin: 8px 0 0 30px; }
+html .view-workspace .phase-attempts { margin: 4px 0 0 30px; }
+html .view-workspace .step-card-badge { padding: 0; background: transparent; }
+html .view-workspace .candidate-receipt { border-left: 3px solid var(--border); }
+html .view-workspace .candidate-receipt[data-verified="true"] { border-left-color: var(--success-text); }
+
+@media (max-width: 767px) {
+  html .view-workspace .workbench-context { gap: 12px 16px; }
+  html .view-workspace .composer-heading { padding: 16px 16px 0; }
+  html .view-workspace .query-modes { padding: 8px 16px 0; }
+  html body .view-workspace .composer textarea { min-height: 200px; padding: 12px 16px; }
+  html .view-workspace .composer-footer { padding: 8px 16px; }
+  html .view-workspace .edit-tracker-header { align-items: flex-start; }
+  html .view-workspace .workflow-panel { padding-top: 16px; }
+}

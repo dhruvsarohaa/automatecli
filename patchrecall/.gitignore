@@ -1,5 +1,6 @@
 node_modules/
 .next/
+.next-compare-*/
 .engines/
 .patchrecall/
 .env
@@ -7,3 +8,8 @@ node_modules/
 __pycache__/
 *.tsbuildinfo
 test-results/
+experimental/learning/artifacts/
+experimental/learning/data/
+experimental/learning/.venv/
+experimental/learning/registry.local.json
+experimental/learning/providers.local.json

@@ -1,0 +1,355 @@
+{
+  "url": "http://127.0.0.1:3106/",
+  "captures": 48,
+  "metrics": [
+    {
+      "view": "Project",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Project",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Project",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Project",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Project",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Project",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Project",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Project",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Workbench",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Memory",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "History",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Performance",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "light",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 375,
+      "scrollWidth": 375,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 768,
+      "scrollWidth": 768,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 1280,
+      "scrollWidth": 1280,
+      "theme": "dark",
+      "topbar": "64px"
+    },
+    {
+      "view": "Engines",
+      "width": 1440,
+      "scrollWidth": 1440,
+      "theme": "dark",
+      "topbar": "64px"
+    }
+  ],
+  "focus": {
+    "visible": true,
+    "style": "solid",
+    "width": "2px",
+    "offset": "2px",
+    "color": "rgb(23, 99, 79)"
+  },
+  "modal": {
+    "radius": "16px",
+    "padding": "24px",
+    "shadow": "rgba(0, 0, 0, 0.2) 0px 16px 48px 0px"
+  },
+  "errors": []
+}

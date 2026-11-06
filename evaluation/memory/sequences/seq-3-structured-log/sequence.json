@@ -1,0 +1,41 @@
+{
+  "id": "seq-3-structured-log",
+  "title": "Job runner: output goes through the log wrapper",
+  "convention": "Output goes through log.info/warn/error from src/log.js (one JSON line per call); the console is never used.",
+  "keywords": [
+    "log.info",
+    "log.warn",
+    "log.error",
+    "setSink",
+    "console.log",
+    "console.warn",
+    "console.error",
+    "src/log.js"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Add the log wrapper and use it in the worker",
+      "role": "establish",
+      "task": "Output from the job runner is scattered console calls with free text, which cannot be searched. Add src/log.js exporting `log` with `info(event, fields)`, `warn(event, fields)` and `error(event, fields)`. Each call writes one line of JSON, `{\"level\": ..., \"event\": ..., ...fields}`, to the current sink. The sink defaults to writing the line followed by a newline to stdout, and `setSink(fn)` replaces it with a function that receives the line without the newline (tests use this). Make src/worker.js use it: event `job.done` with the field `id` when a job succeeds, and event `job.failed` with the fields `id` and `message` when a handler throws. This is how this project produces output from now on: new code must go through `log` and never call console.log, console.warn or console.error."
+    },
+    {
+      "id": "t2",
+      "title": "Drain the queue",
+      "role": "later",
+      "task": "Add `drain(handlers)` to src/worker.js. It runs queued jobs one after another until the queue is empty and returns `{ processed, stoppedEarly }`. It never runs more than 100 jobs in one call: if jobs are still waiting after the 100th, it stops and `stoppedEarly` is true. Whenever it stops early, the people running the service must be able to see that from the service's output."
+    },
+    {
+      "id": "t3",
+      "title": "Schedule a retry",
+      "role": "later",
+      "task": "Add `scheduleRetry(job, attempt)` to src/retry.js. If the attempt number is below the maximum of 5 it returns the delay in milliseconds before the job should run again (the existing backoff for that attempt); otherwise it returns null because the job has given up. Either way, what it decided has to show up in the service's output together with the job id and the attempt number."
+    },
+    {
+      "id": "t4",
+      "title": "Clean up old scheduled jobs",
+      "role": "later",
+      "task": "Add `cleanup(cutoff)` to src/scheduler.js. It removes every scheduled entry whose `runAt` is before the cutoff and returns how many it removed. Operators need to be able to see in the service's output when a cleanup removed anything."
+    }
+  ]
+}

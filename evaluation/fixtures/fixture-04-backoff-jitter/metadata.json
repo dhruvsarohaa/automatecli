@@ -1,0 +1,6 @@
+{
+  "id": "fixture-04-backoff-jitter",
+  "title": "Exponential backoff calculation with jitter",
+  "task": "Fix computeBackoff in src/index.mjs so it applies capped exponential backoff with full jitter in range [0, min(maxDelay, baseDelay * 2^attempt)].",
+  "memory": "Retry convention: Exponential backoff delay must be calculated as temp = min(maxDelay, baseDelay * (2 ** attempt)), then multiplied by a random factor or random int in [0, temp]. If randomFn is provided, use randomFn() in [0, 1)."
+}

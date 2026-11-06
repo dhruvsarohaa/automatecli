@@ -50,7 +50,7 @@ graph TB
     subgraph CloudServices ["External Services & Providers"]
         GoogleGemini["Google Gemini API<br/>(Gemini 3.7 Flash & Embedding-001)"]
         GreptileCloud["Greptile Hosted Cloud Review<br/>(app.greptile.com)"]
-        Neo4jAura[("Neo4j Aura Cloud DB<br/>(neo4j+s://2791cbd7.databases.neo4j.io)")]
+        Neo4jAura[("Neo4j Aura Cloud DB<br/>(neo4j+s://&lt;instance&gt;.databases.neo4j.io)")]
         GitHub["GitHub Remote Repositories"]
     end
 

@@ -1,0 +1,6 @@
+{
+  "id": "fixture-08-token-bucket",
+  "title": "Token bucket rate limiter",
+  "task": "Fix TokenBucket in src/index.mjs so it refills tokens continuously based on elapsed time and consumption respects available tokens.",
+  "memory": "Rate limiter convention: TokenBucket(capacity, fillRatePerSec). In consume(count, nowMs), calculate elapsedSec = (nowMs - lastRefill) / 1000. Add elapsedSec * fillRate to current tokens, capped at capacity. If tokens >= count, subtract count, update lastRefill to nowMs, return true; else return false without consuming."
+}

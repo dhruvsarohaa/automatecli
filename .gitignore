@@ -32,3 +32,11 @@ work/repo-audit/
 
 # Binary archives
 outputs/*.zip
+
+# Evaluation run output (copy a registered result to evaluation/results/ to keep it)
+evaluation/runs/
+evaluation/memory/runs/
+evaluation/work/
+
+# Consolidation audit snapshots and logs: kept locally, not published
+integration-audit/

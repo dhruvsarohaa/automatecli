@@ -1,0 +1,9 @@
+export function subjectLine(subject) {
+  const prefix = process.env.MAIL_PREFIX ?? "[app]";
+  return prefix + " " + subject;
+}
+
+export function trimRecipients(list) {
+  const max = Number(process.env.MAX_RECIPIENTS ?? 3);
+  return list.filter(address => address).slice(0, max);
+}

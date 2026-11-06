@@ -33,6 +33,7 @@ export function checkLabel(check: CheckResult) {
 }
 
 export function baselineContext(run: Run) {
+  if (run.contextPacket) return run.contextPacket.text;
   if (!run.baseline) return "No baseline evidence was recorded for this historical run.";
   const { checks, plan, completedAt } = run.baseline;
   const failures = checks.filter(check => !checkPassed(check));

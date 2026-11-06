@@ -1,0 +1,174 @@
+/* Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
+   Workspace skin for the "first light" direction: a quiet neutral ramp, IBM Plex Sans,
+   serif page titles, pine for action and selection only. Imported last so it wins. */
+:root {
+  --font-interface: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Newsreader", Georgia, serif;
+  --ease-feedback: cubic-bezier(.22, 1, .36, 1);
+}
+html[data-theme="light"] {
+  --page: #f7f6f3; --rail: #f1efeb; --surface: #ffffff; --surface-raised: #eeebe6;
+  --border: #e2ded7; --control-border: #c9c4bb;
+  --text-primary: #16202b; --text-secondary: #4d5662; --text-muted: #666e7a;
+  --accent: #17634f; --accent-dark: #114c3c; --action-fill: #16202b; --action-hover: #24303d; --action-ink: #f7f6f3;
+  --selection-surface: #dcebe3;
+  --shadow-small: 0 1px 2px rgba(22,32,43,.05);
+  --shadow-floating: 0 8px 24px rgba(22,32,43,.07);
+}
+html[data-theme="light"]:has(.app-shell) { --page:#f7f6f3; --rail:#f1efeb; --surface:#ffffff; --surface-raised:#eeebe6; --border:#e2ded7; --text-primary:#16202b; --text-secondary:#4d5662; --text-muted:#666e7a; --accent:#17634f; --accent-dark:#114c3c; }
+html[data-theme="dark"] {
+  --page: #11161b; --rail: #0d1115; --surface: #171d23; --surface-raised: #212932;
+  --border: #2a333d; --control-border: #46515d;
+  --text-primary: #eceff2; --text-secondary: #aab2bc; --text-muted: #8c95a1;
+  --action-fill: #eceff2; --action-hover: #d5dae0; --action-ink: #11161b;
+}
+html body { font-family: var(--font-interface); }
+
+/* Page titles carry the serif from the landing */
+html body .page-title h1 { font-family: var(--font-display); font-size: 36px; line-height: 44px; font-weight: 400; letter-spacing: -.01em; }
+
+/* Rail: flat wordmark, card-step selection, sentence-case labels */
+html body .brand { font-size: 16px; line-height: 24px; font-weight: 500; gap: 8px; }
+html[data-theme] body .brand-mark { width: 24px; height: 24px; background: none; color: var(--text-primary); border-radius: 0; }
+html body .brand-mark svg { width: 20px; height: 20px; }
+html body .brand-caption { font-size: 12px; line-height: 16px; color: var(--text-muted); }
+html[data-theme] body .nav-item { color: var(--text-secondary); }
+html[data-theme] body .nav-item.active { color: var(--text-primary); font-weight: 500; }
+html body .nav-item.active svg { color: var(--text-primary); }
+html[data-theme] body .nav-selection { background: var(--surface); border: 0; box-shadow: 0 0 0 1px var(--border), var(--shadow-small); }
+html[data-theme="dark"] body .nav-selection { background: var(--surface-raised); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+html body .repository-label { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--text-muted); }
+html body .repository-item.selected, html[data-theme] body .repository-item.selected { background: var(--surface); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border); }
+html body .topbar { background: var(--page); border-bottom: 1px solid var(--border); }
+
+/* Controls: radius by size, no glass, no pills */
+html body :is(.button, .icon-button, .theme-trigger, .query-modes button, .insight-tabs button, .source-switch button, .history-filter-pills button) {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  transition: transform 160ms var(--ease-feedback), background-color 160ms var(--ease-feedback), border-color 160ms var(--ease-feedback), color 160ms var(--ease-feedback);
+}
+html body :is(.button, .theme-trigger) { border-radius: 8px; }
+html body :is(.button-secondary, .theme-trigger) { background-color: var(--surface); border-color: var(--border); box-shadow: var(--shadow-small); }
+html body .button-primary:not(:disabled) { background-color: var(--action-fill); color: var(--action-ink); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
+html body .button-primary:hover:not(:disabled) { background-color: var(--action-hover); }
+html body :is(.query-modes button[aria-pressed="true"], .insight-tabs button[aria-pressed="true"], .source-switch button[aria-pressed="true"], .history-filter-pills button[aria-selected="true"]) { background-color: var(--surface-raised); color: var(--text-primary); box-shadow: none; }
+html body .pill-btn, html body .suggested-q-btn { transition: background-color 160ms var(--ease-feedback), border-color 160ms var(--ease-feedback); }
+html body .pill-btn { border-radius: 8px; }
+html body .history-search-wrap { border-radius: 8px; }
+
+/* Panels: one hairline, one soft shadow for the composer only */
+html body .composer { border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-floating); }
+html body .composer:focus-within { border-color: var(--control-border); box-shadow: var(--shadow-floating), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+html body .composer textarea { font-size: 16px; line-height: 26px; }
+html body .composer-footer { background: var(--surface); }
+
+/* Signature: commit stamps stay mono, hairlined, the same everywhere */
+html body :is(.commit-tag, .run-id, .branch-tag) { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text-secondary); }
+
+/* Rail: one icon column, even 44px targets, labels close to their own items */
+html[data-theme] body .sidebar { padding: 20px 12px 16px; }
+html[data-theme] body .brand { height: 40px; padding: 0 12px; }
+html[data-theme] body .workspace-label { margin: 24px 12px 8px; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+html[data-theme] body .sidebar nav { gap: 0; }
+html[data-theme] body :is(.nav-item, .repository-item, .sidebar-add) { min-height: 44px; padding: 0 12px; gap: 12px; font-size: 14px; line-height: 20px; }
+html[data-theme] body .repository-item { font-size: 13px; }
+html[data-theme] body .repository-label { margin: 24px 0 4px; padding: 0 4px 0 12px; }
+html[data-theme] body .sidebar-add { color: var(--text-secondary); }
+html[data-theme] body .sidebar-footer { padding: 16px 12px 0; border-top: 1px solid var(--border); }
+html[data-theme] body .sidebar-footer strong { font-size: 13px; font-weight: 500; }
+html[data-theme] body .sidebar-footer p { margin-top: 2px; color: var(--text-muted); font-size: 12px; }
+
+/* Workbench: a shorter composer once a run exists, so the evidence leads */
+html[data-theme] body .workbench-grid:not(.workbench-idle) .composer textarea { min-height: 112px; }
+html[data-theme] body .workbench-context { color: var(--text-secondary); }
+html[data-theme] body .status { gap: 6px; padding: 2px 8px; border-radius: 6px; font-size: 12px; line-height: 20px; }
+html[data-theme] body .status svg { width: 14px; height: 14px; }
+html[data-theme] body .run-panel { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+html[data-theme] body .run-task { font-family: var(--font-display); font-size: 24px; line-height: 32px; font-weight: 400; }
+html[data-theme] body .run-status-cluster { gap: 12px; }
+
+/* Progress rail: done is a pine check, running an ember ring, selection a card step */
+html[data-theme] body .workflow-panel { border: 0; background: none; box-shadow: none; }
+html[data-theme] body .view-workspace .workflow-step { border: 0; border-radius: 8px; background: none; box-shadow: none; }
+html[data-theme] body .view-workspace .workflow-step:hover { background: var(--surface-raised); }
+html[data-theme] body .view-workspace .workflow-step.step-selected { background: var(--surface); box-shadow: 0 0 0 1px var(--border), var(--shadow-small); }
+html[data-theme] body .view-workspace .workflow-step::before { display: none; }
+html[data-theme] body .view-workspace .workflow-step .step-number { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--control-border); border-radius: 50%; background: var(--surface); color: var(--text-muted); font: 11px/1 var(--font-mono); }
+html[data-theme] body .view-workspace .workflow-step.step-done .step-number { border-color: var(--accent); background: var(--accent); color: #fff; }
+html[data-theme] body .view-workspace .workflow-step.step-done .step-number svg { width: 12px; height: 12px; }
+html[data-theme] body .view-workspace .workflow-step.step-running .step-number { border: 4px solid #b4641c; background: var(--surface); color: transparent; }
+
+/* The moment: candidate evidence as a receipt with a verdict, three figures and the commit stamp */
+html[data-theme] body .candidate-receipt { overflow: hidden; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+html[data-theme] body .candidate-receipt-heading { align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--page); }
+html[data-theme] body .candidate-receipt-heading span { color: var(--text-secondary); font-size: 13px; }
+html[data-theme] body .candidate-receipt-heading strong { display: inline-flex; align-items: center; gap: 8px; color: var(--warning-text); font-size: 13px; font-weight: 500; }
+html[data-theme] body .candidate-receipt-heading strong::before { width: 8px; height: 8px; border-radius: 50%; background: currentColor; content: ""; }
+html[data-theme] body .candidate-receipt[data-verified="true"] .candidate-receipt-heading strong { color: var(--success-text); }
+html[data-theme] body .candidate-receipt dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; }
+html[data-theme] body .candidate-receipt dl > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 16px; }
+html[data-theme] body .candidate-receipt dl > div + div { border-left: 1px solid var(--border); }
+html[data-theme] body .candidate-receipt dt { color: var(--text-muted); font-size: 12px; line-height: 16px; }
+html[data-theme] body .candidate-receipt dd { margin: 0; color: var(--text-primary); font-size: 15px; line-height: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+html[data-theme] body .candidate-receipt dd code { display: inline-flex; align-items: center; height: 22px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--page); color: var(--text-secondary); font: 12px/16px var(--font-mono); }
+html[data-theme] body .candidate-receipt > p { margin: 0; padding: 12px 16px; border-top: 1px solid var(--border); color: var(--warning-text); font-size: 13px; }
+@media (width < 768px) {
+  html[data-theme] body .candidate-receipt dl { grid-template-columns: 1fr; }
+  html[data-theme] body .candidate-receipt dl > div + div { border-left: 0; border-top: 1px solid var(--border); }
+}
+
+/* History: no grey trays, quiet mono meta */
+html[data-theme] body .history-filter-pills { gap: 4px; padding: 0; border: 0; background: none; }
+html[data-theme] body .history-filter-pills button { min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--text-secondary); font-size: 13px; }
+html[data-theme] body .history-filter-pills button[aria-selected="true"] { background: var(--surface); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border), var(--shadow-small); }
+html[data-theme] body .history-table { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+html[data-theme] body .history-table-head { border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 12px; font-weight: 400; }
+html[data-theme] body .history-day-header { background: var(--page); color: var(--text-muted); font: 12px/16px var(--font-mono); }
+html[data-theme] body .row-metric-badge { padding: 0; background: none; color: var(--text-secondary); font: 12px/16px var(--font-mono); }
+html[data-theme] body .history-row strong { font-weight: 500; }
+
+/* Performance: one lead figure, quiet secondary figures, a plain table */
+html[data-theme] body .performance-disclosure { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: none; }
+html[data-theme] body .performance-facts { grid-template-columns: 1.3fr repeat(4, minmax(0, 1fr)); gap: 24px 32px; }
+html[data-theme] body .performance-facts > div:first-child { grid-row: span 2; padding-right: 32px; border-right: 1px solid var(--border); }
+html[data-theme] body .performance-facts dt { color: var(--text-muted); font-size: 12px; line-height: 16px; }
+html[data-theme] body .performance-facts dd { margin-top: 4px; font-size: 20px; line-height: 28px; font-weight: 500; font-variant-numeric: tabular-nums; }
+html[data-theme] body .performance-facts > div:first-child dd { font-family: var(--font-display); font-size: 56px; line-height: 64px; font-weight: 400; }
+html[data-theme] body .performance-table th { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+html[data-theme] body .performance-table td { font-variant-numeric: tabular-nums; }
+@media (width < 1100px) {
+  html[data-theme] body .performance-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html[data-theme] body .performance-facts > div:first-child { grid-row: auto; grid-column: 1 / -1; padding: 0 0 24px; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+
+/* Project, Memory, Engines: one card language */
+html[data-theme] body .insight-tabs { gap: 4px; }
+html[data-theme] body .insight-tabs button { min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--text-secondary); }
+html[data-theme] body .insight-tabs button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text-primary); }
+html[data-theme] body .studio-section-icon { background: none; color: var(--text-muted); }
+html[data-theme] body .page-title p { color: var(--text-secondary); }
+
+/* Verify a branch: entry fields in the composer, and the result above the run's evidence tabs */
+html body .view-workspace .verify-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); padding: var(--space-4) var(--space-6); }
+html body .view-workspace .verify-fields .field { min-width: 0; align-content: start; }
+html body .view-workspace .verify-form-error { padding: 0 var(--space-6) var(--space-4); }
+html[data-theme] body .candidate-receipt[data-verdict="blocked"] .candidate-receipt-heading strong { color: var(--error-text); }
+html[data-theme] body .verify-reasons { margin: 0; padding: 12px 16px 12px 32px; border-top: 1px solid var(--border); color: var(--text-secondary); font-size: 13px; line-height: 20px; list-style: disc; overflow-wrap: anywhere; }
+html[data-theme] body .candidate-receipt > p.verify-setup { color: var(--text-secondary); }
+/* Links inside the sentence keep its line height; they open in-app views, so they carry no outward arrow. */
+html[data-theme] body .candidate-receipt > p.verify-setup .text-link { display: inline; min-height: 0; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+html[data-theme] body .verify-facts { margin: 0 var(--panel-padding) var(--space-4); border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+html[data-theme] body .verify-facts dl { margin: 0; }
+html[data-theme] body .verify-facts dl > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: var(--space-4); padding: 12px 16px; }
+html[data-theme] body .verify-facts dl > div + div { border-top: 1px solid var(--border); }
+html[data-theme] body .verify-facts dt { color: var(--text-muted); font-size: 12px; line-height: 22px; }
+html[data-theme] body .verify-facts dd { min-width: 0; margin: 0; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+html[data-theme] body .verify-facts dd small { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 12px; line-height: 16px; }
+html[data-theme] body .verify-facts ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+html[data-theme] body .verify-facts code { font: 12px/16px var(--font-mono); }
+html[data-theme] body .verify-downloads { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+html[data-theme] body .verify-section { margin: 0 var(--panel-padding) var(--space-4); }
+@media (width < 768px) {
+  html body .view-workspace .verify-fields { grid-template-columns: minmax(0, 1fr); padding: var(--space-4); }
+  html body .view-workspace .verify-form-error { padding: 0 var(--space-4) var(--space-4); }
+  html[data-theme] body .verify-facts dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

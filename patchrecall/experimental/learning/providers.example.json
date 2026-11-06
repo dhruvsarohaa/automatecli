@@ -1,0 +1,14 @@
+{
+  "allow_remote": false,
+  "allow_unknown_subscription_cost": false,
+  "cache_epoch": "experiment-v1-untrained-baseline",
+  "limits": { "max_input_bytes": 64000, "max_output_tokens": 2048, "max_calls": 8, "max_estimated_usd": 0.25, "timeout_seconds": 120 },
+  "roles": { "fixer": ["local-fixer", "cloud-api", "claude-account", "codex-account"], "reviewer": ["local-reviewer", "cloud-api", "claude-account", "codex-account"] },
+  "providers": [
+    { "id": "local-fixer", "kind": "compatible", "enabled": false, "billing": "local", "base_url": "http://127.0.0.1:8000/v1", "model": "automatecli-fixer" },
+    { "id": "local-reviewer", "kind": "compatible", "enabled": false, "billing": "local", "base_url": "http://127.0.0.1:8000/v1", "model": "automatecli-reviewer" },
+    { "id": "cloud-api", "kind": "compatible", "enabled": false, "billing": "api", "base_url": "https://YOUR-COMPATIBLE-PROVIDER.example/v1", "model": "SET-EXACT-MODEL", "auth_env": "AUTOMATECLI_TEACHER_API_KEY", "usd_per_million": { "input": null, "output": null }, "rate_source": "" },
+    { "id": "claude-account", "kind": "claude", "enabled": false, "billing": "subscription", "command": ["claude"], "model": "" },
+    { "id": "codex-account", "kind": "codex", "enabled": false, "billing": "subscription", "command": ["codex"], "model": "" }
+  ]
+}

@@ -1,0 +1,14 @@
+﻿python.exe : Executing <Handle BaseProactorEventLoop._loop_self_reading() created at 
+C:\Users\dsaro\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\windows_events.py:321> took 
+0.110 seconds
+At line:1 char:1
++ & "patchrecall/.engines/graphiti/Scripts/python.exe" docs/analysis/re ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Executing <Hand...k 0.110 seconds:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.658s
+
+OK

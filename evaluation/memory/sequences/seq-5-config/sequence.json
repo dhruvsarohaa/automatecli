@@ -1,0 +1,31 @@
+{
+  "id": "seq-5-config",
+  "title": "Notifier: settings come from one config module",
+  "convention": "Settings are read with get(key, fallback) from src/config.js (tests use override/reset); process.env is never read directly.",
+  "keywords": [
+    "config.get",
+    "config.js",
+    "process.env",
+    "override"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Add the config module and use it in the limiter",
+      "role": "establish",
+      "task": "Settings are read from process.env all over the code, so tests have to change the real environment. Add src/config.js exporting `get(key, fallback)`, which returns the override for the key if there is one, otherwise the environment value if it is set, otherwise the fallback; `override(values)`, which sets overrides for the keys it is given; and `reset()`, which clears all overrides. Make src/limiter.js read RATE_LIMIT through it (as a number, default 5). This is how this project reads settings from now on: new code must read every setting through config.get and must never read process.env directly."
+    },
+    {
+      "id": "t2",
+      "title": "Trim recipients",
+      "role": "later",
+      "task": "Add `trimRecipients(list)` to src/mailer.js. It drops empty entries and returns at most MAX_RECIPIENTS addresses from the start of the list. MAX_RECIPIENTS is a setting and defaults to 3."
+    },
+    {
+      "id": "t3",
+      "title": "Retry delay",
+      "role": "later",
+      "task": "Add `retryDelay(attempt)` to src/limiter.js. It returns the number of milliseconds to wait before retry number `attempt` (1 for the first retry): the BACKOFF_MS setting, which defaults to 200, doubled for each earlier retry."
+    }
+  ]
+}

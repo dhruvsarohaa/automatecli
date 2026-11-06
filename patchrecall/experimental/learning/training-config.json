@@ -1,0 +1,12 @@
+{
+  "base_model": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
+  "revision": "2e1fd397ee46e1388853d2af2c993145b0f1098a",
+  "license": "Apache-2.0",
+  "max_length": 2048,
+  "epochs": 2,
+  "learning_rate": 0.0002,
+  "lora_rank": 16,
+  "lora_alpha": 32,
+  "gradient_accumulation_steps": 8,
+  "note": "An initial compact baseline to evaluate, not a proven optimal model. Fixer and reviewer are separate adapters. Training is explicit and never starts from a run hook."
+}

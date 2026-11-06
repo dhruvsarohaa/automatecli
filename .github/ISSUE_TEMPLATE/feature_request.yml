@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest an improvement or a new capability
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        AutomateCLI works with your coding agent rather than replacing it, and it only claims what its evidence supports. Requests that fit that scope are the easiest to take on.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the situation, not only the solution you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried or considered?
+      description: Workarounds, other tools, or other ways to solve it.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - verify and evidence
+        - Workbench
+        - Engines (a new coding, review or memory engine)
+        - Checks and toolchain detection
+        - Evaluation
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the existing issues and the README for this.
+          required: true
+        - label: I understand this runs on my own machine and does not become a hosted or multi-user service.
+          required: false

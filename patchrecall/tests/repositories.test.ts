@@ -64,6 +64,46 @@ test("toolchain detection chooses declared package manager, setup and terminatin
   assert.equal((await detectToolchain(directory, ["package.json"])).checks.length, 0);
 });
 
+test("plain JavaScript test files without a package.json get Node's built-in test runner", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-detect-"));
+  const result = await detectToolchain(directory, ["README.md", "slug.mjs", "tests/slug.test.mjs"]);
+  assert.deepEqual(result.checks, [{ command: process.execPath, args: ["--test"] }]);
+  assert.deepEqual(result.setup, [], "nothing to install");
+  assert.equal(result.runtime?.mode, "host");
+  assert.equal((await detectToolchain(directory, ["README.md", "slug.mjs"])).checks.length, 0, "source without tests infers no check");
+  assert.equal((await detectToolchain(directory, ["src/latest.js", "contest.js"])).checks.length, 0, "a name merely containing 'test' is not a test file");
+});
+
+test("a package.json without a test script still gets a check when tests exist", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-detect-"));
+  const read = (value: unknown) => async () => JSON.stringify(value);
+  // JavaScript test files and no test script: Node's own runner.
+  const plain = await detectToolchain(directory, ["package.json", "slug.js", "slug.test.js"], read({ scripts: { build: "tsc" } }));
+  assert.deepEqual(plain.checks[0], { command: process.execPath, args: ["--test"] });
+  assert.match(plain.runtime!.notes.join("\n"), /no "test" script, but JavaScript test files exist/);
+  // CI-style script names count as the test.
+  const ci = await detectToolchain(directory, ["package.json"], read({ scripts: { "test:ci": "vitest run", lint: "eslint ." } }));
+  assert.ok(ci.checks[0].args.includes("test:ci")); assert.equal(ci.checks.length, 2);
+  // A framework without a script is named, not guessed with node --test.
+  const jest = await detectToolchain(directory, ["package.json", "a.test.js"], read({ devDependencies: { jest: "^29" } }));
+  assert.equal(jest.checks.length, 0); assert.match(jest.runtime!.notes.join("\n"), /jest is a dependency but no "test" script runs it/);
+  // A real test script is left alone.
+  const scripted = await detectToolchain(directory, ["package.json", "a.test.js"], read({ scripts: { test: "mocha" } }));
+  assert.deepEqual(scripted.checks.map(check => check.args.at(-1)), ["test"]);
+  // A malformed package.json no longer aborts detection.
+  const broken = await detectToolchain(directory, ["package.json"], async () => "{ not json");
+  assert.equal(broken.checks.length, 0); assert.match(broken.runtime!.notes.join("\n"), /package\.json is not valid JSON/);
+});
+
+test("Deno projects and Makefile test targets get a check", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "automatecli-detect-"));
+  const deno = await detectToolchain(directory, ["deno.json", "main.ts", "main_test.ts"]);
+  assert.equal(deno.language, "TypeScript"); assert.equal(deno.checks.length, 1); assert.deepEqual(deno.checks[0].args, ["test"]);
+  const make = await detectToolchain(directory, ["Makefile", "main.c"], async () => "all:\n\tcc main.c\n\ntest: all\n\t./a.out\n");
+  assert.deepEqual(make.checks.map(check => check.args), [["test"]]);
+  assert.equal((await detectToolchain(directory, ["Makefile"], async () => "all:\n\tcc main.c\n")).checks.length, 0, "a Makefile without a test target infers nothing");
+});
+
 test("repository checks run without inheriting provider credentials", async () => {
   const old = process.env.AUTOMATECLI_TEST_SECRET; process.env.AUTOMATECLI_TEST_SECRET = "must-not-reach-the-check";
   try {
