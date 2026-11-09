@@ -12,7 +12,7 @@ Coding agents write patches in seconds. Deciding whether to trust one still take
 It runs on your machine, in its own Git worktree. Your checkout is never touched, and nothing is pushed or merged.
 
 > [!NOTE]
-> **Status: working prototype, not yet measured.** The code is tested (496 tests) and the evaluation protocols are written and committed. No benchmark has been run yet, so there is no number that says how often the verdict is right. See [Evidence status](#evidence-status).
+> **Status: working prototype, not yet measured.** The code is tested (503 tests) and the evaluation protocols are written and committed. No benchmark has been run yet, so there is no number that says how often the verdict is right. See [Evidence status](#evidence-status).
 
 ![AutomateCLI landing page with the Workbench window](docs/images/landing.png)
 
@@ -221,7 +221,7 @@ flowchart LR
 | [`patchrecall/src/`](patchrecall/src) | The Next.js interface: landing page and `/workspace` |
 | [`patchrecall/eval/`](patchrecall/eval) | Evaluation harnesses: fixtures, memory, SWE-bench |
 | [`evaluation/`](evaluation) | Protocols, fixtures and memory sequences |
-| [`patchrecall/tests/`](patchrecall/tests) | 496 tests across 55 files |
+| [`patchrecall/tests/`](patchrecall/tests) | 503 tests across 56 files |
 
 The application folder keeps its original name, `patchrecall`, so saved paths, branch names and memory namespaces stay valid.
 
@@ -230,7 +230,7 @@ The application folder keeps its original name, `patchrecall`, so saved paths, b
 From `patchrecall/`:
 
 ```bash
-npm test            # 496 tests, about 10 minutes
+npm test            # 503 tests, about 10 minutes
 npm run typecheck
 npm run build
 ```
