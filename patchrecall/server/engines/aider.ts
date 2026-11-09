@@ -11,6 +11,9 @@ import type { EngineReadiness, RepairEngine, RepairOptions, RepairResult } from 
 import { codingModelIsLocal, probeCodingModel } from "../model-probe";
 import { questionAnswer, repositoryQuestionContext } from "./question";
 
+/** `aider --version` imports its whole Python stack; on Windows a warm start measured 28 s and a cold one 61 s. */
+export const AIDER_STARTUP_TIMEOUT_MS = 120_000;
+
 export class AiderRepairEngine implements RepairEngine {
   readonly id = "aider";
   readonly name = "Aider";
@@ -98,15 +101,21 @@ export class AiderRepairEngine implements RepairEngine {
 
   async checkReadiness(settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean } = {}): Promise<EngineReadiness> {
     if (!settings.model.trim()) return { ready: false, detail: "Choose a coding model in Engines." };
-    const result = await execute({
-      command: settings.aider.command || "aider",
-      args: [...(settings.aider.args || []), "--version"],
-    }, {
-      timeoutMs: 20_000,
-      signal,
-      inheritEnv: false,
-      env: aiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl),
-    });
+    let result: Awaited<ReturnType<typeof execute>>;
+    try {
+      result = await execute({
+        command: settings.aider.command || "aider",
+        args: [...(settings.aider.args || []), "--version"],
+      }, {
+        timeoutMs: AIDER_STARTUP_TIMEOUT_MS,
+        signal,
+        inheritEnv: false,
+        env: aiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl),
+      });
+    } catch (error) {
+      if (signal?.aborted || !/timed out/i.test(String((error as Error)?.message))) throw error;
+      return { ready: false, detail: `Aider did not start within ${AIDER_STARTUP_TIMEOUT_MS / 1000} s. Its first start can be slow while antivirus scans its Python packages. Check again; if it keeps happening, run \`npm run doctor\`.` };
+    }
     if (result.code !== 0) return { ready: false, detail: result.output.trim().slice(-700) || "The coding executable did not report a version. Install it with npm run setup:engines." };
     const version = /\d+\.\d+(?:\.\d+)?/.exec(result.output)?.[0];
     const installed = `Aider${version ? ` ${version}` : ""} is installed`;

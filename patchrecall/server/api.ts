@@ -15,6 +15,7 @@ import { credentialNames, credentialPresence, saveCredential } from "./credentia
 import { canonicalizeEndpoints, codingModel, connectionHasKey, localModels } from "./connections";
 import { canonicalEndpoint, endpointKindFor } from "./endpoint-forms";
 import { AccountCliRepairEngine } from "./engines/account-cli";
+import { AIDER_STARTUP_TIMEOUT_MS } from "./engines/aider";
 import { accountCommand } from "./account-tools";
 import { greptileEnvironment } from "./env";
 import { indexRepository } from "./repository-context";
@@ -150,18 +151,19 @@ export class Api {
     const reviewer = selectReviewer(settings, project);
     const repair = this.workflow.repairEngine;
     const graph = graphMemoryEnabled(settings);
-    const [git, coding, review, memory] = await Promise.allSettled([
+    // Background repository analysis shares the model server; a check queued behind it would time out without saying why.
+    const [git, coding, review, memory] = await this.intelligence.whileForeground(() => Promise.allSettled([
       execute({ command: "git", args: ["--version"] }, { timeoutMs: 10_000 }),
       repair.checkReadiness
         ? repair.checkReadiness(settings)
-        : execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: 20_000 }),
+        : execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: AIDER_STARTUP_TIMEOUT_MS }),
       reviewer.checkReadiness
         ? reviewer.checkReadiness(project || {} as Project, settings, undefined, { probeLocal: true })
         : Promise.resolve(undefined),
       !graph ? this.workflow.local.checkReadiness() : this.workflow.memory.checkReadiness
         ? this.workflow.memory.checkReadiness(settings)
         : this.workflow.memory.request<{ detail: string }>("health", null, settings),
-    ]);
+    ]));
     const failed = (result: PromiseRejectedResult, step = "checking engines") => redact(explainError(result.reason, { step }));
     const row = (id: string, name: string, state: EngineStatus["state"], detail: string): EngineStatus => ({ id, name, ready: state === "ready", state, detail });
     const rows: EngineStatus[] = [];
@@ -341,7 +343,7 @@ export class Api {
         const input = z.object({ redetect: z.boolean().optional(), probeModel: z.boolean().optional(), probeGraphWrite: z.boolean().optional() }).parse(await body(req));
         if (input.redetect) await autoConfigure(project);
         await indexRepository(project, this.workflow.local);
-        project.readiness = await checkReadiness(project, this.store.data.settings, graphRecallEnabled(this.store.data.settings) && graphAllowed(project) ? this.workflow.memory : this.workflow.local, { probeModel: input.probeModel, probeGraphWrite: input.probeGraphWrite, localReview: project.contextPolicy === "local-only" || project.contextPolicy === "scoped" && !project.allowHostedReview });
+        project.readiness = await this.intelligence.whileForeground(() => checkReadiness(project, this.store.data.settings, graphRecallEnabled(this.store.data.settings) && graphAllowed(project) ? this.workflow.memory : this.workflow.local, { probeModel: input.probeModel, probeGraphWrite: input.probeGraphWrite, localReview: project.contextPolicy === "local-only" || project.contextPolicy === "scoped" && !project.allowHostedReview }));
         await this.store.save(); return json(res, 200, project.readiness);
       }
       const projectRoute = route.match(/^\/api\/projects\/([\w-]+)$/);
