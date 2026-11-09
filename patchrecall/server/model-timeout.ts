@@ -77,9 +77,10 @@ export function describeModelTimeout(details: TimeoutDetails): string {
   const head = `${step} timed out: no reply from ${model} within ${seconds(details.waitedMs)}.`;
   const canRaise = details.fromSetting && details.settingSeconds < MAX_TIMEOUT_SECONDS;
   if (details.local) {
-    return canRaise
-      ? `${head} Local models can be slow on long prompts: raise ${SETTING_LOCATION} (now ${details.settingSeconds}, up to ${MAX_TIMEOUT_SECONDS}), or choose a faster model.`
-      : `${head} Local models can be slow on long prompts. This is already the longest time limit (${MAX_TIMEOUT_SECONDS} s), so choose a faster or smaller model, or split the task.`;
+    if (canRaise) return `${head} Local models can be slow on long prompts: raise ${SETTING_LOCATION} (now ${details.settingSeconds}, up to ${MAX_TIMEOUT_SECONDS}), or choose a faster model.`;
+    // A fixed cap shorter than the setting (a readiness check) is not something the setting changes, so do not point at it.
+    if (!details.fromSetting) return `${head} The model may still be loading, or another request may be ahead of it on the model server. Try again, or choose a faster or smaller model.`;
+    return `${head} Local models can be slow on long prompts. This is already the longest time limit (${MAX_TIMEOUT_SECONDS} s), so choose a faster or smaller model, or split the task.`;
   }
   return canRaise
     ? `${head} The provider may be slow or busy: try again, raise ${SETTING_LOCATION} (now ${details.settingSeconds}, up to ${MAX_TIMEOUT_SECONDS}), or choose a faster model.`

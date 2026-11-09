@@ -79,6 +79,9 @@ test("the timeout message names the step, the model, the wait and a setting that
   // At the largest setting there is nothing left to raise, so it says so instead of pointing at the setting.
   const maxed = describeModelTimeout({ step: "Review", model: "m", waitedMs: 1_800_000, local: true, fromSetting: true, settingSeconds: 1800 });
   assert.doesNotMatch(maxed, /raise/); assert.match(maxed, /longest time limit \(1800 s\)/);
+  // A readiness check's fixed cap is shorter than the setting: it must not claim the setting is already at its maximum.
+  const probe = describeModelTimeout({ step: "Checking the model", model: "m", waitedMs: 120_000, local: true, fromSetting: false, settingSeconds: 600 });
+  assert.doesNotMatch(probe, /longest time limit|Timeout \(seconds\)/); assert.match(probe, /another request may be ahead of it/);
   // A hosted call that hit the short per-call default is not helped by the setting, so it is not blamed on it.
   const capped = describeModelTimeout({ step: "Planning", model: "gemini-2.5-flash", waitedMs: 90_000, local: false, fromSetting: false, settingSeconds: 600 });
   assert.doesNotMatch(capped, /Timeout \(seconds\)/); assert.match(capped, /provider may be slow or busy/);
