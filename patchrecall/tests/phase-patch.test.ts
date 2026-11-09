@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { applyPhasePatch, preparePhasePatch, PhasePatchError } from "../server/engines/phase-patch";
+import { applyPhasePatch, preparePhasePatch, PhasePatchError, UnchangedPatchError } from "../server/engines/phase-patch";
 import { git } from "../server/process";
 import { defaults, Store } from "../server/store";
 import { Workflow } from "../server/workflow";
@@ -253,4 +253,50 @@ test("an explicit justified no-change response records evidence without editing"
     assert.match(await readFile(path.join(f.root, "src/a.ts"), "utf8"), /paper/);
     await store.save();
   } finally { await f.dispose(); }
+});
+
+test("an edit that leaves a file unchanged is skipped; a reply where every edit is a no-op reads as nothing to change", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.root, "src/b.ts"), "export const b = 1;\n");
+    await git(f.root, ["add", "."]); await git(f.root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "b"]);
+    const phase = { ...f.phase, description: "Update `src/a.ts` and `src/b.ts`" };
+    const context = await preparePhasePatch(f.run, f.project, phase);
+    const source = await readFile(path.join(f.root, "src/a.ts"), "utf8"), word = source.trim().split(/\s+/)[0];
+    // qwen2.5-coder:7b's tiny-slug "update the test" phase: the test already said the right thing, so it "replaced" it with itself.
+    await assert.rejects(applyPhasePatch(context, { edits: [change(context, "src/b.ts", "b = 1", "b = 1")] }), (error: unknown) => error instanceof UnchangedPatchError && error.paths.join() === "src/b.ts");
+    // Mixed: the real edit lands and the no-op file is left alone.
+    const result = await applyPhasePatch(context, { edits: [change(context, "src/b.ts", "b = 1", "b = 1"), change(context, "src/a.ts", word, word + "X")] });
+    assert.deepEqual(result.files, ["src/a.ts"]);
+    assert.equal(await readFile(path.join(f.root, "src/b.ts"), "utf8"), "export const b = 1;\n");
+  } finally { await f.dispose(); }
+});
+
+test("a misquoted search text gets one correction that says so; an all-no-op reply is recorded as no change", async () => {
+  const f = await fixture();
+  try {
+    const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project];
+    const workflow = new Workflow(store); let calls = 0;
+    workflow.edit = async () => { throw Error("Forbidden autonomous fallback"); };
+    const base = digest("export const theme = 'paper';\r\n// preserve me\r\n");
+    workflow.textGenerator = async (_settings, prompt) => {
+      if (++calls === 1) return JSON.stringify({ edits: [{ path: "src/a.ts", baseHash: base, changes: [{ search: "papyrus", replace: "glass" }] }] });
+      assert.match(prompt, /did not appear exactly once/);
+      return JSON.stringify({ edits: [{ path: "src/a.ts", baseHash: base, changes: [{ search: "paper", replace: "glass" }] }] });
+    };
+    await workflow.executeImplementationPhase(f.run, f.phase, new AbortController().signal);
+    assert.equal(calls, 2); assert.equal(f.phase.status, "applied");
+    assert.deepEqual(f.phase.attempts?.map(attempt => [attempt.operation, attempt.status]), [["direct", "failed"], ["format-correction", "applied"]]);
+  } finally { await f.dispose(); }
+
+  const g = await fixture();
+  try {
+    const store = new Store(path.join(g.directory, "data")); await store.load(); store.data.projects = [g.project];
+    const workflow = new Workflow(store); let calls = 0;
+    workflow.textGenerator = async () => { calls++; return JSON.stringify({ edits: [{ path: "src/a.ts", baseHash: digest("export const theme = 'paper';\r\n// preserve me\r\n"), changes: [{ search: "paper", replace: "paper" }] }] }); };
+    await workflow.executeImplementationPhase(g.run, g.phase, new AbortController().signal);
+    assert.equal(calls, 1); assert.equal(g.phase.status, "no-change-needed");
+    assert.match(g.phase.attempts?.[0].reason || "", /left src\/a.ts unchanged/);
+    assert.match(await readFile(path.join(g.root, "src/a.ts"), "utf8"), /paper/);
+  } finally { await g.dispose(); }
 });

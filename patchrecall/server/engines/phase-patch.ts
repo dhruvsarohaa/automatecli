@@ -7,6 +7,10 @@ import { git, redact } from "../process";
 import type { ImplementationPhase, Project, Run } from "../types";
 
 export class PhasePatchError extends Error {}
+/** Every edit in the reply left its file exactly as it was: the model found nothing to change, said with an edit instead of noChangeNeeded. */
+export class UnchangedPatchError extends PhasePatchError {
+  constructor(readonly paths: string[]) { super(`Patch does not change ${paths.join(", ")}.`); }
+}
 export class PhaseRollbackError extends PhasePatchError {}
 const hash = (text: Buffer | string) => createHash("sha256").update(text).digest("hex");
 const replacements = z.object({ search: z.string().max(8000), replace: z.string().max(8000) }).strict();
@@ -90,7 +94,7 @@ export async function preparePhasePatch(run: Run, project: Project, phase: Imple
 export async function applyPhasePatch(context: PhasePatchContext, response: unknown, options: { signal?: AbortSignal; rename?: typeof rename } = {}) {
   options.signal?.throwIfAborted();
   if (JSON.stringify(response).length > 32000) throw new PhasePatchError("Split this phase: the edit response exceeds the patch budget.");
-  const parsed = patchSchema.parse(response), seen = new Set<string>();
+  const parsed = patchSchema.parse(response), seen = new Set<string>(), unchanged: string[] = [];
   const planned: { snapshot: Snapshot; target: string; output: string; temporary?: string; backup?: string; installed?: boolean }[] = [];
   for (const edit of parsed.edits) {
     const target = await safeTarget(context.root, context.project, edit.path), snapshot = context.snapshots.get(edit.path);
@@ -112,10 +116,12 @@ export async function applyPhasePatch(context: PhasePatchContext, response: unkn
       for (let i = 1; i < changes.length; i++) if (changes[i].start < changes[i - 1].end) throw new PhasePatchError(`Overlapping edits in ${edit.path}.`);
       output = source;
       for (const change of changes.reverse()) output = output.slice(0, change.start) + change.replace + output.slice(change.end);
-      if (output === source) throw new PhasePatchError(`Patch does not change ${edit.path}.`);
+      // An edit that replaces text with the same text changes nothing; leave that file alone and apply the others.
+      if (output === source) { unchanged.push(edit.path); continue; }
     }
     planned.push({ snapshot, target, output });
   }
+  if (!planned.length && unchanged.length) throw new UnchangedPatchError(unchanged);
   const fresh = async (item: typeof planned[number]) => {
     await safeTarget(context.root, context.project, item.snapshot.path);
     const entry = await stat(item.target);

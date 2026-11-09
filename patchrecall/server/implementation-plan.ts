@@ -11,11 +11,26 @@ const entry = z.object({
 }).strict();
 const ledger = z.object({ phases: z.array(entry).min(1).max(12) }).strict();
 
+/**
+ * Smaller models often end a plan with "run the tests" or "review the change" phases that list no files. Those steps already
+ * happen after every candidate (configured checks, then review), and a phase with no files could not edit anything anyway,
+ * so they are dropped instead of rejecting the whole plan. A plan where no phase names a file is still rejected.
+ */
+function withoutFilelessPhases(raw: unknown): unknown {
+  const phases = (raw as { phases?: unknown } | null)?.phases;
+  if (!Array.isArray(phases)) return raw;
+  const fileless = (phase: any) => Array.isArray(phase?.permittedFiles) && phase.permittedFiles.length === 0;
+  const kept = phases.filter(phase => !fileless(phase));
+  if (!kept.length || kept.length === phases.length) return raw;
+  const dropped = new Set(phases.filter(fileless).map((phase: any) => phase?.id));
+  return { ...(raw as object), phases: kept.map((phase: any) => Array.isArray(phase?.dependencies) ? { ...phase, dependencies: phase.dependencies.filter((id: unknown) => !dropped.has(id)) } : phase) };
+}
+
 /** New plans use a validated ledger; historical Markdown remains readable. */
 export function parseImplementationPhases(text: string): ImplementationPhase[] {
   if (!text.trim()) return [];
   if (/^(?:\s*\{|\s*```json)/i.test(text)) {
-    const parsed = ledger.parse(jsonResponse(text)); const seen = new Set<string>();
+    const parsed = ledger.parse(withoutFilelessPhases(jsonResponse(text))); const seen = new Set<string>();
     return parsed.phases.map((phase, index) => {
       if (seen.has(phase.id) || phase.dependencies.some(id => !seen.has(id))) throw new Error("Phase IDs must be unique and dependencies must refer to earlier phases.");
       seen.add(phase.id);
