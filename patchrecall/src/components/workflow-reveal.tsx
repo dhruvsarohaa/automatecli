@@ -9,6 +9,8 @@ export function WorkflowReveal({ children, className, scroll }: { children: Reac
   useEffect(() => {
     const element = ref.current;
     if (!element || !('IntersectionObserver' in window)) return;
+    // "false" is only ever set here, once JavaScript runs, so CSS can stage an entrance without hiding content when it does not.
+    if (element.dataset.revealed !== "true") element.dataset.revealed = "false";
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
         element.dataset.revealed = "true";

@@ -8,17 +8,30 @@ export type WorkflowStep = { id: string; label: string; content: ReactNode; pane
 export function WorkflowNarrative({ steps }: { steps: WorkflowStep[] }) {
   const container = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
+  // Inline views (below the stage breakpoint) play once when they come into view and then stay put,
+  // so a view never empties itself while it is still on screen and the next step has taken focus.
+  const [played, setPlayed] = useState<ReadonlySet<number>>(() => new Set());
 
   useEffect(() => {
     const root = container.current;
     if (!root || !("IntersectionObserver" in window)) return;
     const chapters = [...root.querySelectorAll<HTMLElement>(".workflow-step")];
+    const inline = [...root.querySelectorAll<HTMLElement>(".inline-window")];
     // A step is in focus while it crosses the middle band of the viewport.
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) if (entry.isIntersecting) setActive(chapters.indexOf(entry.target as HTMLElement));
     }, { rootMargin: "-45% 0px -45% 0px", threshold: 0 });
+    const inlineObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const index = inline.indexOf(entry.target as HTMLElement);
+        setPlayed((current) => current.has(index) ? current : new Set(current).add(index));
+        inlineObserver.unobserve(entry.target);
+      }
+    }, { threshold: 0.35 });
     for (const chapter of chapters) observer.observe(chapter);
-    return () => observer.disconnect();
+    for (const view of inline) inlineObserver.observe(view);
+    return () => { observer.disconnect(); inlineObserver.disconnect(); };
   }, []);
 
   return <div className="workflow-story" ref={container}>
@@ -26,7 +39,7 @@ export function WorkflowNarrative({ steps }: { steps: WorkflowStep[] }) {
       {steps.map((step, index) => <article className="workflow-step" id={step.id} key={step.id} data-on={active === index || undefined}>
         <div className="step-content"><div className="step-index">0{index + 1}<span>{step.label}</span></div>{step.content}</div>
         {/* Below the stage breakpoint the pinned window is hidden and each step carries its own view. */}
-        <div className="step-inline-panel"><div className="panel-body inline-window" data-on={active === index || undefined}>{step.panel}</div></div>
+        <div className="step-inline-panel"><div className="panel-body inline-window" data-on={played.has(index) || undefined}>{step.panel}</div></div>
       </article>)}
     </div>
     <div className="workflow-stage">
