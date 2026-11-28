@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FixtureRepairEngine, FixtureReviewEngine } from "../server/engines";
 import { defaults } from "../server/store";
+import { loadCredentials } from "../server/credentials";
 import type { Run, Settings } from "../server/types";
 import {
   PLACEHOLDER_SECTION, STATUS_END, STATUS_START, buildReport, judgeRun, main, parseArguments, readRecords, reliabilitySettings, reportBody, reportMarkdown, rewriteEngineStatus, runReliability, type ReliabilityRecord,
@@ -50,6 +51,32 @@ const SCRIPT: Scenario[] = [
   { repair: "fix", review: "findings" },
   { repair: "wrong", review: "clean" },
 ];
+
+test("reliability trial stores use the selected app secret context and preserve explicit injected resolvers", async t => {
+  const out = await mkdtemp(path.join(tmpdir(), "reliability-scoped-credentials-")), appData = path.join(out, "app-data"), cached = path.join(out, "cached");
+  const original = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY;
+  t.after(async () => { if (original === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = original; await loadCredentials(path.join(out, "missing")); await rm(out, { recursive: true, force: true }); });
+  await mkdir(appData); await mkdir(cached);
+  const saved = JSON.stringify({ OPENAI_API_KEY: "selected-app-key" });
+  await writeFile(path.join(appData, "credentials.json"), saved);
+  await writeFile(path.join(cached, "credentials.json"), JSON.stringify({ OPENAI_API_KEY: "unrelated-cached-key" })); await loadCredentials(cached);
+  const observed: (string | undefined)[] = [];
+  const repairEngine = new FixtureRepairEngine(async (run, _project, options) => {
+    assert.ok(options?.secrets); observed.push(await options.secrets.resolve("OPENAI_API_KEY"));
+    await writeFile(path.join(run.worktree, "sum.mjs"), FIXED); return { code: 0, output: "Fixture edited" };
+  });
+  const reviewEngine = new FixtureReviewEngine(async (run, _project, options) => {
+    assert.ok(options?.secrets); observed.push(await options.secrets.resolve("OPENAI_API_KEY"));
+    return { findings: [], raw: {}, reviewedSha: run.candidateSha, evidence: { engine: "fixture", commit: run.candidateSha, coverage: "complete", files: run.changedFiles } };
+  });
+  const cases = [{ appDataDirectory: appData }, { appDataDirectory: appData, secrets: { resolve: async () => "explicit-context-key" } }, { appDataDirectory: path.join(out, "no-selected-key") }];
+  for (const [index, context] of cases.entries()) {
+    const result = await runReliability({ runs: 1, outDirectory: path.join(out, `result-${index}`), allowAccountCli: false, localMemory: true, runTimeoutMs: 120_000, stopAfter: 0 }, { settings: settings(), repairEngine, reviewEngine, temporaryRoot: out, ...context });
+    assert.equal(result.records[0].finishedWithoutInfraError, true, result.records[0].failure?.message);
+  }
+  assert.deepEqual(observed, ["selected-app-key", "selected-app-key", "explicit-context-key", "explicit-context-key", undefined, undefined]);
+  assert.equal(await readFile(path.join(appData, "credentials.json"), "utf8"), saved);
+});
 
 test("seven runs through the whole chain with transient failures recovered and crashes counted give the right report", async t => {
   const out = await mkdtemp(path.join(tmpdir(), "automatecli-reliability-test-"));

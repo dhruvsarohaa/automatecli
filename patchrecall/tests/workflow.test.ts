@@ -14,6 +14,8 @@ import { once } from "node:events";
 import { Api } from "../server/api";
 import { AiderRepairEngine, getDefaultRegistry } from "../server/engines";
 import { checkReadiness, emptyMemoryReadiness, googleAccess, isTransientFailure, retryTransient } from "../server/readiness";
+import { candidateVerified } from "../server/verification";
+import { rm } from "node:fs/promises";
 
 class FixtureMemory implements MemoryEngine {
   operations: { operation: string; namespace?: string; payload: unknown }[] = [];
@@ -48,6 +50,40 @@ async function settled(workflow: Workflow, run: Run) {
   const deadline = Date.now() + 120_000;
   while (workflow.controllers.has(run.id)) { if (Date.now() > deadline) throw new Error("Workflow fixture timed out."); await new Promise(resolve => setTimeout(resolve, 25)); }
 }
+
+test("generated candidates receive integrity inspection and unsafe tests stay diagnostic", async () => {
+  for (const mode of ["deleted", "skipped", "configuration", "regression"] as const) {
+    const f = await fixture();
+    await mkdir(path.join(f.repo, "tests"));
+    const sourceTest = "import test from 'node:test'; import assert from 'node:assert/strict';\ntest('regression', () => assert.equal(1, 1));\n";
+    await writeFile(path.join(f.repo, "tests/sum.test.mjs"), sourceTest);
+    await writeFile(path.join(f.repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+    await git(f.repo, ["add", "."]); await git(f.repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "Test controls"]);
+    const original = await git(f.repo, ["rev-parse", "HEAD"]);
+    f.workflow.edit = async run => {
+      await writeFile(path.join(run.worktree, "sum.mjs"), "export const sum = (a,b) => a + b;\n");
+      if (mode === "deleted") await rm(path.join(run.worktree, "tests/sum.test.mjs"));
+      else if (mode === "skipped") await writeFile(path.join(run.worktree, "tests/sum.test.mjs"), sourceTest.replace("test('", "test.skip('"));
+      else if (mode === "configuration") await writeFile(path.join(run.worktree, "package.json"), JSON.stringify({ scripts: { test: "echo ok" } }));
+      else await writeFile(path.join(run.worktree, "tests/extra.test.mjs"), sourceTest);
+      return { code: 0, output: "Deterministic fixture edit" };
+    };
+    const run = await f.workflow.create(f.project, "Repair sum without weakening regression evidence"); await settled(f.workflow, run);
+    assert.equal(run.reviewedSha, run.candidateSha, run.error);
+    assert.ok(run.checks[0], run.error);
+    assert.equal(run.checks[0].code, 0);
+    assert.equal(run.integrity?.candidateSha, run.candidateSha);
+    assert.equal(candidateVerified(run), mode === "regression", mode);
+    if (mode !== "regression") {
+      assert.equal(run.status, "awaiting_fix");
+      assert.ok(run.memoryReceipts?.every(receipt => receipt.kind === "diagnostic"));
+      await assert.rejects(f.workflow.action(run, "remember", "Accept unsafe change"), /Resolve review findings/);
+    } else assert.equal(run.status, "awaiting_memory");
+    assert.deepEqual(JSON.parse(await readFile(path.join(f.workflow.artifacts(run), "integrity-1.json"), "utf8")), run.integrity);
+    assert.equal(await git(f.repo, ["rev-parse", "HEAD"]), original);
+    assert.equal(await readFile(path.join(f.repo, "tests/sum.test.mjs"), "utf8"), sourceTest);
+  }
+});
 
 test("structured phases apply sequentially and become verified only after candidate checks and review", async () => {
   const f = await fixture(); f.project.smartContext = true;

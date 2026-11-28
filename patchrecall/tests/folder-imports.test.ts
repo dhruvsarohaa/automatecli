@@ -1,3 +1,4 @@
+import { readZipEntries as entries } from "./helpers/zip";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, writeFile, readFile, readdir, rm, symlink, link, lstat, unlink } from "node:fs/promises";
@@ -12,6 +13,7 @@ import { Workflow } from "../server/workflow";
 import { FixtureRepairEngine, FixtureReviewEngine, getDefaultRegistry } from "../server/engines";
 import { Api } from "../server/api";
 import type { Project, Run } from "../server/types";
+import { persistedRun } from "./fixtures/persisted-run";
 
 async function fixture(t: TestContext, empty = false) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), "automatecli-folder-")));
@@ -38,7 +40,8 @@ async function candidate(f: Awaited<ReturnType<typeof fixture>>, project: Projec
   await (edit || (async directory => writeFile(path.join(directory, "sum.mjs"), "export const sum=(a,b)=>a+b;\n")))(project.path);
   await git(project.path, ["add", "--all"]); await git(project.path, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "Fixture candidate"]);
   const candidateSha = await git(project.path, ["rev-parse", "HEAD"]);
-  const run = { id: crypto.randomUUID(), projectId: project.id, projectName: project.name, sourceSnapshotId: project.folder!.snapshotId, baseSha, candidateSha, reviewedSha: candidateSha, status: "completed", checks: [{ code: 0, commitSha: candidateSha }], events: [], findings: [], memoryReceipts: [], settings: f.store.data.settings } as unknown as Run;
+  const run = persistedRun({ id: crypto.randomUUID(), projectId: project.id, projectName: project.name, sourceSnapshotId: project.folder!.snapshotId, baseSha, candidateSha, reviewedSha: candidateSha, status: "completed", worktree: project.path,
+    checks: [{ command: { command: process.execPath, args: ["check.mjs"] }, code: 0, output: "Synthetic candidate check receipt", at: new Date().toISOString(), commitSha: candidateSha }], memoryReceipts: [], settings: f.store.data.settings });
   f.store.data.runs.push(run); await f.store.save();
   return run;
 }
@@ -46,19 +49,6 @@ async function settle(workflow: Workflow, run: Run) {
   const deadline = Date.now() + 60000;
   while (workflow.controllers.has(run.id)) { if (Date.now() > deadline) throw new Error("Workflow did not settle"); await new Promise(resolve => setTimeout(resolve, 25)); }
 }
-function entries(bytes: Buffer) {
-  const result = new Map<string, Buffer>(); let offset = 0;
-  while (bytes.readUInt32LE(offset) === 0x04034b50) {
-    assert.equal(bytes.readUInt16LE(offset + 8), 0);
-    const length = bytes.readUInt32LE(offset + 18), names = bytes.readUInt16LE(offset + 26), extra = bytes.readUInt16LE(offset + 28);
-    const name = bytes.subarray(offset + 30, offset + 30 + names).toString("utf8"); const start = offset + 30 + names + extra;
-    result.set(name, bytes.subarray(start, start + length)); offset = start + length;
-  }
-  assert.equal(bytes.readUInt32LE(offset), 0x02014b50); assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50);
-  assert.equal(bytes.readUInt16LE(bytes.length - 12), result.size);
-  return result;
-}
-
 test("inspection captures disk bytes, previews exclusions and never initializes Git in the original", async t => {
   const f = await fixture(t);
   await writeFile(path.join(f.source, "package.json"), JSON.stringify({ name: "folder-fixture", scripts: { test: "node check.mjs" } }));
@@ -231,6 +221,15 @@ test("HTTP folder routes honor local access checks, export ZIP and return confli
   const response = await post("/api/folders/import", { inspectionId: preview.id, fingerprint: preview.fingerprint }); assert.equal(response.status, 201);
   const project = await response.json(); const run = await candidate(f, f.store.data.projects.find(item => item.id === project.id)!);
   const download = await fetch(`${origin}/api/runs/${run.id}/folder-export`); assert.equal(download.status, 200); assert.equal(download.headers.get("content-type"), "application/zip"); assert.ok(entries(Buffer.from(await download.arrayBuffer())).has("manifest.json"));
+  assert.deepEqual((await (await fetch(`${origin}/api/runs/${run.id}/folder-recovery`)).json()).operations, []);
+  const applied = await post(`/api/runs/${run.id}/folder-apply`, { candidateSha: run.candidateSha, snapshotId: run.sourceSnapshotId }); assert.equal(applied.status, 200);
+  const [operation] = (await (await fetch(`${origin}/api/runs/${run.id}/folder-recovery`)).json()).operations;
+  const request = { operationId: operation.operationId, expectedRevision: operation.revision, expectedDigest: operation.digest, candidateSha: run.candidateSha, snapshotId: run.sourceSnapshotId };
+  assert.equal((await post(`/api/runs/${run.id}/folder-recovery`, { ...request, confirmed: true }, false)).status, 403);
+  assert.equal((await post(`/api/runs/${run.id}/folder-recovery`, request)).status, 400);
+  assert.equal((await post(`/api/runs/${run.id}/folder-recovery`, { ...request, expectedDigest: "0".repeat(64), confirmed: true })).status, 400);
+  const restored = await post(`/api/runs/${run.id}/folder-recovery`, { ...request, confirmed: true }); assert.equal(restored.status, 200); assert.equal((await restored.json()).status, "restored");
+  assert.equal(run.folderApply?.status, "restored");
   await writeFile(path.join(f.source, "sum.mjs"), "newer work");
   const conflict = await post(`/api/runs/${run.id}/folder-apply`, { candidateSha: run.candidateSha, snapshotId: run.sourceSnapshotId }); assert.equal(conflict.status, 409); assert.equal((await conflict.json()).status, "conflict");
 });

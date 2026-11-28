@@ -60,7 +60,7 @@ test("the engines API returns a level for every registered engine and each attri
   } finally { server.closeAllConnections?.(); server.close(); await rm(dir, { recursive: true, force: true }).catch(() => {}); }
 });
 
-test("the Engines screen shows the level as quiet text next to each engine, from the server's table", async () => {
+test("the Connections screen shows the level as quiet text next to each engine, from the server's table", async () => {
   const source = await readFile(path.join(import.meta.dirname, "..", "src", "components", "engine-settings.tsx"), "utf8");
   assert.ok(source.includes("SUPPORT_LABELS"), "labels come from SUPPORT_LABELS");
   for (const role of ["repair", "review", "memory"]) assert.ok(new RegExp(`level\\("${role}"|withLevel\\(.*"${role}"`).test(source), `the screen shows a ${role} level`);

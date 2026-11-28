@@ -7,7 +7,7 @@ import type { Run } from "../server/types";
 
 const sha = "a".repeat(40);
 const base = {
-  kind: "change", candidateSha: sha, reviewedSha: sha,
+  kind: "change", candidateSha: sha, reviewedSha: sha, baseSha: "base", integrity: { baseSha: "base", candidateSha: sha, flags: [] },
   phases: [{ id: "review", status: "done", detail: "Reviewed" }],
   checks: [{ command: { command: "npm", args: ["test"] }, code: 0, output: "ok", commitSha: sha }],
   findings: [],

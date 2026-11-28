@@ -42,7 +42,7 @@ test("legacy store migration persists source metadata without changing project, 
   const project = await inspectProject(f.repo);
   const { source: _source, ...legacy } = project;
   legacy.id = "old-project"; legacy.namespace = "keep_this_namespace";
-  const run = { id: "old-run", projectId: legacy.id, status: "completed", memoryNote: "Preserve conventions", memoryReceipts: [{ id: "receipt", status: "pending" }], settings: { model: "historical-model" } } as unknown as Run;
+  const run = { id: "old-run", projectId: legacy.id, projectName: legacy.name, task: "Historical task", createdAt: "2026-10-01", updatedAt: "2026-10-01", status: "completed", phases: [], attempt: 0, branch: "", worktree: "", baseSha: "", candidateSha: "", reviewedSha: "", facts: [], findings: [], checks: [], diff: "", changedFiles: [], events: [], memoryNote: "Preserve conventions", memoryReceipts: [{ id: "receipt", kind: "outcome", status: "pending", createdAt: "2026-10-01", attempts: 0 }], settings: { model: "historical-model" } } as unknown as Run;
   const state = { settings: defaults(), projects: [legacy, { ...legacy, id: "old-clone", path: path.join(f.directory, "other"), managed: true, sourceUrl: "https://github.com/Owner/CaseSensitive.git" }], runs: [run], tombstones: [{ namespace: legacy.namespace, uuid: "deleted", deletedAt: "2026-01-01" }] };
   await writeFile(f.store.stateFile, JSON.stringify(state));
   const loaded = new Store(f.store.directory); await loaded.load();

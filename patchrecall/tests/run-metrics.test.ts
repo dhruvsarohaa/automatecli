@@ -8,9 +8,10 @@ import { beginRunSession, beginTiming, measureRun, metricsFor, summarizeMetrics 
 import { Store } from "../server/store";
 import { WorkspacePoller } from "../src/lib/workspace-sync";
 import type { Run } from "../server/types";
+import { persistedRun } from "./fixtures/persisted-run";
 
 function run(id = "metrics"): Run {
-  return { id, status: "running", attempt: 1, events: [], phases: [{ id: "edit", status: "running", detail: "Building" }], checks: [], findings: [], diff: "", candidateSha: "", reviewedSha: "" } as unknown as Run;
+  return persistedRun({ id, status: "running", attempt: 1, phases: [{ id: "edit", status: "running", detail: "Building" }] });
 }
 test("timings capture success, nonzero validation, errors and cancellation without source data", async () => {
   const r = run();
@@ -33,7 +34,7 @@ test("samples stay bounded and timing/session completion is idempotent", async (
 test("aggregate report separates verified work, no-change, failures, historical and interrupted samples", () => {
   const success = run("success"); const sm = metricsFor(success); sm.durationMs = 100; sm.outcome = "candidate-ready";
   sm.counters = { editExecutions: 2, corrections: 1, fallbacks: 0 };
-  success.candidateSha = success.reviewedSha = "candidate"; success.checks = [{ code: 0 }] as Run["checks"]; success.phases.push({ id: "review", status: "done", detail: "Reviewed" });
+  success.candidateSha = success.reviewedSha = "candidate"; success.baseSha = "base"; success.integrity = { baseSha: "base", candidateSha: "candidate", flags: [] }; success.checks = [{ command: { command: "npm", args: ["test"] }, code: 0, commitSha: "candidate", output: "", at: "" }]; success.phases.push({ id: "review", status: "done", detail: "Reviewed" });
   const failure = run("failure"); const fm = metricsFor(failure); fm.durationMs = 300; fm.outcome = "blocked"; fm.counters = { editExecutions: 2, corrections: 0, fallbacks: 1 };
   const noChange = run("no-change"); const nm = metricsFor(noChange); nm.durationMs = 200; nm.outcome = "no-change"; noChange.status = "completed";
   const interrupted = run("interrupted"); const im = metricsFor(interrupted); im.durationMs = 0; im.incomplete = true; im.outcome = "blocked";

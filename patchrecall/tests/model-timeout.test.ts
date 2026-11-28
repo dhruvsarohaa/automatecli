@@ -1,3 +1,4 @@
+import { connectionsRoute, timeoutSetting, timeoutSettingLocation } from "../server/ui-routes";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
@@ -26,8 +27,12 @@ const hosted = (overrides: Partial<Settings> = {}): Settings => ({ ...defaults()
 async function slowModel(t: import("node:test").TestContext, delayMs: number, reply: unknown = { message: { content: "the plan" } }) {
   const counter = { hits: 0 };
   const server: Server = createServer((req, res) => {
+    if (req.url === "/api/ps" || req.url === "/api/show") {
+      req.resume(); res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(req.url === "/api/ps" ? { models: [{ name: "qwen2.5-coder:7b", context_length: 131072 }] } : { model_info: { "qwen.context_length": 131072 } })); return;
+    }
     counter.hits++; req.resume();
-    const timer = setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(reply)); }, delayMs);
+    const timer = setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ...reply as object, done: true, done_reason: "stop" })); }, delayMs);
     res.on("close", () => clearTimeout(timer));
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -65,16 +70,14 @@ test("the timeout message names the step, the model, the wait and a setting that
   const message = describeModelTimeout({ step: "Planning", model: "qwen2.5-coder:7b", waitedMs: 90_000, local: true, fromSetting: true, settingSeconds: 90 });
   assert.match(message, /^Planning timed out: no reply from qwen2\.5-coder:7b within 90 s\./);
   assert.match(message, /Local models can be slow on long prompts/);
-  assert.match(message, /Engines → Advanced settings → "Timeout \(seconds\)" \(now 90, up to 1800\)/);
+  assert.match(message, /Connections → Advanced settings → "Timeout \(seconds\)" \(now 90, up to 1800\)/);
   assert.match(message, /choose a faster model/);
   for (const raw of [/aborted due to timeout/i, /AbortError/, /TimeoutError/, /fetch failed/]) assert.doesNotMatch(message, raw);
 
-  // Every place the message points at is really in the app: the Engines nav entry, Advanced settings and the field label.
-  const root = path.resolve(import.meta.dirname, "..");
-  const settings = await readFile(path.join(root, "src/components/engine-settings.tsx"), "utf8"), page = await readFile(path.join(root, "src/app/page.tsx"), "utf8");
-  assert.match(page, /<Cpu size=\{16\} \/>Engines</);
-  assert.match(settings, /<strong>Advanced settings<\/strong>/);
-  assert.match(settings, /<Field label="Timeout \(seconds\)"><input type="number" min=\{30\} max=\{1800\}/);
+  assert.ok(message.includes(timeoutSettingLocation));
+  assert.equal(connectionsRoute.label, "Connections");
+  assert.equal(timeoutSetting.href, "/workspace?view=connections#model-timeout");
+  // The actual link, disclosure and input are exercised by tests/browser/saas-first-batch.mjs.
 
   // At the largest setting there is nothing left to raise, so it says so instead of pointing at the setting.
   const maxed = describeModelTimeout({ step: "Review", model: "m", waitedMs: 1_800_000, local: true, fromSetting: true, settingSeconds: 1800 });

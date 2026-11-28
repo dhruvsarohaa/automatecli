@@ -42,13 +42,15 @@ const close = async (...stubs: Stub[]) => { for (const { server } of stubs) { se
 
 const ollamaRoutes = {
   "GET /api/tags": () => ({ models: [{ name: "qwen2.5-coder:7b" }] }),
-  "POST /api/chat": (body: any) => ({ message: { content: `native:${body.model}` } }),
+  "GET /api/ps": () => ({ models: [{ name: "qwen2.5-coder:7b", context_length: 4096 }] }),
+  "POST /api/show": () => ({ model_info: { "qwen2.context_length": 32768 } }),
+  "POST /api/chat": (body: any) => ({ done: true, done_reason: "stop", message: { content: `native:${body.model}` } }),
   "GET /v1/models": () => ({ data: [{ id: "qwen2.5-coder:7b" }] }),
-  "POST /v1/chat/completions": (body: any) => ({ choices: [{ message: { content: `compat:${body.model}` } }] }),
+  "POST /v1/chat/completions": (body: any) => ({ choices: [{ finish_reason: "stop", message: { content: `compat:${body.model}` } }] }),
 };
 const lmStudioRoutes = {
   "GET /v1/models": () => ({ data: [{ id: "fixture-coder" }] }),
-  "POST /v1/chat/completions": (body: any) => ({ choices: [{ message: { content: `compat:${body.model}` } }] }),
+  "POST /v1/chat/completions": (body: any) => ({ choices: [{ finish_reason: "stop", message: { content: `compat:${body.model}` } }] }),
 };
 
 test("endpoint helpers read the forms people paste", () => {
@@ -273,13 +275,17 @@ test("an ollama model with no saved connection goes to this machine's Ollama, ne
   const urls: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) => {
-    urls.push(String(input instanceof Request ? input.url : input));
-    return new Response(JSON.stringify({ message: { content: "OK" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    const url = String(input instanceof Request ? input.url : input); urls.push(url);
+    if (url.endsWith("/api/ps")) return Response.json({ models: [{ name: "qwen2.5-coder:7b", context_length: 4096 }] });
+    if (url.endsWith("/api/show")) return Response.json({ model_info: { "qwen2.context_length": 32768 } });
+    return Response.json({ done: true, done_reason: "stop", message: { content: "OK" } });
   }) as typeof fetch;
   try {
     const settings = { ...defaults(), model: "ollama_chat/qwen2.5-coder:7b", codingConnection: undefined, codingBaseUrl: "", timeoutSeconds: 60 };
     assert.equal(isLocalModel(settings), true);
     assert.equal(await generateText(settings, "hi"), "OK");
-    assert.deepEqual(urls, ["http://127.0.0.1:11434/api/chat"]);
+    assert.deepEqual(urls.filter(url => url.endsWith("/api/chat")), ["http://127.0.0.1:11434/api/chat"]);
+    assert.ok(urls.every(url => new URL(url).origin === "http://127.0.0.1:11434"), "metadata and generation remain on the selected local endpoint");
+    assert.deepEqual(new Set(urls), new Set(["http://127.0.0.1:11434/api/ps", "http://127.0.0.1:11434/api/show", "http://127.0.0.1:11434/api/chat"]));
   } finally { globalThis.fetch = original; }
 });

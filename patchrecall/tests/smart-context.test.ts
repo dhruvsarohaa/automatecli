@@ -16,6 +16,7 @@ import { MemoryJournal } from "../server/memory-journal";
 import type { MemoryEngine } from "../server/memory";
 import type { Project, Run } from "../server/types";
 import { arithmeticSummary } from "./fixtures/repository-summary";
+import { persistedRun } from "./fixtures/persisted-run";
 
 async function fixture() {
   const directory = await mkdtemp(path.join(tmpdir(), "smart-context-")), repo = path.join(directory, "repo");
@@ -150,7 +151,7 @@ test("private policies prevent queued Graphiti synchronization, including after 
     f.store.data.settings.memoryMode = "hybrid";
     const engine = { request: async () => { calls++; return { episodeId: "fixture-episode" }; } } as unknown as MemoryEngine;
     const journal = new MemoryJournal(f.store, () => engine);
-    const run = { id: "queued-run", projectId: f.project.id, task: "Private task", attempt: 1, settings: { ...defaults(), memoryMode: "hybrid" }, baseSha: "base", candidateSha: "candidate", reviewedSha: "candidate", status: "awaiting_review", checks: [{ command: { command: "test", args: [] }, code: 0, output: "pass", at: new Date().toISOString() }], findings: [], changedFiles: [], memoryReceipts: [] } as unknown as Run;
+    const run = persistedRun({ id: "queued-run", projectId: f.project.id, projectName: f.project.name, task: "Private task", attempt: 1, settings: { ...defaults(), memoryMode: "hybrid" }, baseSha: "base", candidateSha: "candidate", reviewedSha: "candidate", status: "awaiting_memory", checks: [{ command: { command: "test", args: [] }, code: 0, output: "pass", at: new Date().toISOString() }], memoryReceipts: [] });
     run.phases = []; run.events = [];
     f.store.data.runs.push(run);
     assert.equal((await journal.capture(run, "outcome")).status, "pending");

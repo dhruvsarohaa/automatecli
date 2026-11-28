@@ -1,3 +1,4 @@
+import { eligibleCandidate } from "./fixtures/eligible-candidate";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getRunStatusInfo } from "../server/status";
@@ -136,7 +137,7 @@ test("getRunStatusInfo handles completed, running, failed, and cancelled states"
   assert.equal(getRunStatusInfo({ status: "cancelled" }).iconName, "cancelled");
 });
 
-const verifyRun = (status: Run["status"], verdict?: NonNullable<Run["verify"]>["verdict"]): Partial<Run> => ({ kind: "verify", status, error: status === "blocked" ? "Review did not complete: raw internal error." : undefined, verify: { headRef: "fix-branch", integrity: [], ...(verdict ? { verdict } : {}) } });
+const verifyRun = (status: Run["status"], verdict?: NonNullable<Run["verify"]>["verdict"]): Partial<Run> => ({ ...eligibleCandidate(), kind: "verify", status, error: status === "blocked" ? "Review did not complete: raw internal error." : undefined, verify: { headRef: "fix-branch", integrity: [], ...(verdict ? { verdict } : {}) } });
 
 test("a verify run is labelled by its verdict, whether it ended completed or blocked", () => {
   const verified = getRunStatusInfo(verifyRun("completed", { status: "verified", reasons: ["All 2 check(s) pass."] }));

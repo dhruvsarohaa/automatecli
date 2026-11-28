@@ -15,7 +15,7 @@ import { main, runDoctor, defaultProbes } from "../cli/doctor";
 import type { Project, Settings } from "../server/types";
 
 type Behaviour = { tags?: string[]; chat?: "ok" | "404" | "empty" | "500"; delayMs?: number; json?: boolean };
-/** A stand-in for Ollama: native /api/tags + /api/chat, and the OpenAI-compatible /v1/models + /v1/chat/completions. */
+/** A stand-in for Ollama: discovery, capacity metadata and complete native/OpenAI-compatible replies. */
 async function ollama(t: TestContext, behaviour: Behaviour = {}) {
   const requests: { url: string; body?: any }[] = [];
   const server = createServer(async (req, res) => {
@@ -25,12 +25,14 @@ async function ollama(t: TestContext, behaviour: Behaviour = {}) {
     const tags = behaviour.tags ?? ["qwen2.5-coder:7b"];
     if (req.url === "/api/tags") return send(200, { models: tags.map(name => ({ name })) });
     if (req.url === "/v1/models") return send(200, { data: tags.map(id => ({ id })) });
+    if (req.url === "/api/ps") return send(200, { models: tags.map(name => ({ name, context_length: 4096 })) });
+    if (req.url === "/api/show") return send(200, { model_info: { "qwen2.context_length": 32768 } });
     if (behaviour.delayMs) await new Promise(resolve => setTimeout(resolve, behaviour.delayMs));
     if (req.url !== "/api/chat" && req.url !== "/v1/chat/completions") return send(404, { error: "not found" });
     if (behaviour.chat === "404") return send(404, { error: "model not found" });
     if (behaviour.chat === "500") return send(500, { error: "model runner crashed" });
     const text = behaviour.chat === "empty" ? "" : req.url === "/v1/chat/completions" && body?.response_format ? (behaviour.json === false ? "Sure, I am ready." : JSON.stringify({ ready: /"ready":"([^"]+)"/.exec(body.messages[0].content)![1] })) : "OK";
-    return send(200, req.url === "/api/chat" ? { message: { content: text } } : { choices: [{ finish_reason: "stop", message: { content: text } }] });
+    return send(200, req.url === "/api/chat" ? { done: true, done_reason: "stop", message: { content: text } } : { choices: [{ finish_reason: "stop", message: { content: text } }] });
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   t.after(async () => { server.closeAllConnections(); server.close(); await once(server, "close"); });
