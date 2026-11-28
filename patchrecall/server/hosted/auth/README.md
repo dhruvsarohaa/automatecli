@@ -1,0 +1,9 @@
+# Hosted authentication boundary
+
+Every request uses exactly one Bearer Authorization header and a fresh server-to-provider token introspection call. Cookies, caller workspace/tenant claims and unsigned JWT contents are not authority. The database separately resolves the authenticated issuer/subject/session to a current account, session and workspace membership before deriving tenant scope. No provider response or resource response is cached.
+
+`HttpIntrospectionProvider` uses [OAuth token introspection (RFC 7662)](https://www.rfc-editor.org/rfc/rfc7662.html). This adapter additionally requires `sub`, `aud`, future `exp` and the provider's `sid` session extension. If returned, `iss`, `nbf` and `token_type` must agree with the configured issuer, current time and Bearer scheme. Provider outages, redirects, malformed/oversized responses and missing required claims fail closed. Tokens and confidential-client credentials are never included in its errors.
+
+The configured issuer must support confidential-client introspection and make revoked sessions/tokens inactive. `sid` is an explicit adapter requirement, not a mandatory RFC 7662 field. Providers without it need another current-session adapter. Supabase `/auth/v1/user` or signature/expiry-only JWT checks do not by themselves establish current-session logout revocation and are not substituted here. Live identity-provider qualification and customer sign-in/enrollment remain deferred; the tests use local HTTP fixtures with a test-only loopback override. The hosted entry point requires HTTPS and never enables that override.
+
+No passwords, account signup, sessions or provider accounts are created by this module. Trusted administration must enroll accounts and provider-session mappings; callers cannot use authentication to create their own memberships. A revoked database session or membership blocks access even when the identity provider still reports the token active.
