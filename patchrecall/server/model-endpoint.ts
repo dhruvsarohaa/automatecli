@@ -31,7 +31,7 @@ export function endpointHost(value?: string): string | null {
   try { return value ? new URL(withScheme(value)).host || null : null; } catch { return null; }
 }
 
-export type ModelRetry = Pick<RetryOptions, "policy" | "onRetry" | "deps">;
+export type ModelRetry = Pick<RetryOptions, "policy" | "onRetry" | "deps"> & { aroundAttempt?: <T>(operation: () => Promise<T>) => Promise<T> };
 
 /**
  * Bounds both successful and error bodies, including chunked responses without Content-Length.
@@ -40,7 +40,7 @@ export type ModelRetry = Pick<RetryOptions, "policy" | "onRetry" | "deps">;
  */
 export async function modelJson(url: URL, init: RequestInit, signal: AbortSignal, limit = 262_144, retry?: ModelRetry): Promise<unknown> {
   if (!retry) return modelJsonOnce(url, init, signal, limit);
-  return withRetry(() => modelJsonOnce(url, init, signal, limit), { ...retry, signal });
+  return withRetry(() => retry.aroundAttempt ? retry.aroundAttempt(() => modelJsonOnce(url, init, signal, limit)) : modelJsonOnce(url, init, signal, limit), { ...retry, signal });
 }
 
 async function modelJsonOnce(url: URL, init: RequestInit, signal: AbortSignal, limit: number): Promise<unknown> {
@@ -50,6 +50,10 @@ async function modelJsonOnce(url: URL, init: RequestInit, signal: AbortSignal, l
     await response.body?.cancel();
     throw new HttpStatusError(`Model endpoint returned HTTP ${response.status}. Check the model, endpoint, authentication and provider availability.`, response.status, parseRetryAfter(response.headers.get("retry-after")));
   }
+  return readModelResponse(response, limit);
+}
+
+export async function readModelResponse(response: Response, limit = 262_144): Promise<unknown> {
   if (!response.body) throw new Error("Model endpoint returned an empty response.");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = []; let size = 0;

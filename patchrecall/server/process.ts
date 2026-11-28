@@ -258,5 +258,5 @@ export async function execute(
 export async function git(cwd: string, args: string[], signal?: AbortSignal) {
   const result = await execute({ command: "git", args }, { cwd, signal, timeoutMs: 30_000, inheritEnv: false, env: gitEnvironment() });
   if (result.code !== 0) throw new Error(result.output.trim() || `Git failed: ${args[0]}`);
-  return result.output.trim();
+  return result.stdout.trim();
 }

@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, mkdir, readlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readlink, open, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { redact } from "./process";
 import type { ImplementationPhase, Run } from "./types";
 import type { PhasePatchContext } from "./engines/phase-patch";
+import { timeoutSettingLocation } from "./ui-routes";
 
 export class PhaseDeadlineError extends Error {
   constructor(public budgetMs: number) {
-    super(`Phase deadline exceeded after ${budgetMs / 1000} seconds. Evidence and completed work were retained. Slow models can need longer: raise "Timeout (seconds)" in Engines → Advanced settings, or choose a faster model.`);
+    super(`Phase deadline exceeded after ${budgetMs / 1000} seconds. Evidence and completed work were retained. Slow models can need longer: raise ${timeoutSettingLocation}, or choose a faster model.`);
     this.name = "PhaseDeadlineError";
   }
 }
@@ -48,26 +49,47 @@ export type ExecutionReceipt = {
   status: "running" | "succeeded" | "failed" | "cancelled" | "timed-out";
   stage: string; finishedAt?: string; elapsedMs?: number; reason?: string;
   snapshot?: string; outputs: string[]; captureError?: string; resumeBlocked?: string;
+  admissionSha256?: string; beforeIdentity?: string; afterIdentity?: string;
 };
 
+async function atomicPrivateJson(file: string, value: unknown) {
+  const temporary = `${file}.${randomUUID()}.tmp`, handle = await open(temporary, "wx", 0o600);
+  try {
+    try { await handle.writeFile(JSON.stringify(value, null, 2)); await handle.sync(); } finally { await handle.close(); }
+    await rename(temporary, file);
+  } finally { await unlink(temporary).catch(() => {}); }
+}
 export async function saveReceipt(folder: string, receipt: ExecutionReceipt) {
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  await writeFile(path.join(folder, "receipt.json"), JSON.stringify(receipt, null, 2), { mode: 0o600 });
+  await atomicPrivateJson(path.join(folder, "receipt.json"), receipt);
 }
 
 export async function savePhaseSnapshot(folder: string, context: PhasePatchContext) {
   const files = [...context.snapshots.values()].map(file => ({ path: file.path, baseHash: file.baseHash, mode: file.mode, contentBase64: file.bytes?.toString("base64") }));
-  await writeFile(path.join(folder, "source-snapshot.json"), JSON.stringify({ files }, null, 2), { mode: 0o600 });
+  await atomicPrivateJson(path.join(folder, "source-snapshot.json"), { files });
 }
 
-/** Hash the complete candidate identity, including index and untracked content.
- * Store only its digest; never put raw repository diffs into checkpoint state. */
+export const RECOVERY_IDENTITY_LIMITS = { files: 50_000, fileBytes: 64 * 1024 * 1024, totalBytes: 256 * 1024 * 1024 };
+
+/** Hash actual tracked bytes even when Git's stat cache or index flags hide edits.
+ * Reads are streamed and bounded. Symlinks contribute their targets, never target
+ * contents; submodules require their own qualification and cannot be resumed.
+ * Store only the digest; never put raw repository contents into checkpoint state. */
 export async function candidateIdentity(worktree: string, git: (args: string[]) => Promise<string>) {
   const hash = createHash("sha256");
-  for (const args of [["rev-parse", "HEAD"], ["ls-files", "--stage", "-z"]]) hash.update(await git(args)).update("\0");
+  const head = await git(["rev-parse", "HEAD"]), index = await git(["ls-files", "--stage", "-z"]);
+  hash.update(head).update("\0").update(index).update("\0");
+  const tracked = index.split("\0").filter(Boolean).map(entry => {
+    const match = entry.match(/^([0-7]{6}) [a-f0-9]{40,64} [0-3]\t([\s\S]+)$/);
+    if (!match) throw new Error("Checkpoint cannot parse the tracked index identity.");
+    if (match[1] === "160000") throw new Error("Checkpoint recovery does not support submodule source. Preserve its worktree and start a qualified run.");
+    return match[2];
+  });
   const changed = await git(["diff", "--name-only", "-z", "HEAD", "--", "."]);
   const untracked = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
-  const files = [...new Set((changed + "\0" + untracked).split("\0").filter(Boolean))].sort();
+  const files = [...new Set([...tracked, ...(changed + "\0" + untracked).split("\0").filter(Boolean)])].sort();
+  if (files.length > RECOVERY_IDENTITY_LIMITS.files) throw new Error("Checkpoint source exceeds the 50,000-file recovery limit. Split the repository before starting a resumable run.");
+  let totalBytes = 0;
   for (const file of files) {
     const target = path.resolve(worktree, file), relative = path.relative(worktree, target);
     if (relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) throw new Error("Checkpoint path leaves candidate.");
@@ -80,7 +102,17 @@ export async function candidateIdentity(worktree: string, git: (args: string[]) 
     if (!stat) { hash.update(file).update("\0deleted\0"); continue; }
     hash.update(file).update(String(stat.mode)).update("\0");
     if (stat.isSymbolicLink()) hash.update(await readlink(target));
-    else if (stat.isFile()) for await (const chunk of createReadStream(target)) hash.update(chunk);
+    else if (stat.isFile()) {
+      if (stat.size > RECOVERY_IDENTITY_LIMITS.fileBytes || totalBytes + stat.size > RECOVERY_IDENTITY_LIMITS.totalBytes) throw new Error("Checkpoint source exceeds the recovery byte budget (64 MiB per file, 256 MiB total). Split the repository before starting a resumable run.");
+      let readBytes = 0;
+      for await (const chunk of createReadStream(target)) {
+        readBytes += chunk.length; totalBytes += chunk.length;
+        if (readBytes > RECOVERY_IDENTITY_LIMITS.fileBytes || totalBytes > RECOVERY_IDENTITY_LIMITS.totalBytes) throw new Error("Checkpoint source grew beyond its recovery byte budget during capture.");
+        hash.update(chunk);
+      }
+      const after = await lstat(target);
+      if (!after.isFile() || stat.dev !== after.dev || stat.ino !== after.ino || stat.size !== after.size || readBytes !== stat.size || stat.mtimeMs !== after.mtimeMs || stat.ctimeMs !== after.ctimeMs) throw new Error("Source changed during checkpoint capture. No recovery identity was accepted.");
+    }
     else throw new Error("Checkpoint contains an unsupported untracked entry.");
     hash.update("\0");
   }

@@ -7,7 +7,7 @@ import { checkPassed } from "./diagnostics";
 import type { Project, Run } from "./types";
 import type { RepositorySnapshot } from "./repository-context";
 
-export type ProjectIssue = { id: string; source: "github" | "review" | "check" | "annotation" | "setup"; title: string; body: string; difficulty: "easy" | "medium" | "hard"; reason: string; estimated: boolean; url?: string; file?: string; line?: number; runId?: string; updatedAt: string; assigned?: boolean; locked?: boolean; labels?: string[] };
+export type ProjectIssue = { id: string; source: "github" | "review" | "check" | "annotation" | "setup" | "security"; severity?: "critical" | "high" | "moderate" | "low" | "info"; securityPackage?: string; title: string; body: string; difficulty: "easy" | "medium" | "hard"; reason: string; estimated: boolean; url?: string; file?: string; line?: number; runId?: string; updatedAt: string; assigned?: boolean; locked?: boolean; labels?: string[] };
 export type GithubIssues = { status: "available" | "unavailable" | "not_connected"; issues: ProjectIssue[]; checkedAt?: string; stale?: boolean; truncated?: boolean; detail?: string; url?: string };
 export function estimateDifficulty(title: string, labels: string[] = []): Pick<ProjectIssue, "difficulty" | "reason" | "estimated"> {
   const names = labels.join(" ").toLowerCase();
@@ -39,7 +39,8 @@ export function localIssues(project: Project, runs: Run[], snapshot: RepositoryS
   });
   return issues;
 }
-export function sortIssues(issues: ProjectIssue[]) { const rank = { easy: 0, medium: 1, hard: 2 }; return [...issues].sort((a, b) => rank[a.difficulty] - rank[b.difficulty] || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)); }
+/** Critical and high security findings lead; everything else stays easy first. */
+export function sortIssues(issues: ProjectIssue[]) { const rank = { easy: 0, medium: 1, hard: 2 }; const urgent = (issue: ProjectIssue) => issue.severity === "critical" ? 0 : issue.severity === "high" ? 1 : 2; return [...issues].sort((a, b) => urgent(a) - urgent(b) || rank[a.difficulty] - rank[b.difficulty] || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)); }
 
 export class IssueService {
   private cache = new Map<string, GithubIssues>();
@@ -69,7 +70,7 @@ export class IssueService {
         let more = true;
         for (let page = 1; more && page <= 20; page++) {
           const response = await this.fetcher(`https://api.github.com/repos/${repo.owner}/${repo.repo}/issues?state=open&per_page=100&page=${page}`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "AutomateCLI", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal });
-          if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}. Check repository access, rate limits or a GitHub read token in Engines.`);
+          if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}. Check repository access, rate limits or a GitHub read token in Connections.`);
           const rows = await response.json();
           if (!Array.isArray(rows)) throw new Error("GitHub returned an unrecognized issue list.");
           for (const row of rows) if (!row.pull_request && row.state === "open" && typeof row.title === "string") {

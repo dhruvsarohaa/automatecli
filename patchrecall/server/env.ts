@@ -6,6 +6,7 @@ import { credentialValue, localCredential } from "./credentials";
 import type { CodingConnection } from "./types";
 import { modelEndpoint, openaiEndpoint } from "./model-endpoint";
 import { ollamaBase } from "./connections";
+import type { SecretResolver } from "./ports";
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const searchDirs = [
@@ -47,8 +48,6 @@ export function gitEnvironment(): Record<string, string> {
 }
 
 export function aiderEnvironment(model?: string, connectionOrUrl?: CodingConnection | string): Record<string, string> {
-  const connection = typeof connectionOrUrl === "string" ? undefined : connectionOrUrl;
-  const baseUrl = typeof connectionOrUrl === "string" ? connectionOrUrl : connection?.baseUrl;
   const env: Record<string, string> = {
     ...projectEnvironment(),
     CI: "true",
@@ -63,10 +62,16 @@ export function aiderEnvironment(model?: string, connectionOrUrl?: CodingConnect
   for (const name of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"] as const) {
     const value = credentialValue(name); if (value) env[name] = value;
   }
+  return configureAiderEnvironment(env, model, connectionOrUrl, process.env.OLLAMA_API_KEY);
+}
+
+function configureAiderEnvironment(env: Record<string, string>, model?: string, connectionOrUrl?: CodingConnection | string, ollamaKey?: string): Record<string, string> {
+  const connection = typeof connectionOrUrl === "string" ? undefined : connectionOrUrl;
+  const baseUrl = typeof connectionOrUrl === "string" ? connectionOrUrl : connection?.baseUrl;
   if (model?.startsWith("ollama")) {
     const endpoint = baseUrl || process.env.OLLAMA_API_BASE || "http://127.0.0.1:11434";
     env.OLLAMA_API_BASE = ollamaBase(modelEndpoint(endpoint).href);
-    if (process.env.OLLAMA_API_KEY) env.OLLAMA_API_KEY = process.env.OLLAMA_API_KEY;
+    if (ollamaKey) env.OLLAMA_API_KEY = ollamaKey;
   } else if (baseUrl) {
     if (!model?.startsWith("openai/")) throw new Error("A custom coding endpoint requires an openai/ or ollama_chat/ model identifier.");
     // LiteLLM appends /chat/completions to this, so it must include the /v1 mount even if the endpoint was entered without it.
@@ -81,20 +86,64 @@ export function aiderEnvironment(model?: string, connectionOrUrl?: CodingConnect
   return env;
 }
 
+function aiderProvider(model: string | undefined, connection?: CodingConnection): CodingConnection["provider"] | undefined {
+  if (model?.startsWith("ollama")) return "ollama";
+  if (model?.startsWith("openrouter/")) return "openrouter";
+  if (model?.startsWith("gemini/") || model?.startsWith("gemini-")) return "gemini";
+  if (model?.startsWith("anthropic/") || model?.startsWith("claude")) return "anthropic";
+  if (model?.startsWith("openai/") || /^(?:gpt-|chatgpt-|o[134](?:-|$))/.test(model || "")) return "openai";
+  return connection?.provider;
+}
+
+/** Scoped calls resolve only the selected model/editor providers and never consult the global credential cache. */
+export async function scopedAiderEnvironment(model?: string, connectionOrUrl?: CodingConnection | string, secrets?: SecretResolver, additionalModels: readonly string[] = []): Promise<Record<string, string>> {
+  if (!secrets) return aiderEnvironment(model, connectionOrUrl);
+  const connection = typeof connectionOrUrl === "string" ? undefined : connectionOrUrl;
+  const env: Record<string, string> = { ...projectEnvironment(), CI: "true", GIT_TERMINAL_PROMPT: "0" };
+  const providers = new Set([model, ...additionalModels].map(selected => aiderProvider(selected, connection)));
+  if (connection?.mode === "local") { providers.clear(); if (model?.startsWith("ollama")) providers.add("ollama"); }
+  const names = new Set<string>();
+  for (const provider of providers) {
+    if (provider === "gemini") { names.add("GEMINI_API_KEY"); names.add("GOOGLE_API_KEY"); }
+    else if (provider === "openai" || provider === "compatible") names.add("OPENAI_API_KEY");
+    else if (provider === "anthropic") names.add("ANTHROPIC_API_KEY");
+    else if (provider === "openrouter") names.add("OPENROUTER_API_KEY");
+    else if (provider === "ollama") names.add("OLLAMA_API_KEY");
+  }
+  const values = await Promise.all([...names].map(async name => [name, await secrets.resolve(name)] as const));
+  for (const [name, value] of values) if (value) env[name] = value;
+  if (!env.GEMINI_API_KEY && env.GOOGLE_API_KEY) env.GEMINI_API_KEY = env.GOOGLE_API_KEY;
+  if (!env.GOOGLE_API_KEY && env.GEMINI_API_KEY) env.GOOGLE_API_KEY = env.GEMINI_API_KEY;
+  return configureAiderEnvironment(env, model, connectionOrUrl, env.OLLAMA_API_KEY);
+}
+
 export function greptileEnvironment(): Record<string, string> {
+  const env = greptileRuntimeEnvironment();
+  const key = credentialValue("GREPTILE_API_KEY"); if (key) env.GREPTILE_API_KEY = key;
+  return env;
+}
+
+function greptileRuntimeEnvironment(): Record<string, string> {
   const env: Record<string, string> = {
     ...projectEnvironment(),
     CI: "true",
     GIT_TERMINAL_PROMPT: "0",
     GREPTILE_TELEMETRY_DISABLED: "1",
   };
-  const key = credentialValue("GREPTILE_API_KEY"); if (key) env.GREPTILE_API_KEY = key;
   // The CLI resolves settings through XDG_CONFIG_HOME and
   // binds authentication to the configured deployment. Use the same inputs
   // for readiness and review without inheriting unrelated provider secrets.
   for (const name of ["GREPTILE_API_BASE_URL", "GREPTILE_AUTH_BASE_URL", "GREPTILE_WEB_BASE_URL", "XDG_CONFIG_HOME"]) {
     if (process.env[name]) env[name] = process.env[name];
   }
+  return env;
+}
+
+/** Deployment/config paths remain local compatibility inputs; the API key belongs to this execution context. */
+export async function scopedGreptileEnvironment(secrets?: SecretResolver): Promise<Record<string, string>> {
+  if (!secrets) return greptileEnvironment();
+  const env = greptileRuntimeEnvironment(), key = await secrets.resolve("GREPTILE_API_KEY");
+  if (key) env.GREPTILE_API_KEY = key;
   return env;
 }
 

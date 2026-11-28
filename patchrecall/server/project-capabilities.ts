@@ -34,7 +34,7 @@ export function projectCapabilities(project: Project, settings: Settings): Proje
   let repair: Capability = !project.checks.length
     ? { status: "needs_action", detail: "No validation commands are configured. Inspect the project or add a check before repairing.", action: "settings" }
     : !codingConfigured
-      ? { status: "needs_action", detail: "Choose a coding model in Engines before starting a repair.", action: "engines" }
+      ? { status: "needs_action", detail: "Choose a coding model in Connections before starting a repair.", action: "engines" }
       : checked(["repository", "toolchain", "validation", "aider"], "Run a preflight to verify coding access and the configured toolchain. Configured checks have not been run.", "check", "Coding prerequisites checked. The repair still needs validation and review under the selected policy.");
   if (project.checks.length && codingConfigured && report?.scope === "repair" && report.ready) repair = {
     status: "ready", detail: "Preflight requirements are satisfied under the selected policy. Actual check and review outcomes are recorded during the run.",

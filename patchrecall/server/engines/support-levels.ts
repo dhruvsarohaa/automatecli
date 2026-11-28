@@ -1,4 +1,4 @@
-// The one place that says how much AutomateCLI stands behind each engine. The registry, the engines API, the Engines screen and the
+// The one place that says how much AutomateCLI stands behind each engine. The registry, the engines API, the Connections screen and the
 // README table all read from here. Add an engine to the registry and it must be added here too; a test fails otherwise.
 export const SUPPORT_LEVELS = ["core", "supported", "experimental"] as const;
 export type SupportLevel = typeof SUPPORT_LEVELS[number];

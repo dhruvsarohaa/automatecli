@@ -1,4 +1,4 @@
-export type Command = { command: string; args: string[] };
+export type Command = { command: string; args: string[]; restartPolicy?: "rerun" | "manual"; runnerCapability?: import("./security-evidence").FindingCheckCapability };
 export type EngineRegistrySettings = {
   repair?: string;
   review?: string;
@@ -11,6 +11,7 @@ export type Settings = {
   memoryBaseUrl: string; embeddingBaseUrl: string;
   maxAttempts: number; timeoutSeconds: number;
   phaseTimeoutSeconds?: Record<string, number>;
+  modelCapacity?: import("./model-capacity").ModelCapacityConfiguration;
   engineRegistry?: EngineRegistrySettings;
   codingConnection?: CodingConnection;
   accountExecutables?: Partial<Record<AccountTool, Command>>;
@@ -35,6 +36,7 @@ export type CodingConnection = {
   executable?: Command;
 };
 export type Project = {
+  revision?: number;
   id: string; name: string; path: string; namespace: string;
   baseBranch: string; language: string; setup: Command[]; checks: Command[]; createdAt: string;
   sourceUrl?: string; managed?: boolean; autoConfigure?: boolean;
@@ -70,7 +72,7 @@ export type FolderManifest = {
   fingerprint: string; inspectedAt: string; createdAt: string; revision: string;
   files: FolderFile[]; excluded: { path: string; reason: string }[];
 };
-export type FolderApplyResult = { status: "applied" | "conflict" | "partial"; candidateSha: string; snapshotId: string; at: string; applied: string[]; conflicts: { path: string; reason: string }[]; backupDirectory?: string };
+export type FolderApplyResult = { status: "applied" | "conflict" | "partial" | "restored"; candidateSha: string; snapshotId: string; at: string; applied: string[]; conflicts: { path: string; reason: string }[]; backupDirectory?: string };
 export type Capability = {
   status: "ready" | "needs_action" | "not_checked" | "unavailable";
   detail: string;
@@ -124,7 +126,8 @@ export type Finding = { id: string; file: string; line?: number; severity: strin
 export type DiagnosticObservation = { message: string; file?: string; line?: number; column?: number; outputLine: number; sourceText: string };
 export type CheckResult = { command: Command; code: number | null; output: string; at: string; error?: string; observations?: DiagnosticObservation[]; commitSha?: string; treeHash?: string };
 export type RunStatus = "running" | "awaiting_fix" | "awaiting_memory" | "completed" | "blocked" | "failed" | "cancelled";
-export type IntegrityFlag = { file: string; kind: "test_deleted" | "test_renamed" | "assertions_removed"; reason: string };
+export type IntegrityFlag = { file: string; kind: "test_deleted" | "test_renamed" | "assertions_removed" | "tests_skipped" | "test_config_changed"; reason: string };
+export type CandidateIntegrity = { baseSha: string; candidateSha: string; flags: IntegrityFlag[] };
 export type VerifyVerdict = { status: "verified" | "needs_attention" | "blocked"; reasons: string[] };
 /** Judgement of an existing patch: run.baseSha is the base, run.candidateSha the resolved head. */
 /** Which reviewer judged a verify run: one on this machine, the app's hosted one by explicit opt-in, or whatever the saved settings say. */
@@ -139,9 +142,18 @@ export type Run = {
   sourceSnapshotId?: string;
   folderApply?: FolderApplyResult;
   kind?: "change" | "ask" | "verify";
+  /** The draft pull request opened from this run's candidate, once the user has approved and published it. */
+  contribution?: import("./contribution").Contribution;
+  /** A follow-up run starts from the commit on its parent run's pull request and can add one commit to it. */
+  followUpOf?: string;
+  contributionUpdate?: { sha: string; at: string };
+  /** The source candidate whose final publication commit this verification judges. */
+  publicationOf?: string;
   verify?: VerifyState;
+  /** Deterministic integrity inspection bound to the complete base-to-candidate diff. Missing on legacy runs. */
+  integrity?: CandidateIntegrity;
   answer?: string;
-  reviewEvidence?: { engine: string; model?: string; endpoint?: string; commit: string; coverage: "complete" | "incomplete"; files: string[]; summary?: string; reason?: string };
+  reviewEvidence?: { engine: string; model?: string; endpoint?: string; commit: string; coverage: "complete" | "incomplete"; files: string[]; summary?: string; reason?: string; modelCall?: import("./model-scheduler").ModelCallTelemetry };
   recallStatus?: "recalled" | "unavailable" | "disabled";
   id: string; projectId: string; projectName: string; task: string; createdAt: string; updatedAt: string;
   status: RunStatus; phases: Phase[]; attempt: number; branch: string; worktree: string;
@@ -151,14 +163,16 @@ export type Run = {
   comparisonBranch?: string; originalDirty?: boolean; memoryReceipts?: MemoryReceipt[];
   baseline?: { startedAt: string; completedAt?: string; checks: CheckResult[]; plan: Command[] };
   validationRuntime?: Project["runtime"];
+  validationSetup?: Command[];
   snapshotId?: string;
   implementationPlan?: string;
   implementationPhases?: ImplementationPhase[];
   phaseResume?: { index: number; attempt: number; identity: string; receiptId: string };
+  executionRecovery?: import("./run-recovery").ExecutionRecovery;
   currentPhaseIndex?: number;
   contextPacket?: { text: string; files: string[]; characters: number; policy: string; checks: { passed: number; failed: number }; createdAt: string };
 };
-export type StoreData = { schemaVersion?: number; settings: Settings; projects: Project[]; runs: Run[]; tombstones?: FactTombstone[]; imports?: ImportOperation[]; revision?: number; runPage?: { total: number; offset: number; limit: number; hasMore: boolean }; persistence?: { status: "healthy" | "error"; error?: string; lastSavedAt?: string; measurements?: import("./run-metrics").OperationStats } };
+export type StoreData = { schemaVersion?: number; settings: Settings; projects: Project[]; runs: Run[]; tombstones?: FactTombstone[]; imports?: ImportOperation[]; revision?: number; recovery?: { restoredFrom: string; preservedState?: string; reason: string }; runPage?: { total: number; offset: number; limit: number; hasMore: boolean }; persistence?: { status: "healthy" | "error"; error?: string; lastSavedAt?: string; measurements?: import("./run-metrics").OperationStats } };
 /** One row of "Check all engines". `state` is what the row means: "ready" only when the essential thing was tested, "not_checked" when the tool is
  * there but a test would cost money or was not run, "not_ready" when something is wrong. `ready` is true only for "ready". */
 export type EngineStatus = { id: string; name: string; ready: boolean; state: "ready" | "not_checked" | "not_ready"; detail: string };

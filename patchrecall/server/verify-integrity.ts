@@ -38,8 +38,8 @@ function parseNameStatus(text: string): Change[] {
   return changes.filter(change => change.path !== undefined);
 }
 /** Counts assertion-like added and removed lines per resulting path in a unified diff. */
-function assertionCounts(diff: string): Map<string, { removed: number; added: number }> {
-  const counts = new Map<string, { removed: number; added: number }>();
+function assertionCounts(diff: string) {
+  const counts = new Map<string, { removed: number; added: number; removedText: string[]; addedText: string[] }>();
   let from: string | undefined, to: string | undefined, inHunk = false;
   const side = (value: string, prefix: string) => value === "/dev/null" ? undefined : unquote(value.replace(/\t.*$/, "")).replace(new RegExp(`^${prefix}/`), "");
   for (const line of diff.split(/\r?\n/)) {
@@ -53,9 +53,10 @@ function assertionCounts(diff: string): Map<string, { removed: number; added: nu
       continue;
     }
     if (line.startsWith("@@")) continue;
-    const file = to ?? from; if (!file || (line[0] !== "-" && line[0] !== "+") || !ASSERTION.test(line.slice(1))) continue;
-    const entry = counts.get(file) ?? { removed: 0, added: 0 };
-    if (line[0] === "-") entry.removed++; else entry.added++;
+    const file = to ?? from; if (!file || (line[0] !== "-" && line[0] !== "+")) continue;
+    const entry = counts.get(file) ?? { removed: 0, added: 0, removedText: [], addedText: [] };
+    (line[0] === "-" ? entry.removedText : entry.addedText).push(line.slice(1));
+    if (ASSERTION.test(line.slice(1))) { if (line[0] === "-") entry.removed++; else entry.added++; }
     counts.set(file, entry);
   }
   return counts;
@@ -66,6 +67,11 @@ export function testIntegrityFlags(nameStatus: string, diff: string): IntegrityF
   const flags: IntegrityFlag[] = [];
   const counts = assertionCounts(diff);
   for (const change of parseNameStatus(nameStatus)) {
+    const count = counts.get(change.path);
+    const configuration = /(?:^|\/)(?:(?:jest|vitest|playwright|cypress|karma|nyc)\.config\.[^/]+|\.mocharc\.[^/]+|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|\.nycrc(?:\.json)?)$/i;
+    const packageControl = /"(?:test[^"\s]*|jest|vitest|coverage[^"\s]*|testMatch|testPathIgnorePatterns)"\s*:/i;
+    if (configuration.test(change.path) || configuration.test(change.oldPath ?? "") || (/(?:^|\/)package\.json$/.test(change.path) && [...count?.removedText ?? [], ...count?.addedText ?? []].some(line => packageControl.test(line))))
+      flags.push({ file: change.path, kind: "test_config_changed", reason: "Test-runner configuration changed. Independently review test discovery, commands and coverage before claiming verification." });
     if (change.status.startsWith("D")) {
       if (isTestPath(change.path)) flags.push({ file: change.path, kind: "test_deleted", reason: "Test file was deleted." });
       continue;
@@ -73,9 +79,12 @@ export function testIntegrityFlags(nameStatus: string, diff: string): IntegrityF
     if (change.status.startsWith("R") && change.oldPath && isTestPath(change.oldPath) && !isTestPath(change.path))
       flags.push({ file: change.oldPath, kind: "test_renamed", reason: `Test file was renamed to ${change.path}, which does not match test file conventions, so it may no longer run.` });
     if (!isTestPath(change.path)) continue;
-    const count = counts.get(change.path);
     if (count && count.removed > count.added)
       flags.push({ file: change.path, kind: "assertions_removed", reason: `Removed ${count.removed} assertion-like line(s) and added ${count.added} in this test file.` });
+    // These controls can leave every assertion in place while preventing the tests from running.
+    const skip = /\b(?:it|test|describe|suite)\s*\.\s*(?:skip|only|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b(?:skip|only)\s*:\s*(?!false\b)[^\s,}]+|@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.skip\w*|Disabled|Ignore)\b|\bt\.Skip(?:Now|f)?\s*\(/;
+    if (count && count.addedText.filter(line => skip.test(line)).length > count.removedText.filter(line => skip.test(line)).length)
+      flags.push({ file: change.path, kind: "tests_skipped", reason: "Added a skipped, focused or pending test control; passing commands may omit tests." });
   }
   return flags.sort((a, b) => a.file.localeCompare(b.file) || a.kind.localeCompare(b.kind));
 }

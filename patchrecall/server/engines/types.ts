@@ -1,7 +1,11 @@
 import type { RetryEvent } from "../retry";
+import type { SecretResolver } from "../ports";
+import type { ModelCallObserver } from "../model-scheduler";
 import type { Command, Finding, Project, ReadinessItem, Run, Settings } from "../types";
 
 export interface RepairOptions {
+  onModelCall?: ModelCallObserver;
+  secrets?: SecretResolver;
   signal?: AbortSignal;
   feedback?: string;
   artifactsFolder?: string;
@@ -20,13 +24,16 @@ export interface RepairEngine {
   readonly id: string;
   readonly name: string;
   repair(run: Run, project: Project, options?: RepairOptions): Promise<RepairResult>;
-  checkReadiness?(settings: Settings, signal?: AbortSignal, options?: { probeModel?: boolean }): Promise<EngineReadiness>;
+  checkReadiness?(settings: Settings, signal?: AbortSignal, options?: RepairReadinessOptions): Promise<EngineReadiness>;
 }
+export type RepairReadinessOptions = { probeModel?: boolean; secrets?: SecretResolver };
 
 /** `verified: false` means the tool is installed and configured but the model was not asked anything, so the answer is "ready to try", not "will work". */
 export type EngineReadiness = { ready: boolean; detail: string; verified?: boolean };
 
 export interface ReviewOptions {
+  onModelCall?: ModelCallObserver;
+  secrets?: SecretResolver;
   signal?: AbortSignal;
   artifactsFolder?: string;
   /** Called before the review's model request is repeated after a transient failure (429, 5xx, a dropped connection). */
@@ -48,8 +55,9 @@ export interface ReviewEngine {
   readonly name: string;
   review(run: Run, project: Project, options?: ReviewOptions): Promise<ReviewResult>;
   /** `probeLocal` sends the one-request test only when the model runs on this machine, where it costs nothing. */
-  checkReadiness?(project: Project, settings: Settings, signal?: AbortSignal, options?: { probeModel?: boolean; probeLocal?: boolean }): Promise<ReadinessItem>;
+  checkReadiness?(project: Project, settings: Settings, signal?: AbortSignal, options?: ReviewReadinessOptions): Promise<ReadinessItem>;
 }
+export type ReviewReadinessOptions = { probeModel?: boolean; probeLocal?: boolean; secrets?: SecretResolver };
 
 export interface MemoryEngine {
   readonly id?: string;

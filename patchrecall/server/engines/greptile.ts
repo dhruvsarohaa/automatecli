@@ -2,11 +2,11 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execute, git } from "../process";
-import { greptileEnvironment } from "../env";
+import { scopedGreptileEnvironment } from "../env";
 import { greptileAccountReady, parseReview } from "../review";
 import { dataRoot } from "../store";
 import type { Project, ReadinessItem, Run, Settings } from "../types";
-import type { ReviewEngine, ReviewOptions, ReviewResult } from "./types";
+import type { ReviewEngine, ReviewOptions, ReviewReadinessOptions, ReviewResult } from "./types";
 
 export class GreptileReviewEngine implements ReviewEngine {
   readonly id = "greptile";
@@ -35,7 +35,7 @@ export class GreptileReviewEngine implements ReviewEngine {
       signal: options.signal,
       timeoutMs: run.settings.timeoutSeconds * 1000,
       inheritEnv: false,
-      env: greptileEnvironment(),
+      env: await scopedGreptileEnvironment(options.secrets),
     });
 
     const jsonPath = path.join(folder, `greptile-${run.attempt}.json`);
@@ -76,7 +76,7 @@ export class GreptileReviewEngine implements ReviewEngine {
     };
   }
 
-  async checkReadiness(project: Project, settings: Settings, signal?: AbortSignal): Promise<ReadinessItem> {
+  async checkReadiness(project: Project, settings: Settings, signal?: AbortSignal, options: ReviewReadinessOptions = {}): Promise<ReadinessItem> {
     const account = await execute({
       command: settings.greptile.command,
       args: [...(settings.greptile.args || []), "whoami"],
@@ -85,7 +85,7 @@ export class GreptileReviewEngine implements ReviewEngine {
       timeoutMs: 20_000,
       signal,
       inheritEnv: false,
-      env: greptileEnvironment(),
+      env: await scopedGreptileEnvironment(options.secrets),
     });
 
     if (!greptileAccountReady(account.code, account.stdout)) {
@@ -119,7 +119,7 @@ export class GreptileReviewEngine implements ReviewEngine {
       timeoutMs: 20_000,
       signal,
       inheritEnv: false,
-      env: greptileEnvironment(),
+      env: await scopedGreptileEnvironment(options.secrets),
     });
 
     if (config.code !== 0) {

@@ -9,6 +9,7 @@ import { LocalMemory } from "./local-memory";
 import { selectReviewer } from "./engines/selection";
 import { graphAllowed, graphRecallEnabled } from "./context-policy";
 import type { RepairEngine, ReviewEngine } from "./engines/types";
+import type { SecretResolver } from "./ports";
 import { setTimeout as delay } from "node:timers/promises";
 import { onlyWeakChecks, weakChecksDetail } from "./check-strength";
 
@@ -69,6 +70,7 @@ async function providerRequest(url: string, init: RequestInit, signal?: AbortSig
 }
 
 export interface CheckReadinessOptions {
+  secrets?: SecretResolver;
   repairEngine?: RepairEngine;
   reviewEngine?: ReviewEngine;
   scope?: "inspection" | "repair";
@@ -123,10 +125,10 @@ function fetchSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
 
 async function codingAccess(settings: Settings, probe: boolean, signal?: AbortSignal): Promise<ReadinessItem> {
   if (settings.codingConnection?.mode === "account") return { id: "models", name: "Coding access", status: "ready", detail: "The coding CLI manages model access. Persistent local memory needs no extraction or embedding API." };
-  if (!settings.model) return { id: "models", name: "Coding access", status: "action_required", detail: "Choose a coding model in Engines.", action: "Configure models" };
+  if (!settings.model) return { id: "models", name: "Coding access", status: "action_required", detail: "Choose a coding model in Connections.", action: "Configure models" };
   if (!settings.model.startsWith("gemini/")) return { id: "models", name: "Coding access", status: "warning", detail: "Coding model is configured; its request access is checked by the coding engine. Local recall is available without a model API." };
   const key = localCredential("GEMINI_API_KEY") || localCredential("GOOGLE_API_KEY") || credentialValue("GEMINI_API_KEY") || credentialValue("GOOGLE_API_KEY");
-  if (!key) return { id: "models", name: "Coding access", status: "action_required", detail: "Add a Gemini coding API key in Engines.", action: "Configure credentials" };
+  if (!key) return { id: "models", name: "Coding access", status: "action_required", detail: "Add a Gemini coding API key in Connections.", action: "Configure credentials" };
   if (!probe) return { id: "models", name: "Coding access", status: "warning", detail: "Gemini key is configured. Live coding access is checked before the task starts." };
   const model = settings.model.slice(7);
   if (!/^[\w.\/-]+$/.test(model) || model.includes("..")) throw new Error("Invalid coding model identifier.");
@@ -139,7 +141,7 @@ async function codingAccess(settings: Settings, probe: boolean, signal?: AbortSi
 
 export async function googleAccess(settings: Settings, probe: boolean, signal?: AbortSignal): Promise<ReadinessItem> {
   if (!settings.memoryModel || !settings.embeddingModel || !settings.rerankerModel) return {
-    id: "models", name: "Memory model access", status: "action_required", detail: "Choose extraction, embedding and reranking models in Engines.", action: "Configure models",
+    id: "models", name: "Memory model access", status: "action_required", detail: "Choose extraction, embedding and reranking models in Connections.", action: "Configure models",
   };
   if (settings.memoryProvider !== "gemini") return {
     id: "models", name: "Memory model access", status: "warning", detail: "Memory model identifiers are configured. Their actual provider route is checked by Graphiti; coding access is checked separately through Aider.",
@@ -223,7 +225,7 @@ export async function checkReadiness(project: Project, settings: Settings, memor
     safe("aider", "Coding engine", async () => {
       const engine = options.repairEngine || getDefaultRegistry().getRepair(settings.engineRegistry?.repair);
       if (engine.checkReadiness) {
-        const res = await engine.checkReadiness(settings, options.signal, { probeModel: Boolean(options.probeModel) });
+        const res = await engine.checkReadiness(settings, options.signal, { probeModel: Boolean(options.probeModel), secrets: options.secrets });
         return {
           id: "aider",
           name: "Coding engine",
@@ -237,7 +239,7 @@ export async function checkReadiness(project: Project, settings: Settings, memor
     safe("greptile", "Review account & repository", async () => {
       const engine = options.reviewEngine || selectReviewer(settings, project, undefined, options.localReview);
       if (engine.checkReadiness) {
-        return await engine.checkReadiness(project, settings, options.signal, { probeModel: options.probeModel });
+        return await engine.checkReadiness(project, settings, options.signal, { probeModel: options.probeModel, secrets: options.secrets });
       }
       return { id: "greptile", name: engine.name, status: "warning", detail: "The selected reviewer has no separate access probe. A completed candidate review is recorded during the run." };
     }),
