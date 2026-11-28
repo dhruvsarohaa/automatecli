@@ -124,12 +124,12 @@ const codingConfigured = (settings: Settings) => Boolean(settings.model.trim()) 
 
 async function liveCoding(settings: Settings, probe: NonNullable<Probes["probeCodingModel"]>): Promise<DoctorCheck> {
   const result = await probe(settings);
-  return result.ok ? check("coding", "Coding model", result.slow ? "warn" : "pass", result.detail, result.slow ? "Raise the run time limit under Advanced settings in Engines, or use a smaller model." : undefined)
-    : check("coding", "Coding model", result.kind === "timeout" || result.kind === "unreachable" ? "warn" : "fail", result.detail, "Fix the model or endpoint in Engines, then run npm run doctor -- --live again.");
+  return result.ok ? check("coding", "Coding model", result.slow ? "warn" : "pass", result.detail, result.slow ? "Raise the run time limit under Advanced settings in Connections, or use a smaller model." : undefined)
+    : check("coding", "Coding model", result.kind === "timeout" || result.kind === "unreachable" ? "warn" : "fail", result.detail, "Fix the model or endpoint in Connections, then run npm run doctor -- --live again.");
 }
 async function liveReviewer(settings: Settings, probe: NonNullable<Probes["probeReviewer"]>): Promise<DoctorCheck> {
   const result = await probe(settings);
-  return check("reviewer", "Reviewer", result.ok ? "pass" : "fail", result.detail, result.ok ? undefined : "Fix the review model or endpoint in Engines, then run npm run doctor -- --live again.");
+  return check("reviewer", "Reviewer", result.ok ? "pass" : "fail", result.detail, result.ok ? undefined : "Fix the review model or endpoint in Connections, then run npm run doctor -- --live again.");
 }
 
 export async function runChecks(probes: Probes): Promise<DoctorCheck[]> {
@@ -197,42 +197,42 @@ export async function runChecks(probes: Probes): Promise<DoctorCheck[]> {
 
   // Saved settings: coding model, reviewer, credentials
   if (saved instanceof Error) {
-    for (const [id, name] of [["coding", "Coding model"], ["reviewer", "Reviewer"], ["credentials", "Credentials"]] as const) checks.push(check(id, name, "warn", "Saved settings could not be read.", "Open the app to repair them, or remove state.json in the data directory to start from defaults."));
+    for (const [id, name] of [["coding", "Coding model"], ["reviewer", "Reviewer"], ["credentials", "Credentials"]] as const) checks.push(check(id, name, "warn", "Saved settings could not be read.", "Open the app to restore a valid backup. Preserve state.json and the backups directory for recovery."));
   } else {
     const codingReady = settings && codingConfigured(settings);
     const connection = settings && effectiveCodingConnection(settings);
     checks.push(!settings || !codingReady
-      ? check("coding", "Coding model", "warn", settings ? "No coding model or account CLI is configured." : "No saved settings yet.", "Run npm run dev, open Engines, and choose a model or sign in with an account CLI. npm run verify does not need one.")
+      ? check("coding", "Coding model", "warn", settings ? "No coding model or account CLI is configured." : "No saved settings yet.", "Run npm run dev, open Connections, and choose a model or sign in with an account CLI. npm run verify does not need one.")
       : connection?.mode === "account"
-        ? check("coding", "Coding model", probes.findExecutable(connection.executable?.command || (connection.tool === "antigravity" ? "agy" : connection.tool ?? "codex")) || connection.executable ? "pass" : "warn", `Account CLI ${connection.tool ?? "codex"} is configured.`, "Install it and sign in once in your terminal, then check the connection in Engines.")
+        ? check("coding", "Coding model", probes.findExecutable(connection.executable?.command || (connection.tool === "antigravity" ? "agy" : connection.tool ?? "codex")) || connection.executable ? "pass" : "warn", `Account CLI ${connection.tool ?? "codex"} is configured.`, "Install it and sign in once in your terminal, then check the connection in Connections.")
         : connection?.mode === "local" && probes.live && probes.probeCodingModel ? await liveCoding(settings, probes.probeCodingModel)
           : check("coding", "Coding model", "pass", `${settings.model} is configured.${codingModelIsLocal(settings) ? " It was not asked anything; run npm run doctor -- --live to send it a test request." : ""}`));
 
     const review = settings?.engineRegistry?.review || "greptile";
     let reviewer: DoctorCheck;
-    if (!settings) reviewer = check("reviewer", "Reviewer", "warn", "No saved settings yet.", "Run npm run dev and choose a reviewer in Engines, or pass --reviewer local --review-model <name> to npm run verify.");
-    else if (review === "none") reviewer = check("reviewer", "Reviewer", "warn", "Review is turned off, so a verdict cannot be Verified.", "Choose a reviewer in Engines.");
+    if (!settings) reviewer = check("reviewer", "Reviewer", "warn", "No saved settings yet.", "Run npm run dev and choose a reviewer in Connections, or pass --reviewer local --review-model <name> to npm run verify.");
+    else if (review === "none") reviewer = check("reviewer", "Reviewer", "warn", "Review is turned off, so a verdict cannot be Verified.", "Choose a reviewer in Connections.");
     else if (review === "local-model" || review === "automatecli-reviewer") {
       let endpoint = "";
       try { endpoint = modelEndpoint(settings.modelReview?.baseUrl || "").host; } catch { /* reported below */ }
       const loopback = isLoopbackUrl(settings.modelReview?.baseUrl);
       reviewer = settings.modelReview?.model?.trim() && endpoint && probes.live && loopback && probes.probeReviewer ? await liveReviewer(settings, probes.probeReviewer)
         : settings.modelReview?.model?.trim() && endpoint ? check("reviewer", "Reviewer", "pass", `${settings.modelReview.model} at ${endpoint}.${loopback ? " It was not asked anything; run npm run doctor -- --live to send it a test request." : ""}`)
-        : check("reviewer", "Reviewer", "warn", "A model reviewer is selected but its model or endpoint is not set.", "Set the review model and endpoint in Engines, or pass --reviewer local --review-model <name> to npm run verify.");
+        : check("reviewer", "Reviewer", "warn", "A model reviewer is selected but its model or endpoint is not set.", "Set the review model and endpoint in Connections, or pass --reviewer local --review-model <name> to npm run verify.");
     } else if (review === "greptile") {
       const ready = probes.credentialPresent("GREPTILE_API_KEY") || Boolean(settings.greptile.command && (absolute(settings.greptile.command) ? probes.exists(settings.greptile.command) : probes.findExecutable(settings.greptile.command)));
-      reviewer = check("reviewer", "Reviewer", ready ? "pass" : "warn", ready ? "Greptile is selected and its CLI or key is present." : "Greptile is selected but its CLI or API key was not found.", "Run npm run setup:engines, or choose a model reviewer in Engines.");
+      reviewer = check("reviewer", "Reviewer", ready ? "pass" : "warn", ready ? "Greptile is selected and its CLI or key is present." : "Greptile is selected but its CLI or API key was not found.", "Run npm run setup:engines, or choose a model reviewer in Connections.");
     } else reviewer = check("reviewer", "Reviewer", "pass", `${review} is selected.`);
     checks.push(reviewer);
 
-    if (!settings || !codingReady) checks.push(check("credentials", "Credentials", "warn", "No provider is configured yet, so there is nothing to check.", "Configure a model in Engines first."));
+    if (!settings || !codingReady) checks.push(check("credentials", "Credentials", "warn", "No provider is configured yet, so there is nothing to check.", "Configure a model in Connections first."));
     else {
       const { provider, needsKey } = codingProvider(settings);
       if (!needsKey.length) checks.push(check("credentials", "Credentials", "pass", `No key needed for ${provider}.`));
       else {
         const present = needsKey.filter(name => probes.credentialPresent(name));
         checks.push(present.length ? check("credentials", "Credentials", "pass", `${present[0]} is present for ${provider}.`)
-          : check("credentials", "Credentials", "fail", `${needsKey.join(" or ")} is missing for ${provider}.`, `Add ${needsKey[needsKey.length - 1]} to .env.local, or save it in Engines. It is never printed.`));
+          : check("credentials", "Credentials", "fail", `${needsKey.join(" or ")} is missing for ${provider}.`, `Add ${needsKey[needsKey.length - 1]} to .env.local, or save it in Connections. It is never printed.`));
       }
     }
   }

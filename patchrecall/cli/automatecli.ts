@@ -2,18 +2,20 @@
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { Store, defaults, getDataRoot, migrateStoreData, validateStoreSchema } from "../server/store";
+import { Store, getDataRoot } from "../server/store";
 import { Workflow } from "../server/workflow";
 import { inspectProject } from "../server/projects";
 import { loadCredentials } from "../server/credentials";
+import { LocalSecretResolver } from "../server/adapters/local-secrets";
 import { execute, git, redact } from "../server/process";
 import { explainError } from "../server/user-errors";
 import { gitEnvironment } from "../server/env";
 import { loopbackModel } from "../server/context-policy";
 import { openaiEndpoint } from "../server/model-endpoint";
-import { hostedReviewerProblem, openForHostedReview } from "../server/reviewer-route";
+import { hostedReviewerCredentialNames, hostedReviewerProblem, openForHostedReview } from "../server/reviewer-route";
 import { resolveVerifyRefs } from "../server/verify";
 import type { ReviewEngine } from "../server/engines";
+import type { SecretResolver } from "../server/ports";
 import type { Command, Project, ReviewerKind, Run, Settings, VerifyVerdict } from "../server/types";
 
 export class UsageError extends Error {}
@@ -22,6 +24,7 @@ export type VerifyDeps = {
   /** Tests inject a reviewer and settings; otherwise the saved settings are read (never written) and the saved reviewer is used. */
   reviewEngine?: ReviewEngine;
   settings?: Settings;
+  secrets?: SecretResolver;
   /** Where the app keeps its settings and credentials. Defaults to the app's data directory, which is only read. */
   appDataDirectory?: string;
   /** This invocation's own store. Defaults to <app data>/cli-runs/<timestamp>-<id>, so it never writes the app's store. */
@@ -112,15 +115,9 @@ export function parseArguments(argv: string[]): VerifyOptions | "help" {
 
 /** Read-only: AutomateCLI's saved settings and project policies, migrated the way the app loads them. */
 export async function savedState(directory: string): Promise<{ settings: Settings; projects: Project[] }> {
-  let parsed: unknown;
-  try { parsed = JSON.parse(await readFile(path.join(directory, "state.json"), "utf8")); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { settings: defaults(), projects: [] };
-    throw new Error(`Saved settings in ${path.join(directory, "state.json")} could not be read. Open the app to repair them, or remove that file to use defaults.`);
-  }
-  if (!validateStoreSchema(parsed)) throw new Error(`Saved settings in ${path.join(directory, "state.json")} are not valid. Open the app to repair them.`);
-  const data = migrateStoreData({ schemaVersion: parsed.schemaVersion, settings: parsed.settings, projects: [], runs: [] });
-  return { settings: data.settings, projects: parsed.projects };
+  const snapshot = new Store(directory, { readOnly: true });
+  try { await snapshot.load(); return { settings: snapshot.data.settings, projects: snapshot.data.projects }; }
+  finally { await snapshot.close(); }
 }
 const DEFAULT_REVIEW_ENDPOINT = "http://127.0.0.1:11434/v1";
 const REVIEWER_HINT = "To get a verdict, run verify with --reviewer local --review-model <name> (a model on this machine) or --reviewer hosted (sends the diff to the hosted reviewer saved in the app's settings).";
@@ -130,18 +127,21 @@ function localReviewerSettings(settings: Settings, options: VerifyOptions): Sett
   const saved = settings.modelReview;
   const savedLocal = saved?.baseUrl && loopbackModel({ mode: "local", provider: "compatible", baseUrl: saved.baseUrl }) ? saved : undefined;
   const model = options.reviewModel ?? (savedLocal?.model?.trim() || "");
-  if (!model) throw new UsageError("--reviewer local needs a model: pass --review-model <name>, or choose a review model on a loopback endpoint in the app's Engines.");
+  if (!model) throw new UsageError("--reviewer local needs a model: pass --review-model <name>, or choose a review model on a loopback endpoint in the app's Connections.");
   return { ...settings, engineRegistry: { ...settings.engineRegistry, review: "local-model" }, modelReview: { baseUrl: openaiEndpoint(options.reviewEndpoint ?? savedLocal?.baseUrl ?? DEFAULT_REVIEW_ENDPOINT).href, model } };
 }
 /**
  * The in-memory project for --reviewer hosted: opened up for this review only, as scoped to the patch's own changed files.
  * It is never written back; the app's saved state is only read.
  */
-async function hostedProject(project: Project, settings: Settings, options: VerifyOptions): Promise<Project> {
+async function hostedProject(project: Project, settings: Settings, options: VerifyOptions, secrets: SecretResolver): Promise<Project> {
   const refs = await resolveVerifyRefs(project.path, { head: options.head, base: options.base });
   const changed = (await git(project.path, ["diff", "--name-only", "-z", refs.baseSha, refs.headSha, "--"])).split("\0").filter(Boolean);
   const opened = openForHostedReview(project, changed);
-  const problem = hostedReviewerProblem(settings, opened);
+  const routeProblem = hostedReviewerProblem(settings, opened, () => true);
+  if (routeProblem) throw new UsageError(routeProblem);
+  const present = new Map(await Promise.all(hostedReviewerCredentialNames(settings, opened).map(async name => [name, Boolean(await secrets.resolve(name))] as const)));
+  const problem = hostedReviewerProblem(settings, opened, name => present.get(name) === true);
   if (problem) throw new UsageError(problem);
   return opened;
 }
@@ -156,11 +156,12 @@ async function removeRunGit(project: Project, run: Run) {
 /** Runs one verification through Workflow.createVerify and reports its outcome. Never throws; failures are exit code 3. */
 export async function runVerify(options: VerifyOptions, deps: VerifyDeps = {}): Promise<VerifyOutcome> {
   const appData = deps.appDataDirectory ?? getDataRoot();
-  let workflow: Workflow | undefined, project: Project | undefined, run: Run | undefined;
+  const secrets = deps.secrets ?? new LocalSecretResolver(appData);
+  let workflow: Workflow | undefined, project: Project | undefined, run: Run | undefined, store: Store | undefined;
   try {
     const saved = deps.settings ? { settings: deps.settings, projects: [] as Project[] } : await savedState(appData);
-    if (!deps.settings) await loadCredentials(appData);
-    const store = new Store(deps.runsDirectory ?? path.join(appData, "cli-runs", `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`));
+    if (!deps.settings && !deps.secrets) await loadCredentials(appData);
+    store = new Store(deps.runsDirectory ?? path.join(appData, "cli-runs", `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`));
     await store.load();
     const settings = options.reviewer === "local" ? localReviewerSettings(saved.settings, options) : saved.settings;
     store.data.settings = settings;
@@ -169,9 +170,10 @@ export async function runVerify(options: VerifyOptions, deps: VerifyDeps = {}): 
     const known = saved.projects.find(item => item?.path && samePath(item.path, project!.path));
     if (known) for (const key of ["contextPolicy", "visibility", "contextPaths", "allowHostedReview"] as const) if (known[key] !== undefined) Object.assign(project, { [key]: known[key] });
     if (options.checks.length) Object.assign(project, { checks: options.checks, autoConfigure: false });
-    if (options.reviewer === "hosted") project = await hostedProject(project, settings, options);
+    if (options.reviewer === "hosted") project = await hostedProject(project, settings, options, secrets);
     store.data.projects = [project]; await store.save();
-    workflow = new Workflow(store, noMemory, undefined, deps.reviewEngine);
+    // Results belong to this invocation's Store; credentials belong to the selected app profile.
+    workflow = new Workflow(store, noMemory, undefined, deps.reviewEngine, undefined, { secrets });
     const reviewer: { kind: ReviewerKind; hint?: string } = options.reviewer ? { kind: options.reviewer } : { kind: "saved-settings", hint: REVIEWER_HINT };
     run = await workflow.createVerify(project, { head: options.head, base: options.base, reviewer });
     await workflow.activeTasks.get(run.id);
@@ -193,6 +195,8 @@ export async function runVerify(options: VerifyOptions, deps: VerifyDeps = {}): 
   } finally {
     await workflow?.shutdown().catch(() => {});
     if (project && run && !options.keepWorktree) await removeRunGit(project, run);
+    try { await store?.close(); }
+    catch (error) { return { exitCode: 3, runId: run?.id, error: redact(`Verification state could not be saved: ${(error as Error).message}`) }; }
   }
 }
 
