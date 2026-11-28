@@ -19,7 +19,7 @@ export type MemoryEvaluationOptions = {
   outDirectory: string;
   decision?: DecisionConstants;
   log?: (line: string) => void;
-} & Pick<MemoryRunContext, "pilot" | "appDataDirectory" | "provenance" | "settings" | "engineFor" | "reviewEngine" | "reviewerName" | "temporaryRoot" | "keepTemporary">;
+} & Pick<MemoryRunContext, "pilot" | "appDataDirectory" | "secrets" | "provenance" | "settings" | "engineFor" | "reviewEngine" | "reviewerName" | "temporaryRoot" | "keepTemporary">;
 
 /**
  * Every sequence, every arm, every repeat. A repeat is a complete pass. Inside it arm 2 runs first on every sequence, because its
@@ -77,7 +77,7 @@ export async function runMemoryEvaluation(options: MemoryEvaluationOptions): Pro
   let consecutiveInvalid = 0, stoppedEarly: string | undefined;
   const context: MemoryRunContext = {
     artifactsDirectory: path.join(directory, "artifacts"), donorsDirectory: path.join(directory, "donors"), pilot: options.pilot, maxAttempts: options.maxAttempts, appDataDirectory: options.appDataDirectory,
-    provenance: options.provenance, allSequences: usable, donorOf: donorMap(usable), reviewerName: options.reviewerName, settings: options.settings, engineFor: options.engineFor, reviewEngine: options.reviewEngine,
+    provenance: options.provenance, allSequences: usable, donorOf: donorMap(usable), reviewerName: options.reviewerName, settings: options.settings, secrets: options.secrets, engineFor: options.engineFor, reviewEngine: options.reviewEngine,
     temporaryRoot: options.temporaryRoot, keepTemporary: options.keepTemporary, shouldStop: () => stoppedEarly !== undefined,
   };
   const onRecord = async (record: TaskRunRecord) => {

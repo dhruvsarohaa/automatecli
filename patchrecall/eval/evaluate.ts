@@ -19,7 +19,7 @@ export type EvaluationOptions = {
   fixturesDirectory?: string;
   outDirectory: string;
   log?: (line: string) => void;
-} & Pick<RunContext, "pilot" | "smartContext" | "appDataDirectory" | "provenance" | "settings" | "repairEngine" | "reviewEngine" | "verifyReviewer" | "temporaryRoot" | "keepTemporary">;
+} & Pick<RunContext, "pilot" | "smartContext" | "appDataDirectory" | "secrets" | "provenance" | "settings" | "repairEngine" | "reviewEngine" | "verifyReviewer" | "temporaryRoot" | "keepTemporary">;
 
 /**
  * Every fixture, every condition, every repeat. The order of the two conditions alternates so that neither
@@ -74,7 +74,7 @@ export async function runEvaluation(options: EvaluationOptions): Promise<{ direc
 
   const context: RunContext = {
     artifactsDirectory: path.join(directory, "artifacts"), pilot: options.pilot, maxAttempts: options.maxAttempts, smartContext: options.smartContext, appDataDirectory: options.appDataDirectory,
-    provenance: options.provenance, settings: options.settings, repairEngine: options.repairEngine, reviewEngine: options.reviewEngine, verifyReviewer: options.verifyReviewer,
+    provenance: options.provenance, settings: options.settings, secrets: options.secrets, repairEngine: options.repairEngine, reviewEngine: options.reviewEngine, verifyReviewer: options.verifyReviewer,
     temporaryRoot: options.temporaryRoot, keepTemporary: options.keepTemporary,
   };
   const records: RunRecord[] = [];
