@@ -501,11 +501,13 @@ The thirty-eighth batch removes package managers from the hosted runtime filesys
 
 The thirty-ninth batch adds redacted queue and reconciliation counts, queue-delay warnings, and identity-provider timing. [Implementation report](docs/implementation/2026-11-28-thirty-ninth-batch.md)
 
-The fortieth batch adds migration 18, a worker-only global budget snapshot, and maintenance warnings for cap breaches, unresolved charges and above-maximum receipts. The PostgreSQL usage suite passed with synthetic charges. The bundled-launcher case must be rerun on Node 24. [Implementation report](docs/implementation/2026-11-28-fortieth-batch.md)
+The fortieth batch adds migration 18, a worker-only global budget snapshot, and maintenance warnings for cap breaches, unresolved charges and above-maximum receipts. The PostgreSQL usage suite passed with synthetic charges. [Implementation report](docs/implementation/2026-11-28-fortieth-batch.md)
 
 The forty-first batch adds migration 19, a worker-only publication progress snapshot, and maintenance warnings for stalled or unreconciled draft-PR operations. [Implementation report](docs/implementation/2026-11-28-forty-first-batch.md)
 
 The forty-second batch adds per-call route, outcome and provider latency telemetry to the hosted model client, without scope, prompt, credential or response data. [Implementation report](docs/implementation/2026-11-28-forty-second-batch.md)
+
+After batch 42, the full hosted set passed on Windows with Node 26.13.0: typecheck, 144 unit tests, 170 PostgreSQL integration tests with none skipped and the compiled-service test. [Test log](integration-audit/saas-2026-11-28-windows/hosted-tests.log)
 
 At the end of each milestone, update the package status and link actual evidence in this plan. The production decision is based on the P7 gates for the supported scope, not the number of files written or features listed.
 

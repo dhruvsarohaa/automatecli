@@ -23,3 +23,7 @@ The new case approves a draft and checks the snapshot changes as the operation w
 The two failures are the bundled-launcher case and its parent, unchanged from batch 40: the launcher requires Node 24 or 26. The two skipped cases need the installed runner and an OS credential vault. Both should be rerun on the Windows machine with Node 24.
 
 The work cost ₹0. External alert delivery and model-provider latency monitoring remain open.
+
+## Windows rerun
+
+On 28 November 2026 the full hosted set ran on Windows with Node 26.13.0, using the committed source on branch `saas/hosted-foundation`. Typecheck passed; hosted unit tests 144/144; PostgreSQL integration suites 170/170 with none skipped, including the bundled-launcher checksum case and the native credential-vault cases; compiled-service test 1/1. [Test log](../../integration-audit/saas-2026-11-28-windows/hosted-tests.log)
