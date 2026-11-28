@@ -1,0 +1,7 @@
+# Independent deletion journal
+
+With an operator-managed deletion journal configured, the hosted API writes a synced receipt before acknowledging deletion. The database commits the access fence first. If the journal write fails, the fence remains and the API returns an error. A requester retry can copy the same receipt, and the lifecycle command can backfill old receipts. Files are created exclusively and conflicting receipt content is refused. [Setup and restore commands](../../patchrecall/server/hosted/README.md#workspace-deletion-and-restore-replay)
+
+The cold PostgreSQL restore drill confirmed that an older copy fails journal verification until replay. The built hosted API also refused to start with an unreplayed journal entry, then started normally after replay and wrote a new receipt during a real authenticated loopback HTTPS request. A separate fixture made the journal directory unavailable at deletion time. The database still blocked workspace reads, and concurrent retries wrote one matching receipt after the directory became available.
+
+Typecheck and all 26 focused PostgreSQL/API tests passed. The compiled hosted production integration test passed using isolated production dependencies. The work used the ₹0 operating cap. The independent directory is operator-configured. The tests used local Windows storage. Managed replication, cross-region failover and scheduled retention remain unqualified.
