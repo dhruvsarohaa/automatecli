@@ -1,4 +1,5 @@
 import type { PhaseId, ReviewerRecord, Run } from "../../server/types";
+import { recordedVerifyVerdict } from "../../server/verification";
 
 /** Name for a run in lists and headings. A verify run is named by its head, not by the generated task sentence. */
 export function runTitle(run: Pick<Run, "task"> & Partial<Pick<Run, "kind" | "verify">>): string {
@@ -8,7 +9,7 @@ export function runTitle(run: Pick<Run, "task"> & Partial<Pick<Run, "kind" | "ve
 const verdictClass = { verified: "completed", needs_attention: "awaiting_fix", blocked: "failed" } as const;
 /** The existing status colour a run is drawn with: a verify run takes its verdict's tone (success, warning, error), everything else its run status. */
 export function statusTone(run: Partial<Run> | null | undefined, status: string): string {
-  const verdict = run?.kind === "verify" && ["completed", "blocked", "failed"].includes(run.status || "") ? run.verify?.verdict : undefined;
+  const verdict = run?.kind === "verify" && ["completed", "blocked", "failed"].includes(run.status || "") ? recordedVerifyVerdict(run) : undefined;
   return verdict ? verdictClass[verdict.status] : status;
 }
 

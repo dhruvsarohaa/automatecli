@@ -14,7 +14,7 @@ import "./studio-workspace.css";
 import "./details.css";
 import "./landing.css";
 import "./workspace-skin.css";
-export const metadata: Metadata = { title: "AutomateCLI — every patch with its evidence", description: "A local workbench that runs AI coding agents in a separate worktree, with checks before and after and a review bound to the exact commit." };
+export const metadata: Metadata = { title: "AutomateCLI — automated fixes for bugs, vulnerabilities and open issues", description: "AutomateCLI picks up a bug report, a review finding or an open GitHub issue, writes the patch in an isolated worktree and proves it with checks before and after and a review bound to the exact commit." };
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" data-theme="light" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('automatecli.theme');document.documentElement.dataset.theme=t==='dark'?'dark':t==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):'light'}catch(e){}})()` }} /></head><body><SmoothScroll />{children}</body></html>;
+  return <html lang="en" data-theme="dark" suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: `(function(){try{var t=localStorage.getItem('automatecli.theme');document.documentElement.dataset.theme=t==='light'?'light':t==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):'dark'}catch(e){}})()` }} /></head><body><SmoothScroll />{children}</body></html>;
 }

@@ -1,11 +1,11 @@
 import type { Run } from "../../server/types";
-import { candidateVerified } from "../../server/verification";
+import { candidateEligibility } from "../../server/verification";
 import { checkPassed } from "../../server/diagnostics";
 
 /** A summary of recorded evidence; the detailed checks and review remain in their tabs. */
 export function CandidateReceipt({ run }: { run: Run }) {
   if (run.kind === "ask" || (!run.candidateSha && !run.reviewedSha && !run.checks.length)) return null;
-  const verified = candidateVerified(run);
+  const eligibility = candidateEligibility(run), verified = eligibility.eligible;
   const passed = run.checks.filter(checkPassed).length;
   const review = run.phases.find(phase => phase.id === "review");
   const reviewText = run.reviewError ? "Review incomplete" : review?.status === "skipped" ? "Review skipped" : review?.status === "running" ? "Review in progress" : review?.status === "failed" ? "Review incomplete" : review?.status === "done" && run.reviewedSha ? `${run.findings.length} review finding${run.findings.length === 1 ? "" : "s"}` : "Review not recorded";
@@ -19,5 +19,6 @@ export function CandidateReceipt({ run }: { run: Run }) {
     </dl>
     {mismatchedChecks && <p>Some check commits are missing or differ from the candidate.</p>}
     {run.candidateSha && run.reviewedSha && run.candidateSha !== run.reviewedSha && <p>The reviewed commit differs from the candidate.</p>}
+    {eligibility.blockers.filter(blocker => blocker.code.startsWith("integrity") || blocker.code === "check_plan" || blocker.code === "weak_checks").map((blocker, index) => <p key={index}>{blocker.reason}</p>)}
   </section>;
 }

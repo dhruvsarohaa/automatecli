@@ -5,14 +5,14 @@ import { CaretDown, Check, MoonStars, Sun, Desktop } from "@phosphor-icons/react
 type Theme = "dark" | "light" | "system";
 const key = "automatecli.theme";
 export function ThemeControl() {
-  const [theme, setTheme] = useState<Theme>("light");
+  const [theme, setTheme] = useState<Theme>("dark");
   const [open, setOpen] = useState(false);
   const controlRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     function sync() {
-      let next: Theme = "light";
+      let next: Theme = "dark";
       try { const saved = localStorage.getItem(key); if (saved === "light" || saved === "system" || saved === "dark") next = saved; } catch { /* Browser storage can be disabled. */ }
       setTheme(next);
       document.documentElement.dataset.theme = next === "system" ? media.matches ? "dark" : "light" : next;

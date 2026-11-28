@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { Button } from "./ui/button";
 import { Modal } from "./ui/dialog";
 import type { FolderApplyResult, FolderInspection, Project, Run } from "../../server/types";
+import type { FolderRecoverySummary } from "../../server/folder-apply-journal";
 
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 function Failure({ error }: { error: string }) { return error ? <div className="error-message" role="alert"><WarningCircle size={18} weight="regular" /><span>{error}</span></div> : null; }
@@ -69,7 +70,8 @@ export function FolderRunActions({ run, project }: { run: Run; project: Project 
     setPending(true); setError(""); try { const response = await fetch(`/api/runs/${run.id}/folder-export`); if (!response.ok) throw new Error((await response.json()).error); const url = URL.createObjectURL(await response.blob()); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `automatecli-folder-${run.id.slice(0, 8)}.zip`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (error) { setError((error as Error).message); } finally { setPending(false); }
   }}><DownloadSimple size={16} weight="regular" />Download changed files</Button><Button size="small" disabled={!ready || run.status !== "completed" || pending || result?.status === "applied"} onClick={() => { setError(""); setOpen(true); }}>Review & apply to original<ArrowRight size={16} weight="regular" /></Button></div>
     {run.status !== "completed" && <p className="folder-help">Finish the run before applying. Download remains available once candidate checks pass.</p>}
-    {result && <div role="status" className="folder-apply-result">{result.status === "applied" && <div className="evidence-provenance"><span className="source-badge">Applied</span>{run.candidateSha && <code className="commit-tag" title={run.candidateSha}>{run.candidateSha.slice(0, 12)}</code>}</div>}<strong>{result.status === "applied" ? `${result.applied.length} file change(s) applied` : result.status === "partial" ? "Apply stopped after a partial change" : "Original-folder conflict"}</strong>{!!result.applied.length && <details><summary>Applied files · {result.applied.length}</summary>{result.applied.map(file => <p key={file}><code>{file}</code></p>)}</details>}{result.backupDirectory && <p>Original file backups: <code>{result.backupDirectory}</code></p>}{result.conflicts.map((item, index) => <p key={index}><code>{item.path}</code>: {item.reason}</p>)}</div>}
+    {result && <div role="status" className="folder-apply-result">{result.status === "applied" && <div className="evidence-provenance"><span className="source-badge">Applied</span>{run.candidateSha && <code className="commit-tag" title={run.candidateSha}>{run.candidateSha.slice(0, 12)}</code>}</div>}<strong>{result.status === "applied" ? `${result.applied.length} file change(s) applied` : result.status === "restored" ? "Original files restored" : result.status === "partial" ? "Apply stopped after a partial change" : "Original-folder conflict"}</strong>{!!result.applied.length && <details><summary>Applied files · {result.applied.length}</summary>{result.applied.map(file => <p key={file}><code>{file}</code></p>)}</details>}{result.backupDirectory && <p>Original file backups: <code>{result.backupDirectory}</code></p>}{result.conflicts.map((item, index) => <p key={index}><code>{item.path}</code>: {item.reason}</p>)}</div>}
+    <FolderRecoveries run={run} refreshKey={result?.at} onRestored={summary => setResult({ status: "restored", candidateSha: summary.candidateSha, snapshotId: summary.snapshotId, at: new Date().toISOString(), applied: [], conflicts: [], backupDirectory: summary.backupDirectory })} />
     <Failure error={error} />
     <Modal open={open} onOpenChange={setOpen} title="Apply this candidate to the original?" description="Each changed file must still match the imported version. Existing new-file destinations block the apply."><div className="folder-apply-confirm"><dl><dt>Destination</dt><dd><code>{project.source?.location}</code></dd><dt>Candidate</dt><dd><code>{run.candidateSha}</code></dd><dt>Review</dt><dd>{run.reviewedSha === run.candidateSha ? `${run.findings.length} review finding(s)` : "Unreviewed candidate"}</dd></dl><p>Configured checks passed for this candidate. This does not guarantee correctness. Changed originals are preserved in a backup folder. A late conflict can stop after some files; the result identifies applied files and recovery paths.</p><Failure error={error} /><div className="modal-actions"><Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button><Button disabled={pending} onClick={async () => {
       setPending(true); setError(""); try {
@@ -78,4 +80,48 @@ export function FolderRunActions({ run, project }: { run: Run; project: Project 
       } catch (error) { setError((error as Error).message); } finally { setPending(false); }
     }}>{pending ? "Checking & applying…" : "Apply with conflict checks"}<ArrowRight size={16} weight="regular" /></Button></div></div></Modal>
   </section>;
+}
+
+function FolderRecoveries({ run, refreshKey, onRestored }: { run: Run; refreshKey?: string; onRestored: (summary: FolderRecoverySummary) => void }) {
+  const [operations, setOperations] = useState<FolderRecoverySummary[]>([]);
+  const [selected, setSelected] = useState<FolderRecoverySummary | null>(null);
+  const [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/runs/${run.id}/folder-recovery`, { signal: controller.signal }).then(async response => {
+      const value = await response.json(); if (!response.ok) throw Error(value.error || "Could not inspect folder recovery.");
+      setOperations(value.operations); setSelected(current => current ? value.operations.find((operation: FolderRecoverySummary) => operation.operationId === current.operationId) || null : null); setError("");
+    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [run.id, refreshKey, revision]);
+  return <div aria-label="Folder recovery" aria-busy={pending}>
+    <Failure error={error} />
+    {error && <Button size="small" variant="secondary" onClick={() => setRevision(value => value + 1)}>Reload recovery</Button>}
+    {operations.map(operation => <div className="folder-apply-result" key={operation.operationId}>
+      <strong>{operation.status === "restored" ? "Original files restored" : operation.status === "invalid" ? "Recovery needs manual inspection" : "Retained folder apply"}</strong>
+      <p>{operation.applied.length} applied path(s) · {operation.restored.length} original path(s) · {operation.conflicts.length} conflict(s)</p>
+      <details><summary>Current paths · {operation.paths.length}</summary>{operation.paths.map(item => <p key={item.path}><code>{item.path}</code> — {item.current}{item.reason ? `: ${item.reason}` : ""}</p>)}</details>
+      {operation.conflicts.map((conflict, index) => <p key={index}><code>{conflict.path}</code>: {conflict.reason}</p>)}
+      <p>Retained backup folder: <code>{operation.backupDirectory}</code></p>
+      {operation.status !== "restored" && <Button size="small" variant="secondary" disabled={pending || operation.status === "invalid" || !operation.paths.some(item => item.canRestore)} onClick={() => { setSelected(operation); setConfirmed(false); setError(""); }}>Review backup recovery</Button>}
+    </div>)}
+    <Modal open={!!selected} onOpenChange={open => { if (!open && !pending) setSelected(null); }} title="Restore original files from backups?" description="Only verified originals and exact operation-owned candidate files can be restored. Intervening edits remain untouched.">
+      {selected && <div className="folder-apply-confirm">
+        <p>This rolls back the selected apply. It does not reapply the repair.</p>
+        <details open><summary>Paths to inspect · {selected.paths.length}</summary>{selected.paths.map(item => <p key={item.path}><code>{item.path}</code> — {item.canRestore ? "Verified for recovery" : "Preserved conflict"}{item.reason ? `: ${item.reason}` : ""}</p>)}</details>
+        <label className="folder-confirm"><input type="checkbox" checked={confirmed} disabled={pending} onChange={event => setConfirmed(event.target.checked)} /><span>I reviewed these paths and want to restore their verified originals.</span></label>
+        <Failure error={error} />
+        <div className="modal-actions"><Button variant="secondary" disabled={pending} onClick={() => setSelected(null)}>Cancel</Button><Button disabled={!confirmed || pending} onClick={async () => {
+          setPending(true); setError("");
+          try {
+            const response = await fetch(`/api/runs/${run.id}/folder-recovery`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmed: true, operationId: selected.operationId, expectedRevision: selected.revision, expectedDigest: selected.digest, candidateSha: selected.candidateSha, snapshotId: selected.snapshotId }) });
+            const value = await response.json(); if (!response.ok) throw Error(value.error || "Recovery could not complete. Reload the current paths.");
+            setOperations(current => current.map(operation => operation.operationId === value.operationId ? value : operation)); setSelected(null); if (value.status === "restored") onRestored(value);
+          } catch (error) { setError((error as Error).message); setConfirmed(false); setRevision(value => value + 1); }
+          finally { setPending(false); }
+        }}>{pending ? "Restoring verified originals…" : "Restore verified originals"}</Button></div>
+      </div>}
+    </Modal>
+  </div>;
 }
