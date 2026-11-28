@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!scripts/
+!scripts/build-hosted.mjs
+!server/
+!server/**
+**/.env*
+**/*.key
+**/*.pem
+**/*.token
