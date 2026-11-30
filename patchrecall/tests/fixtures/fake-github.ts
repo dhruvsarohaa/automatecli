@@ -7,12 +7,16 @@ export type FakeRepository = { id: number; owner: string; name: string; private?
 export type FakeInstallation = { id: number; accountId: number; permissions: Record<string, "read" | "write">; suspended?: boolean; repositoryIds: number[] };
 type Token = { installationId: number; repositoryIds: number[]; permissions: Record<string, string>; expiresAt: number };
 type Pull = { number: number; state: "open" | "closed"; draft: boolean; merged_at: string | null; title: string; body: string; head: string; base: string; repository: FakeRepository };
+/** GraphQL-shaped review data for one pull request, as `pullRequest { reviewThreads comments reviews }` returns it. */
+export type FakeThread = { isResolved: boolean; isOutdated: boolean; comments: Record<string, unknown>[] };
+export type FakeFeedback = { threads: FakeThread[]; comments: Record<string, unknown>[]; reviews: Record<string, unknown>[] };
 
 /** A loopback stand-in for the GitHub REST API and smart-HTTP Git. It checks App JWT signatures,
  * scoped installation tokens and permissions, and serves real Git refs through `git http-backend`. */
 export async function startFakeGitHub(options: { appId: string; publicKey: KeyObject; installation: FakeInstallation; repositories: FakeRepository[] }) {
   const tokens = new Map<string, Token>(), pulls: Pull[] = [], log: { method: string; path: string; auth: string }[] = [];
   const state = { failNext: 0, redirectNext: false, oversizedNext: false };
+  const feedback = new Map<number, FakeFeedback>(), graphql: { variables: Record<string, unknown>; permissions: Record<string, string> }[] = [];
   const git = (repo: FakeRepository, args: string[]) => {
     try { return execFileSync("git", ["--git-dir", repo.gitDir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return undefined; }
   };
@@ -68,6 +72,22 @@ export async function startFakeGitHub(options: { appId: string; publicKey: KeyOb
       let status = 200; const out: Record<string, string> = {};
       for (const line of headers) { const [key, ...rest] = line.split(":"); const value = rest.join(":").trim(); if (key.toLowerCase() === "status") status = Number(value.split(" ")[0]); else if (key) out[key] = value; }
       res.writeHead(status, out).end(payload);
+      return;
+    }
+    if (url.pathname === "/graphql" && req.method === "POST") {
+      // GitHub answers GraphQL with 200 and an errors array for missing access or objects.
+      const token = tokenFor(auth), input = JSON.parse((await body(req)).toString() || "{}"), variables = input.variables ?? {};
+      if (!token) { send(401, { message: "Bad credentials" }); return; }
+      graphql.push({ variables, permissions: token.permissions });
+      const repo = repoBy(String(variables.owner), String(variables.name));
+      if (!allowed(token, repo, "pull_requests", "read")) { send(200, { data: { repository: null }, errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }] }); return; }
+      const pull = pulls.find(item => item.repository === repo && item.number === variables.number);
+      if (!pull) { send(200, { data: { repository: { databaseId: repo!.id, pullRequest: null } }, errors: [{ type: "NOT_FOUND", message: "Could not resolve to a PullRequest" }] }); return; }
+      const first = Number(variables.first), page = <T>(list: T[]) => ({ pageInfo: { hasNextPage: list.length > first }, nodes: list.slice(0, first) });
+      const data = feedback.get(pull.number) ?? { threads: [], comments: [], reviews: [] };
+      send(200, { data: { repository: { databaseId: repo!.id, pullRequest: { number: pull.number, headRefOid: git(repo!, ["rev-parse", `refs/heads/${pull.head}`]),
+        reviewThreads: page(data.threads.map(thread => ({ isResolved: thread.isResolved, isOutdated: thread.isOutdated, comments: page(thread.comments) }))),
+        comments: page(data.comments), reviews: page(data.reviews) } } } });
       return;
     }
     if (!url.pathname.startsWith("/app/") && !url.pathname.startsWith("/repos/") && !url.pathname.startsWith("/repositories/")) { send(404); return; }
@@ -135,6 +155,13 @@ export async function startFakeGitHub(options: { appId: string; publicKey: KeyOb
       send(201, pullJson(pull));
       return;
     }
+    if ((match = /^\/pulls\/(\d+)$/.exec(rest)) && req.method === "GET") {
+      if (!allowed(token, repo, "pull_requests", "read")) { send(404); return; }
+      const pull = pulls.find(item => item.repository === repo && item.number === Number(match![1]));
+      if (!pull) { send(404); return; }
+      send(200, pullJson(pull));
+      return;
+    }
     if ((match = /^\/pulls\/(\d+)$/.exec(rest)) && req.method === "PATCH") {
       if (!allowed(token, repo, "pull_requests", "write")) { send(403); return; }
       const pull = pulls.find(item => item.repository === repo && item.number === Number(match![1]));
@@ -148,5 +175,5 @@ export async function startFakeGitHub(options: { appId: string; publicKey: KeyOb
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
-  return { base, log, pulls, tokens, state, async close() { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } };
+  return { base, log, pulls, tokens, state, feedback, graphql, async close() { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } };
 }

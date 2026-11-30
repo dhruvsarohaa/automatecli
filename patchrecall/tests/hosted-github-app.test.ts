@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { GitHubAppConnection, GitHubAppGrantProvider, GitHubDraftPullProvider } from "../server/hosted/publication/github-app";
 import { PublicationError, type PublicationIntent } from "../server/hosted/publication/types";
+import { providerFeedback } from "../server/protocol/publication-feedback";
 import { startFakeGitHub, type FakeInstallation } from "./fixtures/fake-github";
 
 const app = generateKeyPairSync("rsa", { modulusLength: 2048 }), stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -117,6 +118,93 @@ test("draft pull requests are created, listed and updated only on the registered
   const elsewhere = { ...intent, approval: { ...intent.approval, target: { ...target, headRef: "main" } } } as unknown as PublicationIntent;
   await assert.rejects(pulls.createDraft(elsewhere, "operation-3", signal()), refusal("access_denied"));
   assert.equal(w.fake.pulls.length, 1);
+});
+
+/** A world with one open draft pull request whose head is a candidate commit on the registered branch. */
+async function withPull(t: { after(fn: () => Promise<void>): void }) {
+  const w = await world(t);
+  await writeFile(path.join(w.work, "src", "index.ts"), "export const value = 2;\n");
+  w.git(["commit", "-am", "fix: candidate"]);
+  const head = w.git(["rev-parse", "HEAD"]);
+  w.git(["push", w.bare, `${head}:refs/heads/automatecli/fixes`]);
+  const target = { kind: "remote-pr", repositoryId: "424242", grantId: "grant", baseRef: "main", baseSha: w.baseSha, headOwner: "owner", headRef: "automatecli/fixes", expectedHeadSha: null };
+  const intent = { grant: { installationId: "77", repositoryId: "424242", owner: "owner", name: "repository" }, approval: { target, title: "Fix value", body: "Checked by AutomateCLI." } } as unknown as PublicationIntent;
+  const pull = (await new GitHubDraftPullProvider(w.connection).createDraft(intent, "operation", signal())).pull!;
+  return { ...w, head, pullNumber: pull.id, provider: new GitHubAppGrantProvider(w.connection), request: { installationId: "77", repositoryId: "424242", pullNumber: pull.id, headSha: head } };
+}
+const user = (login: string) => ({ login, __typename: "User" });
+const at = (minute: number) => `2026-11-30T10:${String(minute).padStart(2, "0")}:00Z`;
+
+test("review feedback is read from threads, conversation and reviews at the exact head with a read-only token", async t => {
+  const w = await withPull(t);
+  w.fake.feedback.set(w.pullNumber, {
+    threads: [
+      { isResolved: false, isOutdated: false, comments: [
+        { databaseId: 101, author: user("reviewer"), body: "Explain the new value.", path: "src/index.ts", line: 1, originalLine: 1, createdAt: at(1), commit: { oid: w.head } },
+        { databaseId: 102, author: { login: "linter", __typename: "Bot" }, body: "Style: prefer a named constant.", path: "src/index.ts", line: 1, originalLine: 1, createdAt: at(2), commit: { oid: w.head } }] },
+      { isResolved: true, isOutdated: false, comments: [
+        { databaseId: 201, author: user("reviewer"), body: "Typo here.", path: "README.md", line: 1, originalLine: 1, createdAt: at(3), commit: { oid: w.head } }] },
+      { isResolved: false, isOutdated: true, comments: [
+        { databaseId: 301, author: user("maintainer"), body: "This line moved.", path: "src/index.ts", line: null, originalLine: 3, createdAt: at(4), commit: { oid: w.baseSha } }] },
+    ],
+    comments: [
+      { databaseId: 401, author: user("maintainer"), body: "é".repeat(1000), createdAt: at(5) },
+      { databaseId: 402, author: { login: "dependabot[bot]", __typename: "User" }, body: "Bumped a dependency.", createdAt: at(6) },
+      { databaseId: 403, author: null, body: "Comment from a deleted account.", createdAt: at(7) },
+    ],
+    reviews: [
+      { databaseId: 501, author: user("maintainer"), body: "Close; see the inline notes.", submittedAt: at(8), createdAt: at(8), commit: { oid: w.head } },
+      { databaseId: 502, author: user("reviewer"), body: "", submittedAt: at(9), createdAt: at(9), commit: { oid: w.head } },
+      { databaseId: 503, author: user("reviewer"), body: "Earlier summary.", submittedAt: at(0), createdAt: at(0), commit: { oid: w.baseSha } },
+    ],
+  });
+  const result = await w.provider.readFeedback(w.request, signal());
+  const parsed = providerFeedback.safeParse(result);
+  assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+  assert.deepEqual({ ...result, items: [] }, { ...w.request, complete: true, items: [] });
+  assert.deepEqual(result.items.map(item => item.id), ["review-503", "inline-101", "inline-102", "inline-201", "inline-301", "comment-401", "comment-402", "comment-403", "review-501"]);
+  const byId = Object.fromEntries(result.items.map(item => [item.id, item]));
+  assert.deepEqual(byId["inline-101"], { id: "inline-101", kind: "inline", author: "reviewer", bot: false, body: "Explain the new value.", file: "src/index.ts", line: 1, commitSha: w.head,
+    at: "2026-11-30T10:01:00.000Z", stale: false, resolved: false });
+  assert.equal(byId["inline-102"].bot, true);
+  assert.deepEqual([byId["inline-201"].resolved, byId["inline-201"].stale], [true, false]);
+  assert.deepEqual([byId["inline-301"].stale, byId["inline-301"].line, byId["inline-301"].commitSha], [true, 3, w.baseSha]);
+  assert.ok(Buffer.byteLength(byId["comment-401"].body) <= 800 && byId["comment-401"].body.endsWith("…"));
+  assert.deepEqual([byId["comment-401"].kind, byId["comment-401"].commitSha, byId["comment-401"].stale], ["comment", undefined, false]);
+  assert.equal(byId["comment-402"].bot, true);
+  assert.equal(byId["comment-403"].author, "ghost");
+  assert.deepEqual([byId["review-501"].kind, byId["review-501"].stale, byId["review-503"].stale], ["review", false, true]);
+  assert.equal(w.fake.graphql.length, 1, "one bounded GraphQL request");
+  assert.deepEqual(w.fake.graphql[0].permissions, { metadata: "read", pull_requests: "read" }, "feedback reads never carry contents or write access");
+  assert.deepEqual(w.fake.graphql[0].variables, { owner: "owner", name: "repository", number: w.pullNumber, first: 32 });
+  for (const entry of w.fake.log) assert.doesNotMatch(entry.path, /ghs_|token=/);
+  assert.deepEqual(await w.provider.readFeedback(w.request, signal()), result, "an unchanged pull request reads the same");
+});
+
+test("feedback reads refuse a moved head, unregistered targets, missing pulls and partial snapshots", async t => {
+  const w = await withPull(t);
+  const fails = async (request: typeof w.request, code: string) => assert.rejects(w.provider.readFeedback(request, signal()), (error: unknown) => {
+    assert.ok(error instanceof PublicationError, String(error)); assert.equal(error.code, code);
+    assert.doesNotMatch(String(error.stack), /ghs_|BEGIN PRIVATE KEY|Bearer/);
+    return true;
+  });
+  await fails({ ...w.request, headSha: w.baseSha }, "revision_conflict");
+  await fails({ ...w.request, repositoryId: "999" }, "access_denied");
+  await fails({ ...w.request, installationId: "78" }, "access_denied");
+  await fails({ ...w.request, pullNumber: 99 }, "not_found");
+  assert.equal(w.fake.graphql.length, 0, "no discussion is read before the head is confirmed");
+  const comment = (id: number) => ({ databaseId: id, author: user("reviewer"), body: `Note ${id}.`, createdAt: at(id % 60) });
+  const inline = (id: number) => ({ ...comment(id), path: "src/index.ts", line: 1, originalLine: 1, commit: { oid: w.head } });
+  for (const data of [
+    { threads: [], comments: Array.from({ length: 33 }, (_, i) => comment(i + 1)), reviews: [] },
+    { threads: [{ isResolved: false, isOutdated: false, comments: Array.from({ length: 33 }, (_, i) => inline(i + 1)) }], comments: [], reviews: [] },
+    { threads: [], comments: Array.from({ length: 20 }, (_, i) => comment(i + 1)), reviews: Array.from({ length: 13 }, (_, i) => ({ ...comment(i + 100), submittedAt: at(1), commit: { oid: w.head } })) },
+  ]) {
+    w.fake.feedback.set(w.pullNumber, data);
+    await fails(w.request, "provider_unavailable");
+  }
+  w.fake.feedback.set(w.pullNumber, { threads: [], comments: Array.from({ length: 32 }, (_, i) => comment(i + 1)), reviews: [] });
+  assert.equal((await w.provider.readFeedback(w.request, signal())).items.length, 32, "exactly the schema limit is still complete");
 });
 
 test("App configuration refuses unsafe identifiers, branches and keys", async () => {

@@ -2,7 +2,8 @@ import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { policyFiles as selectPolicyFiles } from "../../contribution-policy";
-import { approvalMatchesExecutionBase, protocolDigest } from "../../protocol";
+import { approvalMatchesExecutionBase, protocolDigest, relativePathSchema } from "../../protocol";
+import type { ProviderFeedback } from "../../protocol/publication-feedback";
 import { assertVerifiedCandidate, runTrustedGit, type TrustedGitOptions, type VerifiedCandidate } from "./candidate";
 import type { PublicationGitTransport, RemotePublicationTarget } from "./git-transport";
 import type { DraftPullProvider } from "./publisher";
@@ -172,6 +173,60 @@ async function branch(connection: GitHubAppConnection, token: string, owner: str
   return { sha, protected: body.protected === true };
 }
 
+/** Feedback reads list pull requests and their discussion; they never carry contents or write access. */
+const feedbackPermissions: Permissions = { metadata: "read", pull_requests: "read" };
+/** The provider feedback schema holds at most 32 items; a pull request with more is refused rather than cut short. */
+const MAX_FEEDBACK_ITEMS = 32, MAX_FEEDBACK_JSON_BYTES = 4 * MAX_JSON_BYTES;
+const FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: Int!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      number headRefOid
+      reviewThreads(first: $first) { pageInfo { hasNextPage } nodes { isResolved isOutdated
+        comments(first: $first) { pageInfo { hasNextPage } nodes { databaseId author { login __typename } body path line originalLine createdAt commit { oid } } } } }
+      comments(first: $first) { pageInfo { hasNextPage } nodes { databaseId author { login __typename } body createdAt } }
+      reviews(first: $first) { pageInfo { hasNextPage } nodes { databaseId author { login __typename } body submittedAt createdAt commit { oid } } }
+    }
+  }
+}`;
+type FeedbackItem = ProviderFeedback["items"][number];
+type Node = Record<string, any>;
+const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+/** Cuts text to a UTF-8 byte budget on a code-point boundary and drops NUL, so the schema never rejects it. */
+function boundedText(value: unknown, maximum: number): string {
+  const clean = String(value ?? "").replace(/\0/g, "").trim();
+  if (Buffer.byteLength(clean) <= maximum) return clean;
+  let out = "", used = 0;
+  for (const point of clean) { const size = Buffer.byteLength(point); if (used + size > maximum - 3) break; out += point; used += size; }
+  return `${out}…`;
+}
+
+/** One GraphQL connection page; more pages than one bounded request means the snapshot would be partial. */
+function connection(value: unknown): Node[] {
+  const page = value as Node | null | undefined;
+  if (!page || !Array.isArray(page.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new PublicationError("provider_unavailable");
+  if (page.pageInfo.hasNextPage || page.nodes.length > MAX_FEEDBACK_ITEMS) throw new PublicationError("provider_unavailable");
+  return (page.nodes as unknown[]).filter((node): node is Node => !!node && typeof node === "object");
+}
+
+function feedbackAuthor(author: Node | null | undefined) {
+  // A deleted account appears as a null author; GitHub shows it as "ghost".
+  const login = typeof author?.login === "string" && author.login ? author.login : "ghost";
+  return { author: boundedText(login, 80) || "ghost", bot: author?.__typename === "Bot" || /\[bot\]$/i.test(login) };
+}
+
+function feedbackTime(value: unknown): string {
+  const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(time)) throw new PublicationError("provider_unavailable");
+  return new Date(time).toISOString();
+}
+
+function feedbackId(prefix: string, value: unknown): string {
+  if (!Number.isSafeInteger(value) || (value as number) < 1) throw new PublicationError("provider_unavailable");
+  return `${prefix}-${value}`;
+}
+
 /** Builds repository snapshots from the live GitHub App installation. */
 export class GitHubAppGrantProvider implements GitHubGrantProvider {
   readonly qualification = "github-app" as const;
@@ -213,6 +268,63 @@ export class GitHubAppGrantProvider implements GitHubGrantProvider {
       else files[file] = response.text;
     }
     return { files, errors };
+  }
+
+  /**
+   * Review feedback for one pull request at one exact head commit. Inline threads (with resolution and outdated
+   * state), conversation comments and review summaries come from one bounded GraphQL request; anything that
+   * would need a second page is refused, because a partial snapshot could hide the comment that matters.
+   */
+  async readFeedback(target: Pick<ProviderFeedback, "installationId" | "repositoryId" | "pullNumber" | "headSha">, signal: AbortSignal): Promise<ProviderFeedback> {
+    const { installationId, repositoryId, pullNumber, headSha } = target;
+    if (!Number.isSafeInteger(pullNumber) || pullNumber < 1 || !shaPattern.test(headSha)) throw new PublicationError("invalid_input");
+    this.connection.registration(repositoryId, installationId);
+    const token = await this.connection.token(installationId, repositoryId, feedbackPermissions, signal);
+    const repo = await repository(this.connection, token, repositoryId, signal);
+    const pull = await this.connection.request("GET", `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/pulls/${pullNumber}`, { token }, { signal });
+    if (pull.status === 404) throw new PublicationError("not_found");
+    if (pull.status !== 200 || pull.oversized) throw new PublicationError("provider_unavailable");
+    const live = pull.json() as Node;
+    if (live.number !== pullNumber || String(live.base?.repo?.id) !== repositoryId || typeof live.head?.sha !== "string") throw new PublicationError("provider_unavailable");
+    if (live.head.sha !== headSha) throw new PublicationError("revision_conflict");
+
+    const response = await this.connection.request("POST", "/graphql", { token }, { signal, maxBytes: MAX_FEEDBACK_JSON_BYTES,
+      body: { query: FEEDBACK_QUERY, variables: { owner: repo.owner, name: repo.name, number: pullNumber, first: MAX_FEEDBACK_ITEMS } } });
+    if (response.status !== 200 || response.oversized) throw new PublicationError("provider_unavailable");
+    const body = response.json() as Node;
+    if (Array.isArray(body.errors) && body.errors.length) throw new PublicationError("provider_unavailable");
+    const repositoryNode = body.data?.repository as Node | null | undefined, pullNode = repositoryNode?.pullRequest as Node | null | undefined;
+    if (!repositoryNode || String(repositoryNode.databaseId) !== repositoryId || !pullNode || pullNode.number !== pullNumber) throw new PublicationError("provider_unavailable");
+    // The head can move between the two reads; the snapshot is only valid for the exact commit that was asked for.
+    if (pullNode.headRefOid !== headSha) throw new PublicationError("revision_conflict");
+
+    const items: FeedbackItem[] = [];
+    for (const thread of connection(pullNode.reviewThreads)) {
+      if (typeof thread.isResolved !== "boolean" || typeof thread.isOutdated !== "boolean") throw new PublicationError("provider_unavailable");
+      for (const comment of connection(thread.comments)) {
+        const commit = typeof comment.commit?.oid === "string" && shaPattern.test(comment.commit.oid) ? comment.commit.oid as string : undefined;
+        const path = relativePathSchema.safeParse(comment.path), line = [comment.line, comment.originalLine].find(value => Number.isSafeInteger(value) && value > 0 && value <= 10_000_000);
+        items.push({ id: feedbackId("inline", comment.databaseId), kind: "inline", ...feedbackAuthor(comment.author), body: boundedText(comment.body, 800) || "[empty comment]",
+          // A path the schema cannot hold is left out together with the commit, so the item reads as unbound rather than actionable.
+          ...(path.success ? { file: path.data, ...(line ? { line } : {}), ...(commit ? { commitSha: commit } : {}) } : {}),
+          at: feedbackTime(comment.createdAt), stale: thread.isOutdated || commit !== headSha, resolved: thread.isResolved });
+      }
+    }
+    for (const comment of connection(pullNode.comments)) {
+      items.push({ id: feedbackId("comment", comment.databaseId), kind: "comment", ...feedbackAuthor(comment.author), body: boundedText(comment.body, 800) || "[empty comment]",
+        at: feedbackTime(comment.createdAt), stale: false, resolved: false });
+    }
+    for (const review of connection(pullNode.reviews)) {
+      // Approvals without text and the wrappers GitHub creates around inline-only reviews carry no summary to act on.
+      const text = boundedText(review.body, 800);
+      if (!text) continue;
+      const commit = typeof review.commit?.oid === "string" && shaPattern.test(review.commit.oid) ? review.commit.oid as string : undefined;
+      items.push({ id: feedbackId("review", review.databaseId), kind: "review", ...feedbackAuthor(review.author), body: text,
+        at: feedbackTime(review.submittedAt ?? review.createdAt), ...(commit ? { commitSha: commit } : {}), stale: commit !== undefined && commit !== headSha, resolved: false });
+    }
+    if (items.length > MAX_FEEDBACK_ITEMS || new Set(items.map(item => item.id)).size !== items.length) throw new PublicationError("provider_unavailable");
+    items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+    return { installationId, repositoryId, pullNumber, headSha, complete: true, items };
   }
 }
 

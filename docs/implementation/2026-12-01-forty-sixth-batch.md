@@ -12,7 +12,7 @@ In Auth0 mode the console signs in with the authorization-code flow and PKCE (S2
 | Console site tests (shell, policy, configuration, hashed assets, traversal and unknown names, methods) | 2/2 passed |
 | Compiled-service test, now also loading the console shell and every linked asset from the built API | 1/1 passed |
 
-A real-browser test (`npm run test:browser:auth0`) runs the built console against the hosted API on PostgreSQL and a fake Auth0 tenant over TLS that enforces PKCE and signs tokens. At 1280 and 390 pixels it signs in, loads the workspace, checks that the address and session storage are clean, signs out and confirms the session was revoked, then confirms an unenrolled account is refused. It runs on Windows, where Chromium is installed.
+A real-browser test (`npm run test:browser:auth0`) runs the built console against the hosted API on PostgreSQL and a fake Auth0 tenant over TLS that enforces PKCE and signs tokens. At 1280 and 390 pixels it signs in, loads the workspace, checks that the address and session storage are clean, signs out and confirms the session was revoked, then confirms an unenrolled account is refused. It needs Playwright's Chromium (`npx playwright install`), which is not yet installed on the Windows machine.
 
 Still open: sign-in against the real Auth0 tenant. The work cost ₹0.
 
