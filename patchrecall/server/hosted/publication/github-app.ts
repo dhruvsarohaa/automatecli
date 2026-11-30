@@ -335,3 +335,30 @@ export class GitHubHttpsGitTransport implements PublicationGitTransport {
     return after;
   }
 }
+
+/** Keeps an operator-owned bare store per repository with the approved base commit, fetched read-only from GitHub. */
+export class GitHubBaseStore {
+  constructor(private readonly connection: GitHubAppConnection, private readonly options: TrustedGitOptions) {}
+
+  async ensure(gitDir: string, goal: RemotePublicationTarget, signal?: AbortSignal): Promise<void> {
+    const registration = this.connection.registration(goal.repositoryId);
+    if (!refPattern.test(goal.baseRef)) throw new PublicationError("invalid_input");
+    const present = await runTrustedGit(["rev-parse", "--is-bare-repository"], gitDir, this.options, signal).catch(() => ({ code: 1, stdout: "" }));
+    if (present.code !== 0 || present.stdout.trim() !== "true") {
+      const created = await runTrustedGit(["init", "--bare", "--quiet", gitDir], undefined, this.options, signal);
+      if (created.code !== 0) throw new PublicationError("provider_unavailable");
+    }
+    const has = async () => (await runTrustedGit(["cat-file", "-e", `${goal.baseSha}^{commit}`], gitDir, this.options, signal)).code === 0;
+    if (await has()) return;
+    const token = await this.connection.token(registration.installationId, goal.repositoryId, readPermissions, signal);
+    const repo = await repository(this.connection, token, goal.repositoryId, signal);
+    const url = `${this.connection.gitBase}/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}.git`;
+    const fetched = await runTrustedGit(["fetch", "--no-tags", "--no-write-fetch-head", "--quiet", url, `+refs/heads/${goal.baseRef}:refs/heads/${goal.baseRef}`], gitDir, this.options, signal, {
+      config: { "http.extraHeader": `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`, "http.followRedirects": "false", "core.askPass": "" },
+      allowProtocol: this.connection.gitBase.startsWith("https:") ? "https" : "http",
+    });
+    if (fetched.code !== 0) throw new PublicationError("provider_unavailable");
+    // A base that is no longer reachable from the branch was force-pushed away; the approval is stale.
+    if (!await has()) throw new PublicationError("revision_conflict");
+  }
+}

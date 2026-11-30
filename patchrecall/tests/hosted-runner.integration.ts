@@ -16,7 +16,10 @@ import { LocalPrivateArtifactProvider } from "../server/hosted/artifacts/provide
 import { PostgresPublicationService, PublicationGrantService, type GitHubGrantProvider, type PublicationObservation } from "../server/hosted/publication";
 import { CandidateObjectSource } from "../server/hosted/publication/candidate";
 import { LocalBareGitTransport } from "../server/hosted/publication/git-transport";
-import { TrustedPublisher } from "../server/hosted/publication/publisher";
+import { GitHubAppConnection, GitHubDraftPullProvider } from "../server/hosted/publication/github-app";
+import { LivePublisher } from "../server/hosted/publication/live";
+import { generateKeyPairSync } from "node:crypto";
+import { startFakeGitHub } from "./fixtures/fake-github";
 import { PostgresPersistence, migrateHostedDatabase } from "../server/persistence/postgres";
 import { PostgresDispatcher } from "../server/dispatch";
 import { maintainRunnerPresence, parsePairingCode, RunnerClient, RunnerRequestError } from "../cli/runner-client";
@@ -749,22 +752,32 @@ test("workspace runner pairing and repair on native PostgreSQL and verified HTTP
           } });
           await assert.rejects(badBytes.verify(claim.intent), { code: "approval_invalid" });
           await assert.rejects(candidateObject());
-          const objects = new CandidateObjectSource([registration], resolveCandidate, { ...gitOptions, readArtifact: (descriptor, signal) => provider.read(descriptor, signal) });
-          const publisher = new TrustedPublisher(publication, objects, transport, { qualification: "local-fixture",
-            async inspect() { return draft ? [{ ...(await transport.inspect(target())), pull: draft }] : []; },
-            async createDraft(intent) {
-              created++;
-              const refs = await transport.inspect(target());
-              assert.equal(refs.headSha, localRun.candidateSha);
-              draft = { id: 1, state: "open", draft: true, repositoryId, headOwner, headRef, baseRef: "main", headSha: localRun.candidateSha,
-                title: intent.approval.title, body: intent.approval.body, url: "https://github.com/fixture/installed-candidate/pull/1" };
-              return { ...refs, pull: draft };
-            }, async updateDraft() { throw Error("The installed runner fixture expects a fresh draft."); },
-          }, { enabled: true });
-          await publisher.publish(claim);
-          assert.equal(created, 1);
-          assert.equal(await candidateObject(), "commit");
-          assert.equal(await git(source, ["--git-dir", candidateGit, "for-each-ref", "--format=%(refname)"]), "refs/heads/main");
+          // The live GitHub App worker publishes the approved operation through a fake GitHub serving the same remote.
+          const appKeys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+          const fakeGitHub = await startFakeGitHub({ appId: "4448", publicKey: appKeys.publicKey,
+            installation: { id: 4447, accountId: 99, permissions: { metadata: "read", contents: "write", pull_requests: "write" }, repositoryIds: [4446] },
+            repositories: [{ id: 4446, owner: headOwner, name: "installed-candidate", defaultBranch: "main", gitDir: remoteGit }] });
+          try {
+            const connection = new GitHubAppConnection({ appId: "4448", privateKeyPem: appKeys.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+              repositories: [{ installationId, repositoryId, headRef }] }, { apiBaseUrlForTests: fakeGitHub.base, gitBaseUrlForTests: fakeGitHub.base });
+            const liveStore = path.join(directory, "live-publisher-store");
+            await mkdir(liveStore, { recursive: true });
+            const worker = new LivePublisher({ connection, grants, publication, pulls: new GitHubDraftPullProvider(connection) }, publisherPool, artifacts, provider, liveStore, "installed-live-publisher");
+            await worker.publish(claim);
+            assert.equal(fakeGitHub.pulls.length, 1);
+            const pull = fakeGitHub.pulls[0];
+            assert.equal(pull.draft, true);
+            assert.equal(pull.head, headRef);
+            draft = { id: pull.number, state: "open", draft: true, repositoryId, headOwner, headRef, baseRef: "main", headSha: localRun.candidateSha,
+              title: pull.title, body: pull.body, url: `https://github.com/${headOwner}/installed-candidate/pull/${pull.number}` };
+            created = 1;
+            const liveGit = path.join(liveStore, `repository-${repositoryId}.git`);
+            assert.equal(await git(source, ["--git-dir", liveGit, "cat-file", "-t", localRun.candidateSha]), "commit");
+            assert.equal(await git(source, ["--git-dir", liveGit, "for-each-ref", "--format=%(refname)"]), "refs/heads/main");
+            await assert.rejects(candidateObject(), "the local operator base store is not used by the live worker");
+            assert.ok(fakeGitHub.log.some(entry => entry.path.endsWith("/git-upload-pack")), "the base was fetched from GitHub");
+            assert.ok(fakeGitHub.log.some(entry => entry.path.endsWith("/git-receive-pack")), "the candidate was pushed to GitHub");
+          } finally { await fakeGitHub.close(); }
           assert.equal(await git(source, ["--git-dir", remoteGit, "rev-parse", `${headRef}^{tree}`]), evidence.candidate.treeHash);
           assert.equal((await publication.getOperation(actor, binding.workspaceId, approved.id)).stage, "complete");
 

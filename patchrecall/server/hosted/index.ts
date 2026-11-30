@@ -4,6 +4,7 @@ import { isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync } from "node:fs";
 import { ConsoleSite, type ConsoleIdentityConfig } from "./console-site";
+import { createLivePublication, livePublicationConfiguration } from "./publication/live";
 import { PostgresPersistence, PostgresSessionRegistry } from "../persistence/postgres";
 import { DeletionJournal } from "../persistence/postgres/deletion-journal";
 import { HostedApi } from "./api";
@@ -90,7 +91,8 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
   dispatchPool?.on("error", () => hostedEvent("database_unavailable"));
   const artifactPool = artifactDatabase ? new Pool({ connectionString: artifactDatabase, max: 4, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000 }) : undefined;
   artifactPool?.on("error", () => hostedEvent("database_unavailable"));
-  const closePools = () => Promise.all([pool.end(), runnerPool?.end(), dispatchPool?.end(), artifactPool?.end(), sessionRegistry?.close()]);
+  let publisherPool: Pool | undefined;
+  const closePools = () => Promise.all([pool.end(), runnerPool?.end(), dispatchPool?.end(), artifactPool?.end(), sessionRegistry?.close(), publisherPool?.end()]);
   try {
     const journalPath = environment.HOSTED_DELETION_JOURNAL_DIRECTORY;
     const journal = journalPath === undefined ? undefined : new DeletionJournal(journalPath);
@@ -101,7 +103,18 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
     const artifacts = artifactPool && artifactDirectory ? new ArtifactCoordinator(artifactPool, new LocalPrivateArtifactProvider(artifactDirectory)) : undefined;
     const dispatcher = dispatchPool ? new PostgresDispatcher(dispatchPool, artifacts ? { resolveArtifacts: claim => artifacts.resolveCompleted(claim) } : undefined) : undefined;
     const runner = runnerPool ? await RunnerApi.connect(runnerPool, origin.href, dispatcher, artifacts) : undefined;
-    const api = new HostedApi(persistence, identity, origin.href, { runnerEnrollment: Boolean(runner), artifacts });
+    // Live GitHub publication is opt-in and needs the private publisher login and the artifact store.
+    const publicationSettings = livePublicationConfiguration(environment);
+    let publication;
+    if (publicationSettings) {
+      if (!artifacts) throw Error("Live publication requires the runner artifact store.");
+      publisherPool = new Pool({ connectionString: required(environment, "HOSTED_PUBLISHER_DATABASE_URL"), max: 4, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000, statement_timeout: 15_000 });
+      publisherPool.on("error", () => hostedEvent("database_unavailable"));
+      const live = await createLivePublication(publicationSettings, publisherPool, artifacts);
+      await live.grants.assertServiceRole();
+      publication = live.publication;
+    }
+    const api = new HostedApi(persistence, identity, origin.href, { runnerEnrollment: Boolean(runner), artifacts, publication });
     // The console bundle sits next to the compiled API; source runs without a build simply have no console.
     const consoleDirectory = environment.HOSTED_CONSOLE_DIRECTORY || fileURLToPath(new URL("./console/", import.meta.url));
     const consoleSite = existsSync(consoleDirectory) ? await ConsoleSite.load(consoleDirectory, consoleIdentity) : undefined;

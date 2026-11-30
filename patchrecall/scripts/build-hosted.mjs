@@ -10,7 +10,7 @@ const output = new URL(".hosted-build/", root);
 await build({
   absWorkingDir: fileURLToPath(root),
   entryPoints: { api: "server/hosted/index.ts", maintenance: "server/hosted/maintenance.ts", migrate: "server/persistence/postgres/migrate-cli.ts",
-    "workspace-deletions": "server/persistence/postgres/workspace-deletions-cli.ts", backup: "server/hosted/backup-cli.ts", accounts: "server/persistence/postgres/accounts-cli.ts" },
+    "workspace-deletions": "server/persistence/postgres/workspace-deletions-cli.ts", backup: "server/hosted/backup-cli.ts", accounts: "server/persistence/postgres/accounts-cli.ts", publisher: "server/hosted/publisher.ts" },
   outdir: fileURLToPath(output),
   outExtension: { ".js": ".mjs" },
   bundle: true,

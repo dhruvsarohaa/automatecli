@@ -1,6 +1,6 @@
 type HostedEvent = "api_response" | "identity_verification" | "database_unavailable" | "maintenance_failure" | "jobs_need_attention" |
   "queue_health" | "queue_delay" | "queue_monitor_failure" | "artifacts_expired" | "artifact_retention_failure" | "backup_failure" | "backups_expired" |
-  "budget_health" | "budget_attention" | "budget_monitor_failure" | "publication_health" | "publication_attention" | "publication_monitor_failure" | "model_request";
+  "budget_health" | "budget_attention" | "budget_monitor_failure" | "publication_health" | "publication_attention" | "publication_monitor_failure" | "model_request" | "publications_completed" | "publication_failure";
 export type BudgetHealth = {
   paidEnabled: boolean; capMicrounits: string; exposureMicrounits: string; settledMicrounits: string;
   pendingMicrounits: string; globalOverCap: boolean; tenantsOverCap: string;
@@ -20,7 +20,7 @@ export function configureAlerts(sink: typeof alertSink) { alertSink = sink; }
 export function hostedEvent(event: HostedEvent, measurement: Measurement = {}) {
   const level = event === "database_unavailable" || event === "maintenance_failure" || event === "artifact_retention_failure" ||
     event === "backup_failure" || event === "queue_monitor_failure" || event === "budget_monitor_failure" || event === "publication_monitor_failure" || (measurement.status ?? 0) >= 500 ? "error"
-    : event === "jobs_need_attention" || event === "queue_delay" || event === "budget_attention" || event === "publication_attention" || (event === "model_request" && measurement.outcome !== "ok") ? "warn" : "info";
+    : event === "jobs_need_attention" || event === "queue_delay" || event === "budget_attention" || event === "publication_attention" || event === "publication_failure" || (event === "model_request" && measurement.outcome !== "ok") ? "warn" : "info";
   const record = { timestamp: new Date().toISOString(), level, event, ...measurement } as const, entry = JSON.stringify(record);
   if (level !== "info") { try { alertSink?.notify(record); } catch { /* Alerting never changes the logged outcome. */ } }
   if (level === "error") console.error(entry);
