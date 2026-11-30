@@ -1,7 +1,9 @@
 import { createServer } from "node:http";
 import { Pool } from "pg";
 import { isAbsolute } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { existsSync } from "node:fs";
+import { ConsoleSite, type ConsoleIdentityConfig } from "./console-site";
 import { PostgresPersistence, PostgresSessionRegistry } from "../persistence/postgres";
 import { DeletionJournal } from "../persistence/postgres/deletion-journal";
 import { HostedApi } from "./api";
@@ -40,6 +42,7 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
   const identityMode = environment.HOSTED_IDENTITY_MODE || "introspection";
   if (!["introspection", "auth0"].includes(identityMode)) throw Error("HOSTED_IDENTITY_MODE must be introspection or auth0.");
   let sessionRegistry: PostgresSessionRegistry | undefined;
+  let consoleIdentity: ConsoleIdentityConfig = { mode: "token" };
   let verifier: IdentityProvider;
   if (identityMode === "auth0") {
     const auth0 = new Auth0AccessTokenProvider({
@@ -53,6 +56,8 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
       connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000, statement_timeout: 5_000 });
     identityPool.on("error", () => hostedEvent("database_unavailable"));
     sessionRegistry = new PostgresSessionRegistry(identityPool);
+    consoleIdentity = { mode: "auth0", domain: environment.HOSTED_AUTH0_DOMAIN!.toLowerCase(), clientId: required(environment, "HOSTED_AUTH0_CLIENT_ID"), audience: environment.HOSTED_IDENTITY_AUDIENCE! };
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(consoleIdentity.clientId)) throw Error("HOSTED_AUTH0_CLIENT_ID must be the console application's client ID.");
     verifier = verifiedSessionIdentity(auth0, sessionRegistry);
   } else {
     verifier = new HttpIntrospectionProvider({
@@ -97,6 +102,9 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
     const dispatcher = dispatchPool ? new PostgresDispatcher(dispatchPool, artifacts ? { resolveArtifacts: claim => artifacts.resolveCompleted(claim) } : undefined) : undefined;
     const runner = runnerPool ? await RunnerApi.connect(runnerPool, origin.href, dispatcher, artifacts) : undefined;
     const api = new HostedApi(persistence, identity, origin.href, { runnerEnrollment: Boolean(runner), artifacts });
+    // The console bundle sits next to the compiled API; source runs without a build simply have no console.
+    const consoleDirectory = environment.HOSTED_CONSOLE_DIRECTORY || fileURLToPath(new URL("./console/", import.meta.url));
+    const consoleSite = existsSync(consoleDirectory) ? await ConsoleSite.load(consoleDirectory, consoleIdentity) : undefined;
     const server = createServer((req, res) => {
       const startedAt = performance.now();
       res.once("finish", () => hostedEvent("api_response", { status: res.statusCode, durationMs: Math.round(performance.now() - startedAt) }));
@@ -112,6 +120,7 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
         }
         return;
       }
+      if (consoleSite?.handle(req, res)) return;
       if (runner && req.url?.startsWith("/runner/v1/")) void runner.handle(req, res);
       else void api.handle(req, res);
     });

@@ -172,6 +172,13 @@ test("compiled hosted services run from isolated production dependencies", { tim
     }
     const { checkExposure } = await import("../scripts/check-public-exposure.mjs");
     assert.deepEqual((await checkExposure(origin, { allowLoopbackHttp: true })).filter((result: { ok: boolean }) => !result.ok), [], "the compiled API passes the public exposure checks");
+    const shell = await fetch(`${origin}/console/`);
+    assert.equal(shell.status, 200);
+    assert.match(shell.headers.get("content-security-policy") ?? "", /^default-src 'none'; script-src 'self';/);
+    const assets = [...(await shell.text()).matchAll(/\/console\/assets\/[A-Za-z0-9_-]+\.(?:js|css)/g)].map(match => match[0]);
+    assert.equal(assets.length, 3, "the shell links the script, fonts and stylesheet");
+    for (const asset of assets) assert.equal((await fetch(origin + asset)).status, 200, asset);
+    assert.deepEqual(await (await fetch(`${origin}/console/config.json`)).json(), { mode: "token" });
     const unauthorized = await fetch(`${origin}/hosted/v1/workspaces/${fixture.workspaceA}/projects?private=redaction-canary`);
     assert.equal(unauthorized.status, 401);
     await unauthorized.text();

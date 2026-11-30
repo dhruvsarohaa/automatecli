@@ -29,6 +29,7 @@
     "test:browser:saas:second": "tsx tests/browser/saas-second-batch.ts",
     "test:browser:saas:fourth": "tsx tests/browser/saas-fourth-batch.ts",
     "test:browser:hosted": "tsx tests/browser/hosted-console.ts",
+    "test:browser:auth0": "npm run build:hosted && tsx tests/browser/hosted-auth0-signin.ts",
     "setup:engines": "node scripts/setup-engines.mjs",
     "demo:record": "node scripts/record-demo.mjs",
     "dev:hosted": "tsx server/hosted/index.ts",
@@ -36,6 +37,7 @@
     "start:hosted": "node .hosted-build/api.mjs",
     "maintain:hosted": "node .hosted-build/maintenance.mjs",
     "migrate:hosted": "tsx server/persistence/postgres/migrate-cli.ts",
+    "accounts:hosted": "tsx server/persistence/postgres/accounts-cli.ts",
     "test:hosted:production": "npm run build:hosted && tsx --test tests/hosted-production.integration.ts",
     "test:hosted": "node scripts/test-hosted.mjs"
   },

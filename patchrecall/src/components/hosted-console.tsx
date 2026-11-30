@@ -492,7 +492,7 @@ function WorkspaceView({ workspace, access, onDeleted }: {
   </>;
 }
 
-function WorkspaceSession({ token, onExpired, onDisconnect }: { token: string; onExpired: () => void; onDisconnect: () => void }) {
+function WorkspaceSession({ token, onExpired, onDisconnect, disconnectLabel = "Disconnect" }: { token: string; onExpired: () => void; onDisconnect: () => void; disconnectLabel?: string }) {
   const [revision, setRevision] = useState(0);
   const [pages, setPages] = useState<(string | null)[]>([null]);
   const [selected, setSelected] = useState<string>();
@@ -521,7 +521,7 @@ function WorkspaceSession({ token, onExpired, onDisconnect }: { token: string; o
           </select>
         </label>
         <Button variant="secondary" onClick={() => setRevision(value => value + 1)}>Refresh</Button>
-        <Button variant="ghost" onClick={onDisconnect}>Disconnect</Button>
+        <Button variant="ghost" onClick={onDisconnect}>{disconnectLabel}</Button>
       </div>
     </header>
     <main className="hc-content">
@@ -549,11 +549,14 @@ function WorkspaceSession({ token, onExpired, onDisconnect }: { token: string; o
 
 function Brand() { return <div className="hc-brand"><strong>AutomateCLI</strong><span>Hosted</span></div>; }
 
-export function HostedConsole() {
-  const [token, setToken] = useState("");
-  const [message, setMessage] = useState("");
+/** With `signIn`, the console uses provider sign-in instead of an operator-issued session token. */
+export type ConsoleSignIn = { initialToken?: string; message?: string; start(): void; end(token: string): void };
+
+export function HostedConsole({ signIn }: { signIn?: ConsoleSignIn } = {}) {
+  const [token, setToken] = useState(signIn?.initialToken ?? "");
+  const [message, setMessage] = useState(signIn?.message ?? "");
   const input = useRef<HTMLInputElement>(null);
-  const onExpired = useCallback(() => { setToken(""); setMessage("Your workspace session ended. Connect with a current session token."); }, []);
+  const onExpired = useCallback(() => { setToken(""); setMessage(signIn ? "Your session ended. Sign in again to continue." : "Your workspace session ended. Connect with a current session token."); }, [signIn]);
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -566,7 +569,16 @@ export function HostedConsole() {
   }
 
   return <div className="hc" data-lenis-prevent>
-    {token ? <WorkspaceSession token={token} onExpired={onExpired} onDisconnect={() => { setToken(""); setMessage(""); }} /> : <>
+    {token ? <WorkspaceSession token={token} onExpired={onExpired} disconnectLabel={signIn ? "Sign out" : "Disconnect"}
+      onDisconnect={() => { const current = token; setToken(""); setMessage(""); signIn?.end(current); }} /> : signIn ? <>
+      <header className="hc-bar"><Brand /></header>
+      <main className="hc-entry">
+        <h1>Sign in to your workspace</h1>
+        <p>Use the account your workspace owner enrolled.</p>
+        {message && <p className="hc-notice" role="alert">{message}</p>}
+        <Button onClick={() => signIn.start()}>Sign in</Button>
+      </main>
+    </> : <>
       <header className="hc-bar"><Brand /></header>
       <main className="hc-entry">
         <h1>Connect to your workspace</h1>
