@@ -23,3 +23,7 @@ A loopback fake GitHub checks App JWT signatures, scoped tokens and permissions,
 The live-mode test ran the full publisher: it refused without `live: true`, then pushed the exact candidate over smart HTTP, opened one draft and recorded every stage to `complete`. The adapter tests caught a least-privilege defect before commit: repository reads had requested a write token whenever the installation allowed writes. Reads now always use a read-only token.
 
 Still open: the hosted service does not yet start a publication service or publisher worker, review-feedback reads use the fixture path only, and nothing has run against real GitHub ([setup guide](../setup/github-app.md)). The work cost ₹0.
+
+## Windows run
+
+On 30 November 2026 the full hosted set ran on Windows with Node 26.13.0 from the committed branch after batch 45: typecheck passed; hosted unit tests 169/169; PostgreSQL integration suites 177/177 with none skipped, including the runner suite; compiled-service test 1/1, with the exposure check against the compiled API. The log is kept locally in `integration-audit/saas-2026-11-30-windows/`.

@@ -24,3 +24,7 @@ Linux copy of the source, native PostgreSQL 18.6, Node 22.23.5.
 The HTTP test signs tokens with a local RSA key served from a loopback key endpoint. An enrolled account is admitted on first use; an unenrolled subject receives 401; signing out refuses a newly signed token for the same session while a second browser session continues; a tampered signature receives 401.
 
 Still open: the console's browser sign-in flow, account enrollment tooling, and qualification against a real Auth0 tenant ([setup guide](../setup/auth0.md)). The work cost ₹0.
+
+## Windows run
+
+On 30 November 2026 the full hosted set ran on Windows with Node 26.13.0 from the committed branch after batch 45: typecheck passed; hosted unit tests 169/169; PostgreSQL integration suites 177/177 with none skipped, including the runner suite; compiled-service test 1/1, with the exposure check against the compiled API. The log is kept locally in `integration-audit/saas-2026-11-30-windows/`.

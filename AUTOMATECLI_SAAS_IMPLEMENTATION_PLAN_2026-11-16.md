@@ -513,6 +513,8 @@ The forty-fourth batch adds the GitHub App publication adapter, switched off unl
 
 The forty-fifth batch adds webhook alert delivery and a public exposure check for the tunnel. [Implementation report](docs/implementation/2026-11-30-forty-fifth-batch.md)
 
+After batch 45, the full hosted set passed on Windows with Node 26.13.0: typecheck, 169 unit tests, 177 PostgreSQL integration tests with none skipped and the compiled-service test.
+
 After batch 42, the full hosted set passed on Windows with Node 26.13.0: typecheck, 144 unit tests, 170 PostgreSQL integration tests with none skipped and the compiled-service test. [Test log](integration-audit/saas-2026-11-28-windows/hosted-tests.log)
 
 At the end of each milestone, update the package status and link actual evidence in this plan. The production decision is based on the P7 gates for the supported scope, not the number of files written or features listed.
