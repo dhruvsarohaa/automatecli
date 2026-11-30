@@ -6,7 +6,8 @@ import { PostgresPersistence, PostgresSessionRegistry } from "../persistence/pos
 import { DeletionJournal } from "../persistence/postgres/deletion-journal";
 import { HostedApi } from "./api";
 import { Auth0AccessTokenProvider, AuthenticationError, HttpIntrospectionProvider, verifiedSessionIdentity, type IdentityProvider } from "./auth";
-import { hostedEvent } from "./operations";
+import { configureAlerts, hostedEvent } from "./operations";
+import { alertSinkFromEnvironment } from "./alerts";
 import { RunnerApi } from "./runner-api";
 import { PostgresDispatcher } from "../dispatch";
 import { ArtifactCoordinator } from "./artifacts/coordinator";
@@ -34,6 +35,8 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
   if ((artifactDatabase || artifactDirectory) && (!artifactDatabase?.trim() || !artifactDirectory || !isAbsolute(artifactDirectory) || !environment.HOSTED_RUNNER_DISPATCH_DATABASE_URL)) {
     throw Error("Runner artifacts require dispatch, a dedicated artifact login and an absolute private directory.");
   }
+  const alerts = alertSinkFromEnvironment(environment, "api");
+  configureAlerts(alerts);
   const identityMode = environment.HOSTED_IDENTITY_MODE || "introspection";
   if (!["introspection", "auth0"].includes(identityMode)) throw Error("HOSTED_IDENTITY_MODE must be introspection or auth0.");
   let sessionRegistry: PostgresSessionRegistry | undefined;
@@ -126,6 +129,7 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
         server.closeIdleConnections();
       });
       await closePools();
+      await alerts?.flush();
     })();
     return { server, close };
   } catch (error) { await closePools(); throw error; }

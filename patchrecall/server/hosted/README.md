@@ -161,6 +161,10 @@ The compiled-service drill also starts from a populated schema 16 database. It i
 
 Record the incident time, running build identifier and the failing probe, error code or operational event. Use the job support attachment when the issue concerns a specific execution.
 
+Set `HOSTED_ALERT_WEBHOOK_URL` to send every warning and error event from the API and maintenance processes to one Discord, Slack, ntfy or generic JSON webhook (`HOSTED_ALERT_FORMAT` overrides the format inferred from the host). Alerts carry the event, level and the same redacted counters as the log. Each event repeats at most once per ten minutes, delivery is capped at thirty alerts an hour, and suppressed or dropped alerts are counted on the next delivery. Failed deliveries log `alert_delivery_failure` without the webhook address. [Alert setup](../../../docs/setup/alerts.md)
+
+Before pointing accounts or runners at a public address, run `node scripts/check-public-exposure.mjs https://<public host>`. It checks the probes, token refusal, cache and nosniff headers, framework banners, CORS and plain-HTTP handling, and prints no response bodies. [Tunnel setup](../../../docs/setup/cloudflare-tunnel.md)
+
 | Signal | First response | Recovery check |
 | --- | --- | --- |
 | Listener probe fails | Check the API process and local TLS proxy. Review startup output for a refused database role, migration history or deletion-journal mismatch. | Both probes return 200 and a current workspace member can read authorized metadata. |

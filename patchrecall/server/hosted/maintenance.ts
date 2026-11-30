@@ -3,7 +3,8 @@ import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Pool } from "pg";
 import { PostgresDispatcher } from "../dispatch";
-import { hostedEvent, type BudgetHealth, type PublicationHealth } from "./operations";
+import { configureAlerts, hostedEvent, type BudgetHealth, type PublicationHealth } from "./operations";
+import { alertSinkFromEnvironment } from "./alerts";
 import { ArtifactRetention } from "./artifacts/retention";
 import { LocalPrivateArtifactProvider } from "./artifacts/provider";
 import { expireManagedBackups } from "./backup";
@@ -24,6 +25,8 @@ export async function runMaintenance(environment: NodeJS.ProcessEnv, signal: Abo
   if (enabled && (!artifactUrl || !artifactDirectory || !isAbsolute(artifactDirectory))) {
     throw new Error("Artifact retention needs the private artifact database role and its absolute hosted byte directory.");
   }
+  const alerts = alertSinkFromEnvironment(environment, "maintenance");
+  configureAlerts(alerts);
   const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 5_000, statement_timeout: 5_000 });
   pool.on("error", () => hostedEvent("database_unavailable"));
   const artifactPool = enabled ? new Pool({ connectionString: artifactUrl, max: 2, connectionTimeoutMillis: 5_000, statement_timeout: 10_000, lock_timeout: 5_000 }) : undefined;
@@ -123,7 +126,7 @@ export async function runMaintenance(environment: NodeJS.ProcessEnv, signal: Abo
       try { await delay(seconds * 1_000, undefined, { signal }); }
       catch (error) { if (!signal.aborted) throw error; }
     }
-  } finally { await Promise.all([pool.end(), artifactPool?.end()]); }
+  } finally { await Promise.all([pool.end(), artifactPool?.end()]); await alerts?.flush(); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

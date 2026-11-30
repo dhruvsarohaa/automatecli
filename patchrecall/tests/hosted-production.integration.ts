@@ -170,6 +170,8 @@ test("compiled hosted services run from isolated production dependencies", { tim
       assert.equal(response.status, 200);
       assert.equal(await response.text(), "ok\n");
     }
+    const { checkExposure } = await import("../scripts/check-public-exposure.mjs");
+    assert.deepEqual((await checkExposure(origin, { allowLoopbackHttp: true })).filter((result: { ok: boolean }) => !result.ok), [], "the compiled API passes the public exposure checks");
     const unauthorized = await fetch(`${origin}/hosted/v1/workspaces/${fixture.workspaceA}/projects?private=redaction-canary`);
     assert.equal(unauthorized.status, 401);
     await unauthorized.text();
