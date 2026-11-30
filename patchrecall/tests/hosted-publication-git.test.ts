@@ -11,11 +11,15 @@ import { assessPolicy } from "../server/contribution-policy";
 import { CandidateObjectSource, runTrustedGit, type CandidateAuthority } from "../server/hosted/publication/candidate";
 import { LocalBareGitTransport, type PublicationGitTransport } from "../server/hosted/publication/git-transport";
 import { TrustedPublisher, type DraftPullProvider } from "../server/hosted/publication/publisher";
+import { GitHubAppConnection, GitHubDraftPullProvider, GitHubHttpsGitTransport } from "../server/hosted/publication/github-app";
+import { generateKeyPairSync } from "node:crypto";
+import { startFakeGitHub } from "./fixtures/fake-github";
 import { PublicationError, type PublicationClaim, type PublicationIntent, type PublicationObservation, type PublicationStage, type RepositoryGrant, type PublisherLedger } from "../server/hosted/publication/types";
 
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const refusal = (code: string) => (error: unknown) => error instanceof PublicationError && error.code === code;
-async function fixture(t: { after(fn: () => Promise<void>): void }, options: { head?: boolean; update?: boolean; startFromHead?: boolean; extraPath?: boolean; symlinkMode?: boolean; nestedHead?: boolean } = {}) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, options: { head?: boolean; update?: boolean; startFromHead?: boolean; extraPath?: boolean; symlinkMode?: boolean; nestedHead?: boolean; repositoryId?: string; installationId?: string } = {}) {
+  const repositoryIdValue = options.repositoryId ?? "repository";
   const root = await realpath(tmpdir()), directory = await mkdtemp(path.join(root, "automatecli-publisher-git-")), controlDirectory = path.join(directory, "control"), working = path.join(directory, "working"), sourceDirectory = path.join(directory, "objects.git"), remoteDirectory = path.join(directory, "remote.git");
   t.after(async () => { const resolved = await realpath(directory), relative = path.relative(root, resolved); if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || !path.basename(resolved).startsWith("automatecli-publisher-git-")) throw Error("Unsafe disposable Git cleanup."); await rm(resolved, { recursive: true, force: true }); });
   const gitOptions = { controlDirectory, enabled: true };
@@ -34,7 +38,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: { h
   const policy = assessPolicy({ "CONTRIBUTING.md": "AI-assisted contributions are permitted." }); policy.digest = hash(Buffer.from("fixed fixture contribution policy")); policy.sourceSha = baseSha;
   const executionBase = options.startFromHead ? middle : baseSha;
   job.snapshot.baseSha = executionBase; job.snapshot.treeHash = options.startFromHead ? await run(["-C", working, "rev-parse", `${middle}^{tree}`]) : baseTree;
-  job.policy.digest = policy.digest; authority.repositoryGrants = [{ id: "grant", repositoryId: "repository", binding: scope }]; authority.jobDigest = protocolDigest(job);
+  job.policy.digest = policy.digest; authority.repositoryGrants = [{ id: "grant", repositoryId: repositoryIdValue, binding: scope }]; authority.jobDigest = protocolDigest(job);
   const lease = { id: randomUUID(), runnerId: job.assignment.runnerId, fencingToken: 1, issuedAt: now, expiresAt: new Date(Date.now() + 900000).toISOString() }, records: AuthorizedArtifact[] = [];
   const bytes = new Map<string, Buffer>();
   for (const role of ["diff", "check-log", "review-log", "integrity-report", "evidence"] as const) { const content = Buffer.from(`Synthetic ${role} evidence; no model was invoked.`), id = role; bytes.set(id, content); records.push({ descriptor: { id, objectKey: `fixture/${id}`, sha256: hash(content), bytes: content.length, role, mediaType: "text/plain" }, scope, status: "complete", origin: "runner", confirmedAt: now, runnerId: lease.runnerId, leaseId: lease.id, fencingToken: lease.fencingToken }); }
@@ -45,18 +49,18 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: { h
   const evidence: CandidateEvidence = { protocolVersion: 1, policyVersion: 1, verificationVersion: 1, scope, candidate: { sha, baseSha: executionBase, treeHash }, policyDigest: job.policy.digest, checkPlanDigest: job.checkPlanDigest, modelRoute: job.settings.modelRoute, runtime: job.assignment, provenance: "customer-runner-reported", diffArtifactId: "diff", evidenceArtifactId: "evidence", checks: [{ command: job.settings.checkPlan.commands[0], candidateSha: sha, treeHash, state: "passed", exitCode: 0, outputExcerpt: "Fixture check receipt.", artifactId: "check-log", completedAt: now }], review: { reviewer: job.settings.reviewer, candidateSha: sha, treeHash, state: "passed", coverage: "complete", findings: [], artifactId: "review-log", completedAt: now }, integrity: { candidateSha: sha, baseSha: executionBase, treeHash, coverage: "complete", artifactId: "integrity-report", flags: [] } };
   apply({ type: "evidence-recorded", evidence }); apply({ type: "completed" }); assert.equal(state.verification.status, "verified");
   const headRef = options.nestedHead ? "feature/repair" : "repair";
-  const target = { kind: "remote-pr" as const, repositoryId: "repository", grantId: "grant", baseRef: "main", baseSha, headOwner: "owner", headRef, expectedHeadSha: expectedHead };
-  const grant: RepositoryGrant = { id: "grant", tenantId: scope.tenantId, workspaceId: scope.workspaceId, projectId: scope.projectId, installationId: "installation", repositoryId: "repository", headRepositoryId: "repository", owner: "owner", name: "repository", private: false, revision: 1, status: "active", expiresAt: new Date(Date.now() + 3600000).toISOString(), snapshotDigest: "a".repeat(64), policy, snapshot: { installationId: "installation", accountId: "account", repositoryId: "repository", headRepositoryId: "repository", owner: "owner", name: "repository", private: false, thirdPartyFork: false, headProtected: false, permissions: { contents: "write", pullRequests: "write" }, baseRef: "main", baseSha, headOwner: "owner", headRef, headSha: expectedHead, policyFiles: {}, policyReadErrors: [], suspended: false, revoked: false } };
+  const target = { kind: "remote-pr" as const, repositoryId: repositoryIdValue, grantId: "grant", baseRef: "main", baseSha, headOwner: "owner", headRef, expectedHeadSha: expectedHead };
+  const grant: RepositoryGrant = { id: "grant", tenantId: scope.tenantId, workspaceId: scope.workspaceId, projectId: scope.projectId, installationId: options.installationId ?? "installation", repositoryId: repositoryIdValue, headRepositoryId: repositoryIdValue, owner: "owner", name: "repository", private: false, revision: 1, status: "active", expiresAt: new Date(Date.now() + 3600000).toISOString(), snapshotDigest: "a".repeat(64), policy, snapshot: { installationId: options.installationId ?? "installation", accountId: "account", repositoryId: repositoryIdValue, headRepositoryId: repositoryIdValue, owner: "owner", name: "repository", private: false, thirdPartyFork: false, headProtected: false, permissions: { contents: "write", pullRequests: "write" }, baseRef: "main", baseSha, headOwner: "owner", headRef, headSha: expectedHead, policyFiles: {}, policyReadErrors: [], suspended: false, revoked: false } };
   const intent: PublicationIntent = { scope, jobId: randomUUID(), state, authority: structuredClone(authority), approval: { protocolVersion: 1, policyVersion: 1, verificationVersion: 1, scope, id: randomUUID(), userId: "owner", action: options.update ? "update-pr" : "draft-pr", candidate: evidence.candidate, evidenceDigest: protocolDigest(evidence), checkPlanDigest: job.checkPlanDigest, policyDigest: job.policy.digest, target, title: "Exact reviewed candidate", body: "Synthetic publication fixture. AI-assisted change; checks are fixture receipts.", issuedAt: now, expiresAt: new Date(Date.now() + 600000).toISOString() }, grant: structuredClone(grant), policy: structuredClone(policy), principal: { issuer: "https://identity.example.test", subject: "owner", sessionId: "session", expiresAt: new Date(Date.now() + 3600000).toISOString() }, ...(options.update ? { pullId: 1 } : {}) };
   let currentState = state;
   const authorityLoader = async (): Promise<CandidateAuthority> => { for (const record of records) if (hash(bytes.get(record.descriptor.id)!) !== record.descriptor.sha256) throw new PublicationError("approval_invalid"); return { state: currentState, authority, artifacts: records }; };
-  const source = new CandidateObjectSource([{ scope, gitDir: sourceDirectory, qualification: "operator-local-bare" }], authorityLoader, gitOptions), transport = new LocalBareGitTransport([{ repositoryId: "repository", headOwner: "owner", gitDir: remoteDirectory, qualification: "operator-local-bare" }], gitOptions);
+  const source = new CandidateObjectSource([{ scope, gitDir: sourceDirectory, qualification: "operator-local-bare" }], authorityLoader, gitOptions), transport = new LocalBareGitTransport([{ repositoryId: repositoryIdValue, headOwner: "owner", gitDir: remoteDirectory, qualification: "operator-local-bare" }], gitOptions);
   let stage: PublicationStage = "prepared", fence = 1, creates = 0, edits = 0, pushCount = 0; const observations: PublicationObservation[] = [];
   const claim = (): PublicationClaim => ({ operationId: "operation", leaseId: "publisher-lease", workerId: "publisher", fence, stage, observations: [...observations], expiresAt: new Date(Date.now() + 60000).toISOString(), intent });
   const ledger: PublisherLedger = { async assertCurrent(value) { if (value.fence !== fence || value.stage !== stage) throw new PublicationError("revision_conflict"); const observed = await transport.inspect(target); return { grant: { ...grant, snapshot: { ...grant.snapshot, baseSha: observed.baseSha, headSha: observed.headSha } }, policy }; }, async checkpoint(value, next, observation) { if (value.fence !== fence || value.stage !== stage) throw new PublicationError("revision_conflict"); stage = next; if (observation) observations.push(observation); }, async requireReconciliation(value) { if (value.fence === fence) stage = "reconciliation-required"; } };
-  let pull: PublicationObservation["pull"] | undefined = options.update ? { id: 1, state: "open", draft: true, repositoryId: "repository", headOwner: "owner", headRef: "repair", baseRef: "main", headSha: expectedHead!, title: "Original title", body: "Original body", url: "https://example.test/owner/repository/pull/1" } : undefined;
+  let pull: PublicationObservation["pull"] | undefined = options.update ? { id: 1, state: "open", draft: true, repositoryId: repositoryIdValue, headOwner: "owner", headRef: "repair", baseRef: "main", headSha: expectedHead!, title: "Original title", body: "Original body", url: "https://example.test/owner/repository/pull/1" } : undefined;
   const observe = async () => { const refs = await transport.inspect(target); return pull ? [{ ...refs, pull: { ...pull, headSha: refs.headSha! } }] : []; };
-  const pulls: DraftPullProvider = { qualification: "local-fixture", inspect: observe, async createDraft(value) { creates++; pull = { id: 1, state: "open", draft: true, repositoryId: "repository", headOwner: "owner", headRef: "repair", baseRef: "main", headSha: sha, title: value.approval.title, body: value.approval.body, url: "https://example.test/owner/repository/pull/1" }; return (await observe())[0]; }, async updateDraft(value, id) { edits++; assert.equal(id, pull?.id); pull = { ...pull!, title: value.approval.title, body: value.approval.body }; return (await observe())[0]; } };
+  const pulls: DraftPullProvider = { qualification: "local-fixture", inspect: observe, async createDraft(value) { creates++; pull = { id: 1, state: "open", draft: true, repositoryId: repositoryIdValue, headOwner: "owner", headRef: "repair", baseRef: "main", headSha: sha, title: value.approval.title, body: value.approval.body, url: "https://example.test/owner/repository/pull/1" }; return (await observe())[0]; }, async updateDraft(value, id) { edits++; assert.equal(id, pull?.id); pull = { ...pull!, title: value.approval.title, body: value.approval.body }; return (await observe())[0]; } };
   const counted: PublicationGitTransport = { inspect: transport.inspect.bind(transport), async pushExact(...args) { pushCount++; return transport.pushExact(...args); } };
   return { directory, controlDirectory, sourceDirectory, remoteDirectory, gitOptions, run, scope, baseSha, middle, sha, treeHash, source, transport, counted, intent, ledger, pulls, claim, records, bytes, get stage() { return stage; }, setStage(next: PublicationStage) { stage = next; }, nextFence() { fence++; }, counts: () => ({ creates, edits, pushes: pushCount }), setState(value: ExecutionState) { currentState = value; }, setPull(value: PublicationObservation["pull"]) { pull = value; }, getPull() { return pull; }, grant, policy };
 }
@@ -211,4 +215,47 @@ test("operator-protected target branches reject exact fast-forward candidates be
 test("actual candidate path changes and symlink object modes cannot exceed execution scope", async t => {
   const outside = await fixture(t, { extraPath: true }); await assert.rejects(outside.source.verify(outside.intent), refusal("approval_invalid"));
   const link = await fixture(t, { symlinkMode: true }); await assert.rejects(link.source.verify(link.intent), refusal("approval_invalid"));
+});
+
+
+test("a live-mode publish pushes the exact candidate over HTTPS and opens one draft through the GitHub App", async t => {
+  const f = await fixture(t, { repositoryId: "424242", installationId: "77" });
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const fake = await startFakeGitHub({ appId: "12345", publicKey: keys.publicKey,
+    installation: { id: 77, accountId: 9001, permissions: { metadata: "read", contents: "write", pull_requests: "write" }, repositoryIds: [424242] },
+    repositories: [{ id: 424242, owner: "owner", name: "repository", defaultBranch: "main", gitDir: f.remoteDirectory }] });
+  t.after(() => fake.close());
+  const connection = new GitHubAppConnection({ appId: "12345", privateKeyPem: keys.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+    repositories: [{ installationId: "77", repositoryId: "424242", headRef: "repair" }] }, { apiBaseUrlForTests: fake.base, gitBaseUrlForTests: fake.base });
+  const transport = new GitHubHttpsGitTransport(connection, { ...f.gitOptions, enabled: true }), pulls = new GitHubDraftPullProvider(connection);
+  await assert.rejects(new TrustedPublisher(f.ledger, f.source, transport, pulls, { enabled: true }).publish(f.claim()), refusal("provider_unavailable"), "live providers need an explicit live flag");
+  assert.equal(f.stage, "prepared");
+  const result = await new TrustedPublisher(f.ledger, f.source, transport, pulls, { enabled: true, live: true }).publish(f.claim());
+  assert.equal(result.pull?.id, 1);
+  assert.equal(result.pull?.draft, true);
+  assert.equal(result.headSha, f.sha);
+  assert.equal(f.stage, "complete");
+  assert.equal(await f.run(["rev-parse", "refs/heads/repair"], f.remoteDirectory), f.sha);
+  assert.equal(fake.pulls.length, 1);
+  assert.ok(fake.log.some(entry => entry.path.endsWith("/git-receive-pack") && entry.auth === "Basic"), "the push authenticated with the installation token");
+  for (const entry of fake.log) assert.doesNotMatch(entry.path, /ghs_|x-access-token/);
+});
+
+test("the HTTPS transport refuses a moved branch, a missing token permission and an unauthenticated remote", async t => {
+  const f = await fixture(t, { repositoryId: "424242", installationId: "77" });
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const permissions: Record<string, "read" | "write"> = { metadata: "read", contents: "write", pull_requests: "write" };
+  const fake = await startFakeGitHub({ appId: "12345", publicKey: keys.publicKey, installation: { id: 77, accountId: 9001, permissions, repositoryIds: [424242] },
+    repositories: [{ id: 424242, owner: "owner", name: "repository", defaultBranch: "main", gitDir: f.remoteDirectory }] });
+  t.after(() => fake.close());
+  const connection = () => new GitHubAppConnection({ appId: "12345", privateKeyPem: keys.privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+    repositories: [{ installationId: "77", repositoryId: "424242", headRef: "repair" }] }, { apiBaseUrlForTests: fake.base, gitBaseUrlForTests: fake.base });
+  const verified = await f.source.verify(f.intent);
+  await f.run(["push", "--no-verify", f.remoteDirectory, `${f.baseSha}:refs/heads/repair`], f.sourceDirectory);
+  await assert.rejects(new GitHubHttpsGitTransport(connection(), { ...f.gitOptions, enabled: true }).pushExact(verified, f.intent.approval.target as never), refusal("revision_conflict"));
+  await f.run(["update-ref", "-d", "refs/heads/repair"], f.remoteDirectory);
+  permissions.contents = "read";
+  await assert.rejects(new GitHubHttpsGitTransport(connection(), { ...f.gitOptions, enabled: true }).pushExact(await f.source.verify(f.intent), f.intent.approval.target as never), refusal("grant_revoked"));
+  await assert.rejects(new GitHubHttpsGitTransport(connection(), { ...f.gitOptions, enabled: false }).inspect(f.intent.approval.target as never), refusal("provider_unavailable"), "the transport is off unless enabled");
+  assert.equal(await f.run(["rev-parse", "--verify", "--quiet", "refs/heads/repair"], f.remoteDirectory).catch(() => ""), "");
 });

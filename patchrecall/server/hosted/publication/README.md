@@ -1,9 +1,11 @@
 # Hosted publication qualification
 
 This module qualifies the publication authority and recovery boundary with local
-fixtures. It has no enabled GitHub App, live installation-token provider, hosted
-worker, provisioning flow, billed service or server-wide `gh` identity. A provider
-must explicitly declare `local-fixture`; environment credentials cannot enable it.
+fixtures and provides a GitHub App adapter (`github-app.ts`) that is off by default.
+A provider declares `local-fixture` or `github-app`; the latter is accepted only when
+the publisher and grant service are constructed with `live: true`. There is still no
+hosted publisher worker, provisioning flow, billed service or server-wide `gh` identity,
+and environment credentials alone cannot enable publication.
 Private repositories and third-party forks require explicit operator qualification
 and both upstream/head repository IDs in the installation's selected repository
 set. ADR 0004's live/private/fork gates remain deferred.

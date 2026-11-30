@@ -9,9 +9,10 @@ export type InstallationBinding = Readonly<{ tenantId: string; workspaceId: stri
 export type RepositorySnapshot = Readonly<{ installationId: string; accountId: string; repositoryId: string; headRepositoryId: string; owner: string; name: string; private: boolean; thirdPartyFork: boolean;
   permissions: { contents: "read" | "write" | "none"; pullRequests: "write" | "none" }; headProtected: boolean; baseRef: string; baseSha: string; headOwner: string; headRef: string; headSha: string | null;
   policyFiles: Readonly<Record<string, string>>; policyReadErrors: readonly string[]; suspended: boolean; revoked: boolean; pull?: PublicationObservation["pull"] }>;
-/** An injected authoritative fixture provider. A real GitHub adapter is deliberately unavailable. */
+/** An authoritative repository provider: a local fixture, or the live GitHub App adapter, which callers must enable explicitly. */
+export type PublicationProviderQualification = "local-fixture" | "github-app";
 export interface GitHubGrantProvider {
-  readonly qualification: "local-fixture";
+  readonly qualification: PublicationProviderQualification;
   refresh(installationId: string, repositoryId: string, signal: AbortSignal): Promise<RepositorySnapshot>;
   readFeedback?(target: Pick<ProviderFeedback, "installationId" | "repositoryId" | "pullNumber" | "headSha">, signal: AbortSignal): Promise<ProviderFeedback>;
 }

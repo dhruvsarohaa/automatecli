@@ -2,10 +2,10 @@ import { protocolDigest } from "../../protocol";
 import type { ContributionPolicy } from "../../contribution-policy";
 import { CandidateObjectSource, boundedPublicationCall } from "./candidate";
 import type { PublicationGitTransport, RemotePublicationTarget } from "./git-transport";
-import { PublicationError, type PublicationClaim, type PublicationIntent, type PublicationObservation, type PublicationStage, type PublisherLedger, type RepositoryGrant } from "./types";
+import { PublicationError, type PublicationProviderQualification, type PublicationClaim, type PublicationIntent, type PublicationObservation, type PublicationStage, type PublisherLedger, type RepositoryGrant } from "./types";
 
 export interface DraftPullProvider {
-  readonly qualification: "local-fixture";
+  readonly qualification: PublicationProviderQualification;
   inspect(intent: PublicationIntent, signal: AbortSignal): Promise<readonly PublicationObservation[]>;
   createDraft(intent: PublicationIntent, operationId: string, signal: AbortSignal): Promise<PublicationObservation>;
   updateDraft(intent: PublicationIntent, pullId: number, operationId: string, signal: AbortSignal): Promise<PublicationObservation>;
@@ -15,9 +15,10 @@ export interface DraftPullProvider {
 export class TrustedPublisher {
   private readonly active = new Map<string, { digest: string; result: Promise<PublicationObservation> }>();
   constructor(private readonly ledger: PublisherLedger, private readonly objects: CandidateObjectSource, private readonly git: PublicationGitTransport,
-    private readonly pulls: DraftPullProvider, private readonly options: { enabled?: boolean } = {}) {}
+    private readonly pulls: DraftPullProvider, private readonly options: { enabled?: boolean; /** Required before a live GitHub App provider may publish. */ live?: boolean } = {}) {}
   publish(claim: PublicationClaim): Promise<PublicationObservation> {
-    if (this.options.enabled !== true || this.pulls.qualification !== "local-fixture") return Promise.reject(new PublicationError("provider_unavailable"));
+    const qualified = this.pulls.qualification === "local-fixture" || (this.pulls.qualification === "github-app" && this.options.live === true);
+    if (this.options.enabled !== true || !qualified) return Promise.reject(new PublicationError("provider_unavailable"));
     const digest = protocolDigest(claim), existing = this.active.get(claim.operationId);
     if (existing) return existing.digest === digest ? existing.result : Promise.reject(new PublicationError("access_denied"));
     const result = this.execute(claim); this.active.set(claim.operationId, { digest, result });

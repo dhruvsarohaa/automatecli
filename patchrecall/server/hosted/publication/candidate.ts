@@ -14,7 +14,7 @@ export async function boundedPublicationCall<T>(operation: () => Promise<T>, sig
   const interrupted = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new PublicationError("provider_unavailable")), maximumMilliseconds); abort = () => reject(new PublicationError("provider_unavailable")); signal?.addEventListener("abort", abort, { once: true }); });
   try { return await Promise.race([Promise.resolve().then(operation), interrupted]); } finally { if (timer) clearTimeout(timer); if (abort) signal?.removeEventListener("abort", abort); }
 }
-type GitInput = { input?: Uint8Array; indexFile?: string; quarantine?: { objects: string; baseObjects: string } };
+type GitInput = { input?: Uint8Array; indexFile?: string; quarantine?: { objects: string; baseObjects: string }; /** Passed through GIT_CONFIG_* so values such as credentials never appear in process arguments. */ config?: Readonly<Record<string, string>>; /** Enables exactly one network protocol for this call; every other transport stays blocked. */ allowProtocol?: "https" | "http" };
 export async function runTrustedGit(args: readonly string[], gitDir: string | undefined, options: TrustedGitOptions, signal?: AbortSignal, io?: GitInput): Promise<{ code: number; stdout: string; stderr: string }> {
   const control = path.resolve(options.controlDirectory), hooks = path.join(control, "empty-hooks");
   await mkdir(hooks, { recursive: true, mode: 0o700 });
@@ -24,11 +24,17 @@ export async function runTrustedGit(args: readonly string[], gitDir: string | un
   for (const name of ["PATH", "Path", "PATHEXT", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"]) if (process.env[name]) environment[name] = process.env[name]!;
   Object.assign(environment, { HOME: control, LANG: "C", LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: nullFile, GIT_CONFIG_SYSTEM: nullFile, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1" });
   if (io?.indexFile) environment.GIT_INDEX_FILE = io.indexFile;
+  if (io?.config) {
+    const entries = Object.entries(io.config);
+    if (entries.length > 16 || entries.some(([key, value]) => !/^[a-z][a-z0-9.-]{0,127}$/i.test(key) || /[\r\n\0]/.test(value) || value.length > 8192)) throw new PublicationError("invalid_input");
+    environment.GIT_CONFIG_COUNT = String(entries.length);
+    entries.forEach(([key, value], index) => { environment[`GIT_CONFIG_KEY_${index}`] = key; environment[`GIT_CONFIG_VALUE_${index}`] = value; });
+  }
   if (io?.quarantine) {
     environment.GIT_OBJECT_DIRECTORY = io.quarantine.objects;
     environment.GIT_ALTERNATE_OBJECT_DIRECTORIES = JSON.stringify(io.quarantine.baseObjects.replaceAll("\\", "/"));
   }
-  const settings = ["credential.helper=", `core.hooksPath=${hooks}`, "core.fsmonitor=false", "core.useReplaceRefs=false", `core.attributesFile=${nullFile}`, `fsck.skipList=${nullFile}`, "protocol.allow=never", "protocol.file.allow=always", "protocol.ext.allow=never", "protocol.http.allow=never", "protocol.https.allow=never", "protocol.ssh.allow=never", "uploadpack.packObjectsHook=", "receive.denyNonFastForwards=true", "receive.fsckObjects=true", "transfer.fsckObjects=true", "fetch.fsckObjects=true"];
+  const settings = ["credential.helper=", `core.hooksPath=${hooks}`, "core.fsmonitor=false", "core.useReplaceRefs=false", `core.attributesFile=${nullFile}`, `fsck.skipList=${nullFile}`, "protocol.allow=never", "protocol.file.allow=always", "protocol.ext.allow=never", `protocol.http.allow=${io?.allowProtocol === "http" ? "always" : "never"}`, `protocol.https.allow=${io?.allowProtocol === "https" ? "always" : "never"}`, "protocol.ssh.allow=never", "uploadpack.packObjectsHook=", "receive.denyNonFastForwards=true", "receive.fsckObjects=true", "transfer.fsckObjects=true", "fetch.fsckObjects=true"];
   const arguments_ = settings.flatMap(setting => ["-c", setting]); if (gitDir) arguments_.push(`--git-dir=${gitDir}`); arguments_.push(...args);
   const limit = options.maximumOutputBytes ?? 262144, timeout = options.timeoutMilliseconds ?? 10000;
   if (!Number.isInteger(limit) || limit < 1024 || limit > 1048576 || !Number.isInteger(timeout) || timeout < 100 || timeout > 30000) throw new PublicationError("invalid_input");
