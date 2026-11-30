@@ -47,6 +47,8 @@ export interface HostedTransaction extends HostedSchedulingTransaction {
 export interface HostedPersistence {
   assertApplicationRole(): Promise<void>;
   listWorkspaces(principal: AuthPrincipal, after?: string): Promise<WorkspaceDirectory>;
+  /** Revokes only the caller's current session. Later requests with any token for it are refused. */
+  revokeCurrentSession(principal: AuthPrincipal): Promise<void>;
   transaction<T>(principal: AuthPrincipal, workspaceId: string, operation: (transaction: HostedTransaction) => Promise<T>): Promise<T>;
 }
 export type HostedPersistenceErrorCode = "access_denied" | "not_found" | "revision_conflict" | "invalid_input" | "persistence_unavailable" | "execution_configuration_required" | "queue_limit_exceeded" | "execution_mode_unavailable";

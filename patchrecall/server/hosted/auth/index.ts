@@ -133,3 +133,17 @@ export class HttpIntrospectionProvider implements IdentityProvider {
     }
   }
 }
+
+export { Auth0AccessTokenProvider, type Auth0Configuration } from "./auth0";
+
+/** Accepts a provider-verified principal only once the hosted database has an active session for an enrolled account. */
+export function verifiedSessionIdentity(provider: IdentityProvider, sessions: { register(principal: AuthPrincipal): Promise<boolean> }): IdentityProvider {
+  return { async verify(token) {
+    const principal = await provider.verify(token);
+    let registered: boolean;
+    try { registered = await sessions.register(principal); }
+    catch { throw new AuthenticationError("identity_unavailable"); }
+    if (!registered) throw new AuthenticationError();
+    return principal;
+  } };
+}

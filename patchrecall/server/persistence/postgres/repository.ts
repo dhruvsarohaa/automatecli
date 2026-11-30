@@ -64,7 +64,7 @@ export class PostgresPersistence implements HostedPersistence {
     try {
       const result = await client.query(`SELECT r.rolsuper, r.rolbypassrls, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
         pg_has_role(current_user, 'automatecli_app', 'MEMBER') AS member,
-        EXISTS(SELECT 1 FROM pg_roles service WHERE service.rolname IN ('automatecli_worker','automatecli_control','automatecli_secrets','automatecli_artifacts','automatecli_publisher','automatecli_meter','automatecli_runner') AND pg_has_role(current_user,service.oid,'MEMBER')) AS dispatcher_membership,
+        EXISTS(SELECT 1 FROM pg_roles service WHERE service.rolname IN ('automatecli_worker','automatecli_control','automatecli_secrets','automatecli_artifacts','automatecli_publisher','automatecli_meter','automatecli_runner','automatecli_identity') AND pg_has_role(current_user,service.oid,'MEMBER')) AS dispatcher_membership,
         EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE ns.nspname='automatecli' AND c.relname IN ('secret_versions','artifact_transfers','artifact_confirmations','publication_installations','publication_repository_grants','publication_previews','publication_approvals','publication_operations','publication_webhook_deliveries','publication_repository_revocations','publication_audit_events','publication_settings')
           AND (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER') OR has_any_column_privilege(current_user,c.oid,'INSERT') OR has_any_column_privilege(current_user,c.oid,'UPDATE') OR (c.relname IN ('secret_versions','publication_repository_revocations') AND has_any_column_privilege(current_user,c.oid,'SELECT')))) AS sensitive_authority_access,
         EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
@@ -136,6 +136,9 @@ export class PostgresPersistence implements HostedPersistence {
         AND NOT has_function_privilege(current_user,to_regprocedure('automatecli.finish_workspace_purge(uuid,text[])'),'EXECUTE')
       ) AS ready`);
       if (!lifecycle.rows[0]?.ready) throw new HostedPersistenceError("persistence_unavailable", "Workspace deletion permissions are incomplete.");
+      const sessions = await client.query(`SELECT has_function_privilege(current_user,to_regprocedure('automatecli.revoke_current_session()'),'EXECUTE')
+        AND NOT has_function_privilege(current_user,to_regprocedure('automatecli.register_verified_session(text,text,text,timestamptz)'),'EXECUTE') AS ready`);
+      if (!sessions.rows[0]?.ready) throw new HostedPersistenceError("persistence_unavailable", "The verified-session migration or its permissions are incomplete.");
     } catch (error) { throw translate(error); } finally { client.release(); }
   }
   async workspaceDeletion(principalValue: AuthPrincipal, selectedWorkspace: string, confirmationName?: string): Promise<WorkspaceDeletion> {
@@ -197,6 +200,22 @@ export class PostgresPersistence implements HostedPersistence {
       const workspaces = rows.slice(0, 100).flatMap(({ id, name, role }) => id === null ? [] : [{ id, name, role }]);
       await client.query("COMMIT");
       return { workspaces, nextCursor: rows.length > 100 ? workspaces[99].id : null };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw translate(error);
+    } finally { client.release(); }
+  }
+  async revokeCurrentSession(principalValue: AuthPrincipal): Promise<void> {
+    const principal = parse(principalSchema, principalValue);
+    let client: PoolClient;
+    try { client = await this.pool.connect(); } catch (error) { throw translate(error); }
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL statement_timeout = '10s'");
+      await setPrincipal(client, principal);
+      const { rows } = await client.query<{ revoked: boolean }>("SELECT automatecli.revoke_current_session() AS revoked");
+      if (!rows[0]?.revoked) throw new HostedPersistenceError("access_denied", "This session is not active.");
+      await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       throw translate(error);

@@ -12,7 +12,7 @@ export type TestPostgres = {
   connectionString: string;
   databaseDir: string;
   version: string;
-  createRolePool(roleName: string, grantRole?: "automatecli_app" | "automatecli_worker" | "automatecli_secrets" | "automatecli_artifacts" | "automatecli_publisher" | "automatecli_meter" | "automatecli_runner"): Promise<Pool>;
+  createRolePool(roleName: string, grantRole?: "automatecli_app" | "automatecli_worker" | "automatecli_secrets" | "automatecli_artifacts" | "automatecli_publisher" | "automatecli_meter" | "automatecli_runner" | "automatecli_identity"): Promise<Pool>;
   stop(): Promise<void>;
   close(): Promise<void>;
 };
@@ -132,7 +132,7 @@ export async function startTestPostgres(backup?: Pick<TestPostgres, "databaseDir
       version,
       async createRolePool(roleName, grantRole = "automatecli_app") {
         if (!/^[a-z][a-z0-9_]{0,40}$/.test(roleName)) throw new Error("Invalid integration-test role name.");
-        if (!["automatecli_app", "automatecli_worker", "automatecli_secrets", "automatecli_artifacts", "automatecli_publisher", "automatecli_meter", "automatecli_runner"].includes(grantRole)) throw new Error("Invalid integration-test role group.");
+        if (!["automatecli_app", "automatecli_worker", "automatecli_secrets", "automatecli_artifacts", "automatecli_publisher", "automatecli_meter", "automatecli_runner", "automatecli_identity"].includes(grantRole)) throw new Error("Invalid integration-test role group.");
         const rolePassword = randomBytes(24).toString("hex");
         await adminPool.query(`CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${rolePassword}'`);
         await adminPool.query(`GRANT ${grantRole} TO "${roleName}"`);

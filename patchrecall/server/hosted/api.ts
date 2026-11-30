@@ -171,6 +171,11 @@ export class HostedApi {
         reply(200, await this.persistence.listWorkspaces(principal, after));
         return;
       }
+      if (req.method === "POST" && url.pathname === "/hosted/v1/session/revoke") {
+        await this.persistence.revokeCurrentSession(principal);
+        reply(200, { revoked: true });
+        return;
+      }
       const match = /^\/hosted\/v1\/workspaces\/([^/]+)\/(.+)$/.exec(url.pathname);
       if (!match) throw new RequestError(404, "route_not_found");
       const workspaceId = id.parse(match[1]);

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 
-export const HOSTED_SCHEMA_VERSION = 19;
+export const HOSTED_SCHEMA_VERSION = 20;
 export const HOSTED_MIGRATIONS = Object.freeze([
   { version: 1, file: "001_identity_tenancy.sql" },
   { version: 2, file: "002_durable_dispatch.sql" },
@@ -23,6 +23,7 @@ export const HOSTED_MIGRATIONS = Object.freeze([
   { version: 17, file: "017_runner_presence_after_deletion.sql" },
   { version: 18, file: "018_budget_monitoring.sql" },
   { version: 19, file: "019_publication_monitoring.sql" },
+  { version: 20, file: "020_verified_sessions.sql" },
 ]);
 function pinnedMigrations() {
   return Promise.all(HOSTED_MIGRATIONS.map(async migration => {

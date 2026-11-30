@@ -14,3 +14,14 @@ test("enabling runner artifacts requires dispatch, a dedicated login and an abso
   await assert.rejects(startHostedServer({ ...origin, HOSTED_RUNNER_DATABASE_URL: "postgres://runner", HOSTED_RUNNER_DISPATCH_DATABASE_URL: "postgres://worker",
     HOSTED_RUNNER_ARTIFACT_DATABASE_URL: "postgres://fixture", HOSTED_RUNNER_ARTIFACT_DIRECTORY: "relative/fixtures" }), /absolute private directory/);
 });
+
+test("Auth0 identity mode requires its tenant, session claim and dedicated identity login", async () => {
+  const origin = { NODE_ENV: "test", HOSTED_PUBLIC_ORIGIN: "https://api.example.test" } as const;
+  const auth0 = { ...origin, HOSTED_IDENTITY_MODE: "auth0", HOSTED_AUTH0_DOMAIN: "automatecli-test.us.auth0.com",
+    HOSTED_IDENTITY_AUDIENCE: "https://automatecli.dhruvsaroha.space/api", HOSTED_AUTH0_SESSION_CLAIM: "https://automatecli.dhruvsaroha.space/sid" } as const;
+  await assert.rejects(startHostedServer({ ...origin, HOSTED_IDENTITY_MODE: "cookies" }), /must be introspection or auth0/);
+  await assert.rejects(startHostedServer(auth0), /Missing hosted configuration: HOSTED_IDENTITY_DATABASE_URL/);
+  await assert.rejects(startHostedServer({ ...auth0, HOSTED_AUTH0_DOMAIN: "https://automatecli-test.us.auth0.com/" }), /bare Auth0 tenant host/);
+  await assert.rejects(startHostedServer({ ...auth0, HOSTED_AUTH0_SESSION_CLAIM: "sid" }), /namespaced HTTPS URL|Invalid URL/);
+  await assert.rejects(startHostedServer({ ...auth0, HOSTED_IDENTITY_MAX_TOKEN_SECONDS: "86400" }), /between 60 and 3600/);
+});

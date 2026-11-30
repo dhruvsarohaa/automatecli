@@ -7,3 +7,14 @@ Every request uses exactly one Bearer Authorization header and a fresh server-to
 The configured issuer must support confidential-client introspection and make revoked sessions/tokens inactive. `sid` is an explicit adapter requirement, not a mandatory RFC 7662 field. Providers without it need another current-session adapter. Supabase `/auth/v1/user` or signature/expiry-only JWT checks do not by themselves establish current-session logout revocation and are not substituted here. Live identity-provider qualification and customer sign-in/enrollment remain deferred; the tests use local HTTP fixtures with a test-only loopback override. The hosted entry point requires HTTPS and never enables that override.
 
 No passwords, account signup, sessions or provider accounts are created by this module. Trusted administration must enroll accounts and provider-session mappings; callers cannot use authentication to create their own memberships. A revoked database session or membership blocks access even when the identity provider still reports the token active.
+
+## Auth0 mode
+
+Set `HOSTED_IDENTITY_MODE=auth0` to accept Auth0-issued access tokens instead of introspection. Auth0 Free offers neither RFC 7662 introspection nor OIDC back-channel logout, so this mode changes how current-session state is established:
+
+- `Auth0AccessTokenProvider` verifies RS256 signatures against the tenant's published keys, and checks the exact issuer (`https://<tenant>/`), the API audience, expiry, issue time and a lifetime no longer than `HOSTED_IDENTITY_MAX_TOKEN_SECONDS` (default 600). It refuses `none`, HMAC, embedded or remote key headers and critical headers. Keys are cached for 10 minutes; an unknown key ID triggers at most one refresh a minute, and cached keys remain usable for up to an hour during a key-endpoint outage.
+- A post-login Action must copy the Auth0 session ID into the namespaced claim named by `HOSTED_AUTH0_SESSION_CLAIM`. Tokens without it are refused.
+- On each request the API's dedicated identity login (`HOSTED_IDENTITY_DATABASE_URL`, group `automatecli_identity`) calls `register_verified_session`. It records the session for an **already enrolled, enabled** account and never creates accounts or memberships. A revoked session cannot be registered again.
+- `POST /hosted/v1/session/revoke` signs out the caller's current session immediately. Disabling the account in the database also takes effect immediately.
+
+Residual risk: logging out at Auth0 directly, or blocking the user there, is not observed by the API. A token already issued keeps working until it expires, at most `HOSTED_IDENTITY_MAX_TOKEN_SECONDS`. Set the Auth0 API's token lifetime to the same value or lower. [Setup guide](../../../../docs/setup/auth0.md)

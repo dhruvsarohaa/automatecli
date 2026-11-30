@@ -2,10 +2,10 @@ import { createServer } from "node:http";
 import { Pool } from "pg";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PostgresPersistence } from "../persistence/postgres";
+import { PostgresPersistence, PostgresSessionRegistry } from "../persistence/postgres";
 import { DeletionJournal } from "../persistence/postgres/deletion-journal";
 import { HostedApi } from "./api";
-import { AuthenticationError, HttpIntrospectionProvider, type IdentityProvider } from "./auth";
+import { Auth0AccessTokenProvider, AuthenticationError, HttpIntrospectionProvider, verifiedSessionIdentity, type IdentityProvider } from "./auth";
 import { hostedEvent } from "./operations";
 import { RunnerApi } from "./runner-api";
 import { PostgresDispatcher } from "../dispatch";
@@ -34,18 +34,37 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
   if ((artifactDatabase || artifactDirectory) && (!artifactDatabase?.trim() || !artifactDirectory || !isAbsolute(artifactDirectory) || !environment.HOSTED_RUNNER_DISPATCH_DATABASE_URL)) {
     throw Error("Runner artifacts require dispatch, a dedicated artifact login and an absolute private directory.");
   }
-  const introspection = new HttpIntrospectionProvider({
-    endpoint: required(environment, "HOSTED_INTROSPECTION_ENDPOINT"),
-    issuer: required(environment, "HOSTED_IDENTITY_ISSUER"),
-    audience: required(environment, "HOSTED_IDENTITY_AUDIENCE"),
-    clientId: required(environment, "HOSTED_IDENTITY_CLIENT_ID"),
-    clientSecret: required(environment, "HOSTED_IDENTITY_CLIENT_SECRET"),
-    timeoutMs: 5_000,
-  });
+  const identityMode = environment.HOSTED_IDENTITY_MODE || "introspection";
+  if (!["introspection", "auth0"].includes(identityMode)) throw Error("HOSTED_IDENTITY_MODE must be introspection or auth0.");
+  let sessionRegistry: PostgresSessionRegistry | undefined;
+  let verifier: IdentityProvider;
+  if (identityMode === "auth0") {
+    const auth0 = new Auth0AccessTokenProvider({
+      domain: required(environment, "HOSTED_AUTH0_DOMAIN"),
+      audience: required(environment, "HOSTED_IDENTITY_AUDIENCE"),
+      sessionClaim: required(environment, "HOSTED_AUTH0_SESSION_CLAIM"),
+      maxTokenSeconds: Number(environment.HOSTED_IDENTITY_MAX_TOKEN_SECONDS || "600"),
+      timeoutMs: 5_000,
+    });
+    const identityPool = new Pool({ connectionString: required(environment, "HOSTED_IDENTITY_DATABASE_URL"), max: 4,
+      connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000, statement_timeout: 5_000 });
+    identityPool.on("error", () => hostedEvent("database_unavailable"));
+    sessionRegistry = new PostgresSessionRegistry(identityPool);
+    verifier = verifiedSessionIdentity(auth0, sessionRegistry);
+  } else {
+    verifier = new HttpIntrospectionProvider({
+      endpoint: required(environment, "HOSTED_INTROSPECTION_ENDPOINT"),
+      issuer: required(environment, "HOSTED_IDENTITY_ISSUER"),
+      audience: required(environment, "HOSTED_IDENTITY_AUDIENCE"),
+      clientId: required(environment, "HOSTED_IDENTITY_CLIENT_ID"),
+      clientSecret: required(environment, "HOSTED_IDENTITY_CLIENT_SECRET"),
+      timeoutMs: 5_000,
+    });
+  }
   const identity: IdentityProvider = { async verify(token) {
     const startedAt = performance.now();
     let status: 200 | 401 | 503 = 200;
-    try { return await introspection.verify(token); }
+    try { return await verifier.verify(token); }
     catch (error) {
       status = error instanceof AuthenticationError ? error.status : 503;
       throw error;
@@ -63,12 +82,13 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
   dispatchPool?.on("error", () => hostedEvent("database_unavailable"));
   const artifactPool = artifactDatabase ? new Pool({ connectionString: artifactDatabase, max: 4, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000 }) : undefined;
   artifactPool?.on("error", () => hostedEvent("database_unavailable"));
-  const closePools = () => Promise.all([pool.end(), runnerPool?.end(), dispatchPool?.end(), artifactPool?.end()]);
+  const closePools = () => Promise.all([pool.end(), runnerPool?.end(), dispatchPool?.end(), artifactPool?.end(), sessionRegistry?.close()]);
   try {
     const journalPath = environment.HOSTED_DELETION_JOURNAL_DIRECTORY;
     const journal = journalPath === undefined ? undefined : new DeletionJournal(journalPath);
     const persistence = new PostgresPersistence(pool, journal ? receipt => journal.record(receipt) : undefined);
     await persistence.assertApplicationRole();
+    await sessionRegistry?.assertIdentityRole();
     if (journal) await persistence.assertDeletionJournalCurrent(await journal.entries());
     const artifacts = artifactPool && artifactDirectory ? new ArtifactCoordinator(artifactPool, new LocalPrivateArtifactProvider(artifactDirectory)) : undefined;
     const dispatcher = dispatchPool ? new PostgresDispatcher(dispatchPool, artifacts ? { resolveArtifacts: claim => artifacts.resolveCompleted(claim) } : undefined) : undefined;
