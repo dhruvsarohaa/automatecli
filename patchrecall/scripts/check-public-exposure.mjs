@@ -21,12 +21,14 @@ export async function checkExposure(origin, { allowLoopbackHttp = false, fetchIm
   check("API refuses requests without a token", anonymous.status === 401, `status ${anonymous.status}`);
   check("API responses are not cacheable", /no-store/.test(anonymous.headers.get("cache-control") ?? ""), anonymous.headers.get("cache-control") ?? "missing");
   check("API sets nosniff", anonymous.headers.get("x-content-type-options") === "nosniff", anonymous.headers.get("x-content-type-options") ?? "missing");
-  check("No framework banner", !anonymous.headers.get("x-powered-by"), anonymous.headers.get("x-powered-by") ?? "none");
+  // A request that got no response proves nothing about headers.
+  check("No framework banner", anonymous.status !== 0 && !anonymous.headers.get("x-powered-by"), anonymous.status === 0 ? "no response" : anonymous.headers.get("x-powered-by") ?? "none");
   const forged = await get("/hosted/v1/workspaces", { headers: { authorization: "Bearer exposure-check-invalid-token" } });
   check("API refuses an invalid token", forged.status === 401, `status ${forged.status}`);
   const crossSite = await get("/hosted/v1/workspaces", { headers: { origin: "https://attacker.example" } });
-  check("Cross-site requests are not granted CORS access", !crossSite.headers.get("access-control-allow-origin"), crossSite.headers.get("access-control-allow-origin") ?? "none");
-  const runner = await get("/runner/v1/heartbeat", { method: "POST" });
+  check("Cross-site requests are not granted CORS access", crossSite.status !== 0 && !crossSite.headers.get("access-control-allow-origin"), crossSite.status === 0 ? "no response" : crossSite.headers.get("access-control-allow-origin") ?? "none");
+  // A real device route (the device need not exist): an unmatched path is a 404 whatever the runner's authentication does.
+  const runner = await get("/runner/v1/devices/00000000-0000-4000-8000-000000000000/heartbeat", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   check("Runner endpoints require device credentials", [400, 401, 403, 404, 405].includes(runner.status), `status ${runner.status}`);
   if (!loopback) {
     const plain = await new Promise(resolve => {

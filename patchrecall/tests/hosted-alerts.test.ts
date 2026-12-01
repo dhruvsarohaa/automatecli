@@ -2,6 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { WebhookAlertSink, alertSinkFromEnvironment } from "../server/hosted/alerts";
 import { configureAlerts, hostedEvent } from "../server/hosted/operations";
 
@@ -55,6 +61,21 @@ test("repeats are suppressed for ten minutes and counted on the next alert; the 
   assert.equal(r.received.reduce((total, item) => total + JSON.parse(item.body).droppedByLimit, 0), 12, "every dropped alert is counted on a later delivery");
 });
 
+test("a changed condition within the repeat window is delivered; changed timings and volumes are not", async t => {
+  const r = await receiver(t);
+  const sink = new WebhookAlertSink({ url: r.url, format: "json" }, quiet);
+  sink.notify(entry("budget_attention", "warn", { globalOverCap: false, tenantsOverCap: "1", unresolvedNeedsReconciliation: "0", operationOverruns: "0" }));
+  sink.notify(entry("budget_attention", "warn", { globalOverCap: true, tenantsOverCap: "1", unresolvedNeedsReconciliation: "0", operationOverruns: "0" }));
+  sink.notify(entry("api_response", "error", { status: 500, durationMs: 4 }));
+  sink.notify(entry("api_response", "error", { status: 500, durationMs: 9 }));
+  sink.notify(entry("api_response", "error", { status: 503, durationMs: 2 }));
+  sink.notify(entry("jobs_need_attention", "warn", { count: 1 }));
+  sink.notify(entry("jobs_need_attention", "warn", { count: 2 }));
+  await sink.flush();
+  assert.deepEqual(r.received.map(item => { const body = JSON.parse(item.body); return [body.event, body.measurement.globalOverCap ?? body.measurement.status ?? body.measurement.count]; }),
+    [["budget_attention", "false"], ["budget_attention", "true"], ["api_response", "500"], ["api_response", "503"], ["jobs_need_attention", "1"]]);
+});
+
 test("delivery retries server errors, gives up on client errors and never reports the URL", async t => {
   const r = await receiver(t, [503, 502, 204]), reports: string[] = [];
   const sink = new WebhookAlertSink({ url: r.url, format: "json" }, { ...quiet, report: line => reports.push(line) });
@@ -69,6 +90,33 @@ test("delivery retries server errors, gives up on client errors and never report
   const unreachable = new WebhookAlertSink({ url: "http://127.0.0.1:9/api/webhooks/secret-token-canary", format: "json" }, { ...quiet, report: line => reports.push(line) });
   unreachable.notify(entry("maintenance_failure", "error")); await unreachable.flush();
   assert.doesNotMatch(reports.join("\n"), /secret-token-canary|127\.0\.0\.1/);
+});
+
+test("an alert raised while the queue finishes draining is still delivered and flushed", async t => {
+  const r = await receiver(t);
+  const sink = new WebhookAlertSink({ url: r.url, format: "json" }, quiet);
+  const internal = sink as unknown as { drain(): Promise<void> }, drain = internal.drain.bind(sink);
+  let injected = false;
+  // Runs after the drain loop has seen an empty queue but before the sink records that it stopped.
+  internal.drain = () => { const run = drain(); if (!injected) { injected = true; void run.then(() => sink.notify(entry("backup_failure", "error"))); } return run; };
+  sink.notify(entry("queue_delay"));
+  await sink.flush();
+  assert.deepEqual(r.received.map(item => JSON.parse(item.body).event), ["queue_delay", "backup_failure"]);
+});
+
+test("flush keeps a one-shot process alive through retry delays", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "alerts-flush-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const script = join(directory, "flush.mts");
+  writeFileSync(script, `import { WebhookAlertSink } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "server/hosted/alerts.ts")).href)};
+let calls = 0;
+const sink = new WebhookAlertSink({ url: "https://alerts.example/hook", format: "json" }, { fetch: async () => new Response(null, { status: ++calls === 1 ? 503 : 204 }), report: line => console.log(line) });
+sink.notify({ timestamp: "2026-11-30T12:00:00.000Z", level: "error", event: "maintenance_failure" });
+await sink.flush();
+console.log("delivered after " + calls);
+`);
+  const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", script], { cwd: process.cwd(), timeout: 30_000, windowsHide: true });
+  assert.equal(stdout.trim(), "delivered after 2");
 });
 
 test("hosted events reach the configured sink only for warnings and errors", async t => {

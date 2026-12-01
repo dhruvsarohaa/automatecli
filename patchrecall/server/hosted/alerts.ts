@@ -12,6 +12,15 @@ type Dependencies = {
 
 const REPEAT_WINDOW_MS = 10 * 60_000, HOURLY_LIMIT = 30, QUEUE_LIMIT = 50, RETRY_DELAYS_MS = [0, 2_000, 10_000];
 
+// Timings and volumes vary between otherwise identical alerts; every other counter names the condition.
+const VOLATILE_FIELDS = new Set(["timestamp", "level", "event", "durationMs", "providerMs", "count", "queued", "oldestQueuedMs", "oldestWaitingMs", "oldestUnresolvedMs"]);
+/** Repeats are suppressed per condition, so an escalation (or a different 5xx status) is not hidden behind its predecessor. */
+function repeatKey(entry: AlertEntry): string {
+  const condition = Object.entries(entry).filter(([key, value]) => !VOLATILE_FIELDS.has(key) && ["string", "number", "boolean"].includes(typeof value))
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return JSON.stringify([entry.event, condition]);
+}
+
 function inferFormat(url: URL): AlertFormat {
   if (["discord.com", "discordapp.com"].includes(url.hostname) && url.pathname.startsWith("/api/webhooks/")) return "discord";
   if (url.hostname === "hooks.slack.com") return "slack";
@@ -21,7 +30,7 @@ function inferFormat(url: URL): AlertFormat {
 
 /**
  * Sends warning and error events to one operator webhook. Events already carry only redacted
- * counters; this sink adds no request data, repeats an event at most once per ten minutes,
+ * counters; this sink adds no request data, repeats a condition at most once per ten minutes,
  * caps delivery at thirty alerts an hour and never logs or returns the webhook URL.
  */
 export class WebhookAlertSink {
@@ -58,24 +67,35 @@ export class WebhookAlertSink {
 
   notify(entry: AlertEntry): void {
     if (entry.level === "info") return;
-    const now = this.now(), last = this.lastSent.get(entry.event);
-    if (last !== undefined && now - last < REPEAT_WINDOW_MS) { this.suppressed.set(entry.event, (this.suppressed.get(entry.event) ?? 0) + 1); return; }
+    const now = this.now(), key = repeatKey(entry), last = this.lastSent.get(key);
+    if (last !== undefined && now - last < REPEAT_WINDOW_MS) { this.suppressed.set(key, (this.suppressed.get(key) ?? 0) + 1); return; }
     while (this.sentAt.length && now - this.sentAt[0] > 3_600_000) this.sentAt.shift();
     if (this.sentAt.length >= HOURLY_LIMIT) { this.dropped++; return; }
-    this.lastSent.set(entry.event, now);
+    if (this.lastSent.size >= 512) for (const [stale, at] of this.lastSent) if (now - at >= REPEAT_WINDOW_MS) { this.lastSent.delete(stale); this.suppressed.delete(stale); }
+    this.lastSent.set(key, now);
     this.sentAt.push(now);
     if (this.queue.length >= QUEUE_LIMIT) { this.queue.shift(); this.dropped++; }
     this.queue.push(entry);
-    this.draining ??= this.drain().finally(() => { this.draining = undefined; });
+    this.startDrain();
+  }
+
+  private startDrain() {
+    // An alert queued after the loop saw an empty queue, but before it settled, starts the next drain.
+    this.draining ??= this.drain().catch(() => {}).finally(() => { this.draining = undefined; if (this.queue.length) this.startDrain(); });
   }
 
   /** Resolves once every queued alert has been delivered or given up on. */
-  async flush(): Promise<void> { while (this.draining) await this.draining; }
+  async flush(): Promise<void> {
+    if (!this.draining) return;
+    // Retry delays use unreferenced timers; a caller waiting for delivery keeps the process alive until it ends.
+    const keepAlive = setInterval(() => {}, 1_000);
+    try { while (this.draining) await this.draining; } finally { clearInterval(keepAlive); }
+  }
 
   private async drain() {
     for (let entry = this.queue.shift(); entry; entry = this.queue.shift()) {
-      const repeats = this.suppressed.get(entry.event) ?? 0;
-      this.suppressed.delete(entry.event);
+      const key = repeatKey(entry), repeats = this.suppressed.get(key) ?? 0;
+      this.suppressed.delete(key);
       const dropped = this.dropped;
       this.dropped = 0;
       let delivered = false;
