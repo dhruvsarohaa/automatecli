@@ -25,3 +25,23 @@ test("Auth0 identity mode requires its tenant, session claim and dedicated ident
   await assert.rejects(startHostedServer({ ...auth0, HOSTED_AUTH0_SESSION_CLAIM: "sid" }), /namespaced HTTPS URL|Invalid URL/);
   await assert.rejects(startHostedServer({ ...auth0, HOSTED_IDENTITY_MAX_TOKEN_SECONDS: "86400" }), /between 60 and 3600/);
 });
+
+test("a refused Auth0 startup leaves no database pool open", async () => {
+  const { Pool } = await import("pg");
+  const opened = new Set<object>(), ended = new Set<object>();
+  const prototype = Pool.prototype as unknown as { on: (...args: unknown[]) => unknown; end: () => Promise<void> };
+  const originalEnd = prototype.end, ownEnd = Object.hasOwn(prototype, "end");
+  prototype.on = function (this: object, ...args: unknown[]) { opened.add(this); return Object.getPrototypeOf(Pool.prototype).on.apply(this, args); };
+  prototype.end = function (this: object) { ended.add(this); return originalEnd.call(this); };
+  try {
+    const auth0 = { NODE_ENV: "test", HOSTED_PUBLIC_ORIGIN: "https://api.example.test", HOSTED_IDENTITY_MODE: "auth0", HOSTED_AUTH0_DOMAIN: "automatecli-test.us.auth0.com",
+      HOSTED_IDENTITY_AUDIENCE: "https://automatecli.dhruvsaroha.space/api", HOSTED_AUTH0_SESSION_CLAIM: "https://automatecli.dhruvsaroha.space/sid",
+      HOSTED_IDENTITY_DATABASE_URL: "postgres://identity@127.0.0.1:9/fixture" } as const;
+    await assert.rejects(startHostedServer({ ...auth0, HOSTED_AUTH0_CLIENT_ID: "x" }), /console application's client ID/);
+    await assert.rejects(startHostedServer({ ...auth0, HOSTED_AUTH0_CLIENT_ID: "abcdEFGH1234" }), /Missing hosted configuration: HOSTED_DATABASE_URL/);
+    assert.deepEqual([...opened].filter(pool => !ended.has(pool)).length, 0, "every pool created before the refusal is closed");
+  } finally {
+    delete (prototype as { on?: unknown }).on;
+    if (ownEnd) prototype.end = originalEnd; else delete (prototype as { end?: unknown }).end;
+  }
+});

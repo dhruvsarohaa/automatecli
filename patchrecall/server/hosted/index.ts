@@ -53,12 +53,15 @@ export async function startHostedServer(environment: NodeJS.ProcessEnv = process
       maxTokenSeconds: Number(environment.HOSTED_IDENTITY_MAX_TOKEN_SECONDS || "600"),
       timeoutMs: 5_000,
     });
-    const identityPool = new Pool({ connectionString: required(environment, "HOSTED_IDENTITY_DATABASE_URL"), max: 4,
+    const identityDatabase = required(environment, "HOSTED_IDENTITY_DATABASE_URL");
+    consoleIdentity = { mode: "auth0", domain: environment.HOSTED_AUTH0_DOMAIN!.toLowerCase(), clientId: required(environment, "HOSTED_AUTH0_CLIENT_ID"), audience: environment.HOSTED_IDENTITY_AUDIENCE! };
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(consoleIdentity.clientId)) throw Error("HOSTED_AUTH0_CLIENT_ID must be the console application's client ID.");
+    // Every pool is created only after the last configuration check, so a refused startup leaves none open.
+    required(environment, "HOSTED_DATABASE_URL");
+    const identityPool = new Pool({ connectionString: identityDatabase, max: 4,
       connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000, statement_timeout: 5_000 });
     identityPool.on("error", () => hostedEvent("database_unavailable"));
     sessionRegistry = new PostgresSessionRegistry(identityPool);
-    consoleIdentity = { mode: "auth0", domain: environment.HOSTED_AUTH0_DOMAIN!.toLowerCase(), clientId: required(environment, "HOSTED_AUTH0_CLIENT_ID"), audience: environment.HOSTED_IDENTITY_AUDIENCE! };
-    if (!/^[A-Za-z0-9_-]{8,128}$/.test(consoleIdentity.clientId)) throw Error("HOSTED_AUTH0_CLIENT_ID must be the console application's client ID.");
     verifier = verifiedSessionIdentity(auth0, sessionRegistry);
   } else {
     verifier = new HttpIntrospectionProvider({
