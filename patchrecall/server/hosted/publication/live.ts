@@ -76,15 +76,18 @@ export class LivePublisher {
     return new TrustedPublisher(this.live.publication, objects, this.transport, this.live.pulls, { enabled: true, live: true }).publish(claim);
   }
 
-  /** One sweep: claims each approved, unleased operation and publishes it. Failures leave the operation for reconciliation. */
+  /**
+   * One sweep: claims each unfinished operation that has no live lease and publishes it. Operations that
+   * reconciliation returned to `prepared` or `branch-confirmed` resume; an expired lease (a crashed worker or a
+   * failure before publication started) is handed to the claim, which moves it to reconciliation-required.
+   */
   async sweep(signal?: AbortSignal) {
-    const { rows } = await this.pool.query<{ id: string }>("SELECT id FROM automatecli.publication_operations WHERE stage='prepared' AND lease_id IS NULL ORDER BY created_at, id LIMIT 10");
+    const { rows } = await this.pool.query<{ id: string }>("SELECT id FROM automatecli.publication_operations WHERE stage IN ('prepared','push-intent','branch-confirmed','pr-intent','pr-confirmed') AND (lease_id IS NULL OR lease_expires_at<=clock_timestamp()) ORDER BY created_at, id LIMIT 10");
     let completed = 0, failed = 0;
     for (const { id } of rows) {
       if (signal?.aborted) break;
-      const claim = await this.live.publication.claim(id, this.workerId);
-      if (!claim) continue;
-      try { await this.publish(claim, signal); completed++; } catch { failed++; }
+      // One operation that cannot be claimed must not stop the rest of the sweep.
+      try { const claim = await this.live.publication.claim(id, this.workerId); if (!claim) continue; await this.publish(claim, signal); completed++; } catch { failed++; }
     }
     return { completed, failed };
   }

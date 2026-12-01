@@ -107,7 +107,7 @@ test("draft pull requests are created, listed and updated only on the registered
   const target = { kind: "remote-pr", repositoryId: "424242", grantId: "grant", baseRef: "main", baseSha: w.baseSha, headOwner: "owner", headRef: "automatecli/fixes", expectedHeadSha: null };
   const intent = { grant: { installationId: "77", repositoryId: "424242", owner: "owner", name: "repository" }, approval: { target, title: "Fix value", body: "Checked by AutomateCLI." } } as unknown as PublicationIntent;
   const pulls = new GitHubDraftPullProvider(w.connection);
-  assert.deepEqual(await pulls.inspect(intent, signal()), []);
+  assert.deepEqual(await pulls.inspect(intent, signal()), [{ baseSha: w.baseSha, headSha: candidate }], "with no pull request the branch refs are still observed");
   const created = await pulls.createDraft(intent, "operation", signal());
   assert.deepEqual(created, { baseSha: w.baseSha, headSha: candidate, pull: { id: 1, state: "open", draft: true, repositoryId: "424242", headOwner: "owner",
     headRef: "automatecli/fixes", baseRef: "main", headSha: candidate, title: "Fix value", body: "Checked by AutomateCLI.", url: "https://github.com/owner/repository/pull/1" } });
@@ -118,6 +118,25 @@ test("draft pull requests are created, listed and updated only on the registered
   const elsewhere = { ...intent, approval: { ...intent.approval, target: { ...target, headRef: "main" } } } as unknown as PublicationIntent;
   await assert.rejects(pulls.createDraft(elsewhere, "operation-3", signal()), refusal("access_denied"));
   assert.equal(w.fake.pulls.length, 1);
+});
+
+test("closed and merged pull requests from earlier publications on the reused branch do not block the next one", async t => {
+  const w = await world(t);
+  await writeFile(path.join(w.work, "src", "index.ts"), "export const value = 3;\n");
+  w.git(["commit", "-am", "fix: next candidate"]);
+  const candidate = w.git(["rev-parse", "HEAD"]);
+  w.git(["push", w.bare, `${candidate}:refs/heads/automatecli/fixes`]);
+  const target = { kind: "remote-pr", repositoryId: "424242", grantId: "grant", baseRef: "main", baseSha: w.baseSha, headOwner: "owner", headRef: "automatecli/fixes", expectedHeadSha: null };
+  const intent = { grant: { installationId: "77", repositoryId: "424242", owner: "owner", name: "repository" }, approval: { target, title: "Fix value", body: "Checked by AutomateCLI." } } as unknown as PublicationIntent;
+  const pulls = new GitHubDraftPullProvider(w.connection);
+  await pulls.createDraft(intent, "earlier", signal());
+  Object.assign(w.fake.pulls[0], { state: "closed", merged_at: "2026-11-29T00:00:00Z" });
+  for (let number = 2; number <= 25; number++) w.fake.pulls.push({ ...w.fake.pulls[0], number, merged_at: number % 2 ? "2026-11-29T00:00:00Z" : null });
+  assert.deepEqual(await pulls.inspect(intent, signal()), [{ baseSha: w.baseSha, headSha: candidate }]);
+  const created = await pulls.createDraft(intent, "operation", signal());
+  const observed = await pulls.inspect(intent, signal());
+  assert.equal(observed.length, 1);
+  assert.deepEqual(observed[0].pull, created.pull);
 });
 
 /** A world with one open draft pull request whose head is a candidate commit on the registered branch. */
@@ -212,7 +231,7 @@ test("App configuration refuses unsafe identifiers, branches and keys", async ()
   for (const bad of [{ ...good, appId: "my-app" }, { ...good, privateKeyPem: "not a key" },
     { ...good, privateKeyPem: pem(generateKeyPairSync("rsa", { modulusLength: 1024 }).privateKey) },
     { ...good, repositories: [] }, { ...good, repositories: [...good.repositories, ...good.repositories] },
-    ...["../main", "fix..es", "-flag", "branch.lock", "a//b", "trailing/", "refs@{0}"].map(headRef => ({ ...good, repositories: [{ ...good.repositories[0], headRef }] }))]) {
+    ...["../main", "fix..es", "-flag", "branch.lock", "a//b", "trailing/", "refs@{0}", "fixes/.hidden", "fixes.lock/a"].map(headRef => ({ ...good, repositories: [{ ...good.repositories[0], headRef }] }))]) {
     assert.throws(() => new GitHubAppConnection(bad), /GitHub App|repositor/);
   }
   assert.throws(() => new GitHubAppConnection(good, { apiBaseUrlForTests: "http://example.com/" }), /loopback/);

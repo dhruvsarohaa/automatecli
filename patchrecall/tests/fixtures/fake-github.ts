@@ -142,8 +142,8 @@ export async function startFakeGitHub(options: { appId: string; publicKey: KeyOb
       return;
     }
     if (rest === "/pulls" && req.method === "GET" && allowed(token, repo, "pull_requests", "read")) {
-      const [headOwner, headRef] = (url.searchParams.get("head") ?? ":").split(":"), base = url.searchParams.get("base");
-      send(200, pulls.filter(pull => pull.repository === repo && headOwner === repo!.owner && pull.head === headRef && (!base || pull.base === base)).map(pullJson));
+      const [headOwner, headRef] = (url.searchParams.get("head") ?? ":").split(":"), base = url.searchParams.get("base"), wanted = url.searchParams.get("state") ?? "open";
+      send(200, pulls.filter(pull => pull.repository === repo && headOwner === repo!.owner && pull.head === headRef && (!base || pull.base === base) && (wanted === "all" || pull.state === wanted)).map(pullJson));
       return;
     }
     if (rest === "/pulls" && req.method === "POST") {

@@ -22,7 +22,8 @@ type Dependencies = {
 type Permissions = Partial<Record<"metadata" | "contents" | "pull_requests", "read" | "write">>;
 
 const numericId = /^[1-9][0-9]{0,19}$/;
-const refPattern = /^(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?<![./])$/;
+// Git also refuses a path component that starts with a dot or ends in .lock (git check-ref-format).
+const refPattern = /^(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\/\.)(?!.*\.lock(?:\/|$))[A-Za-z0-9][A-Za-z0-9._/-]{0,199}(?<![./])$/;
 const MAX_JSON_BYTES = 1_048_576, MAX_POLICY_BYTES = 65_536, MAX_POLICY_FILES = 24;
 const loopback = (value: string | undefined) => {
   if (!value) return undefined;
@@ -363,12 +364,16 @@ export class GitHubDraftPullProvider implements DraftPullProvider {
 
   async inspect(intent: PublicationIntent, signal: AbortSignal): Promise<readonly PublicationObservation[]> {
     const context = await this.context(intent, signal), refs = await this.refs(context, signal);
-    const query = new URLSearchParams({ state: "all", head: `${context.goal.headOwner}:${context.goal.headRef}`, base: context.goal.baseRef, per_page: "20" });
+    // Only open pull requests: the single registered branch is reused, so closed and merged ones from earlier
+    // publications would otherwise block every later draft and eventually exceed the bounded page.
+    const query = new URLSearchParams({ state: "open", head: `${context.goal.headOwner}:${context.goal.headRef}`, base: context.goal.baseRef, per_page: "20" });
     const response = await this.connection.request("GET", `${context.repoPath}/pulls?${query}`, { token: context.token }, { signal });
     if (response.status !== 200 || response.oversized) throw new PublicationError("provider_unavailable");
     let list: unknown;
     try { list = JSON.parse(response.text); } catch { throw new PublicationError("provider_unavailable"); }
     if (!Array.isArray(list) || list.length >= 20) throw new PublicationError("provider_unavailable");
+    // With no pull request the branch refs alone are the observation, so reconciliation can confirm a push that never reached PR creation.
+    if (!list.length) return [Object.freeze({ ...refs })];
     return list.map(item => Object.freeze({ ...refs, pull: this.pull(item, intent.grant.repositoryId) }));
   }
 
