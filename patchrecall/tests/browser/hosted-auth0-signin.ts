@@ -114,12 +114,18 @@ try {
 
     subject = "auth0|not-enrolled";
     await page.getByRole("button", { name: "Sign in" }).click();
-    await page.getByText("Your session ended. Sign in again to continue.").waitFor({ timeout: 20_000 });
+    await page.getByText("Your session ended, or this account is not enrolled.", { exact: false }).waitFor({ timeout: 20_000 });
     assert.equal((await db.adminPool.query("SELECT count(*)::int AS n FROM automatecli.sessions s JOIN automatecli.accounts a ON a.id=s.account_id WHERE a.subject='auth0|not-enrolled'")).rows[0].n, 0);
     await page.screenshot({ path: path.join(output, `refused-${width}.png`), fullPage: true });
+    // The provider would sign the refused account straight back in; Sign out ends that provider session.
+    const refusedLogouts = logouts;
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("heading", { name: "Sign in to your workspace" }).waitFor({ timeout: 20_000 });
+    assert.equal(logouts, refusedLogouts + 1);
+    assert.equal(await page.getByRole("alert").count(), 0);
     assert.deepEqual(violations, [], "no content-security-policy violations or page errors");
     await page.close();
-    console.log(`${width}px: PKCE sign-in, workspace load, sign-out revocation and an unenrolled account passed.`);
+    console.log(`${width}px: PKCE sign-in, workspace load, sign-out revocation and an unenrolled account with sign-out passed.`);
   }
 } finally {
   await browser?.close();

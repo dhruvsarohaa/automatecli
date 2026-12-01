@@ -552,11 +552,37 @@ function Brand() { return <div className="hc-brand"><strong>AutomateCLI</strong>
 /** With `signIn`, the console uses provider sign-in instead of an operator-issued session token. */
 export type ConsoleSignIn = { initialToken?: string; message?: string; start(): void; end(token: string): void };
 
+/** After a refused or ended session the provider would sign the same account straight back in, so this screen also
+ * offers a provider sign-out (`onSignOut`). While a sign-out is under way it offers nothing to click. */
+export function ConsoleSignInScreen({ message, leaving, onSignIn, onSignOut }: { message: string; leaving: boolean; onSignIn: () => void; onSignOut?: () => void }) {
+  return <>
+    <header className="hc-bar"><Brand /></header>
+    <main className="hc-entry">
+      {leaving ? <><h1>Signing out</h1><p role="status">Ending your session…</p></> : <>
+        <h1>Sign in to your workspace</h1>
+        <p>Use the account your workspace owner enrolled.</p>
+        {message && <p className="hc-notice" role="alert">{message}</p>}
+        <div className="hc-entry-actions">
+          <Button onClick={onSignIn}>Sign in</Button>
+          {onSignOut && <Button variant="secondary" onClick={onSignOut}>Sign out</Button>}
+        </div>
+      </>}
+    </main>
+  </>;
+}
+
 export function HostedConsole({ signIn }: { signIn?: ConsoleSignIn } = {}) {
   const [token, setToken] = useState(signIn?.initialToken ?? "");
   const [message, setMessage] = useState(signIn?.message ?? "");
+  const [ended, setEnded] = useState("");
+  const [leaving, setLeaving] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const onExpired = useCallback(() => { setToken(""); setMessage(signIn ? "Your session ended. Sign in again to continue." : "Your workspace session ended. Connect with a current session token."); }, [signIn]);
+  const onExpired = useCallback(() => {
+    setToken("");
+    if (signIn) setEnded(token);
+    setMessage(signIn ? "Your session ended, or this account is not enrolled. Sign in again, or sign out to use a different account." : "Your workspace session ended. Connect with a current session token.");
+  }, [signIn, token]);
+  const leave = (current: string) => { setToken(""); setEnded(""); setMessage(""); setLeaving(true); signIn?.end(current); };
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -570,15 +596,8 @@ export function HostedConsole({ signIn }: { signIn?: ConsoleSignIn } = {}) {
 
   return <div className="hc" data-lenis-prevent>
     {token ? <WorkspaceSession token={token} onExpired={onExpired} disconnectLabel={signIn ? "Sign out" : "Disconnect"}
-      onDisconnect={() => { const current = token; setToken(""); setMessage(""); signIn?.end(current); }} /> : signIn ? <>
-      <header className="hc-bar"><Brand /></header>
-      <main className="hc-entry">
-        <h1>Sign in to your workspace</h1>
-        <p>Use the account your workspace owner enrolled.</p>
-        {message && <p className="hc-notice" role="alert">{message}</p>}
-        <Button onClick={() => signIn.start()}>Sign in</Button>
-      </main>
-    </> : <>
+      onDisconnect={() => { if (signIn) leave(token); else { setToken(""); setMessage(""); } }} /> : signIn ? <ConsoleSignInScreen message={message} leaving={leaving}
+      onSignIn={() => signIn.start()} onSignOut={ended ? () => leave(ended) : undefined} /> : <>
       <header className="hc-bar"><Brand /></header>
       <main className="hc-entry">
         <h1>Connect to your workspace</h1>

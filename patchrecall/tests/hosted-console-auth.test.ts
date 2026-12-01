@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createElement, type FunctionComponent } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { completeSignIn, parseIdentity, signOut, startSignIn, type BrowserEnvironment } from "../src/hosted-console/auth0";
+import { ConsoleSignInScreen, HostedConsole, type ConsoleSignIn } from "../src/components/hosted-console";
 
 const identity = { mode: "auth0", domain: "automatecli-test.us.auth0.com", clientId: "Cl1entIdForTests", audience: "https://automatecli.dhruvsaroha.space/api" } as const;
 function environment(href = "https://automatecli.dhruvsaroha.space/console/", fetchImpl?: typeof fetch) {
@@ -80,4 +83,16 @@ test("console configuration accepts only a bare tenant host and a plain client I
   for (const bad of [{ ...identity, domain: "https://evil.example/" }, { ...identity, domain: "localhost" }, { ...identity, clientId: "a" }, { ...identity, clientId: "x\"onload" }, { mode: "cookie" }, null]) {
     assert.throws(() => parseIdentity(bad), /configuration is invalid/);
   }
+});
+
+test("a refused or ended session can sign out of the provider, so the same account is not signed straight back in", () => {
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(match => match[1]);
+  const ended = renderToStaticMarkup(createElement(ConsoleSignInScreen, { message: "Your session ended.", leaving: false, onSignIn() {}, onSignOut() {} }));
+  assert.deepEqual(buttons(ended), ["Sign in", "Sign out"]);
+  assert.match(ended, /role="alert">Your session ended\.</);
+  const fresh = renderToStaticMarkup(createElement(HostedConsole as FunctionComponent<{ signIn?: ConsoleSignIn }>, { signIn: { message: "Sign-in was cancelled or refused.", start() {}, end() {} } }));
+  assert.deepEqual(buttons(fresh), ["Sign in"], "nothing to sign out of before any session existed");
+  const leaving = renderToStaticMarkup(createElement(ConsoleSignInScreen, { message: "", leaving: true, onSignIn() {}, onSignOut() {} }));
+  assert.deepEqual(buttons(leaving), [], "no sign-in can start while the revocation and provider logout are under way");
+  assert.match(leaving, /<h1>Signing out<\/h1>/);
 });
