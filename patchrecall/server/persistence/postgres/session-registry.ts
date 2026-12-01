@@ -10,10 +10,12 @@ export class PostgresSessionRegistry {
       pg_has_role(current_user,'automatecli_identity','MEMBER') AS member,
       EXISTS (SELECT 1 FROM pg_roles other WHERE other.rolname IN ('automatecli_app','automatecli_worker','automatecli_control','automatecli_secrets','automatecli_artifacts','automatecli_publisher','automatecli_meter','automatecli_runner')
         AND pg_has_role(current_user,other.oid,'MEMBER')) AS mixed,
-      EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='automatecli' AND c.relkind IN ('r','p','v','m','f') AND has_any_column_privilege(current_user,c.oid,'SELECT')) AS reads_tables,
+      EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='automatecli' AND c.relkind IN ('r','p','v','m','f')
+        AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) AS reads_tables,
+      has_schema_privilege(current_user,'automatecli','CREATE') AS schema_create,
       has_function_privilege(current_user,to_regprocedure('automatecli.register_verified_session(text,text,text,timestamptz)'),'EXECUTE') AS registers
       FROM pg_roles r WHERE r.rolname=current_user`);
-    if (!row || row.privileged || !row.member || row.mixed || row.reads_tables || !row.registers) throw new Error("The hosted identity login is missing or over-privileged.");
+    if (!row || row.privileged || !row.member || row.mixed || row.reads_tables || row.schema_create || !row.registers) throw new Error("The hosted identity login is missing or over-privileged.");
   }
 
   close(): Promise<void> { return this.pool.end(); }

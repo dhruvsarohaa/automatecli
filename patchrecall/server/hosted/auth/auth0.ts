@@ -101,13 +101,12 @@ export class Auth0AccessTokenProvider implements IdentityProvider {
   }
 
   private async key(kid: string): Promise<KeyObject> {
-    const stale = this.now() - this.fetchedAt > CACHE_MS;
-    if (!this.keys.has(kid) || stale) {
-      // Unknown key IDs refresh at most once a minute, so forged key IDs cannot flood the tenant.
-      if (stale || this.now() - this.lastAttempt >= REFRESH_FLOOR_MS) {
-        try { await (this.inflight ??= this.refresh().finally(() => { this.inflight = undefined; })); }
-        catch (error) { if (!this.keys.has(kid) || this.now() - this.fetchedAt > 6 * CACHE_MS) throw error; }
-      }
+    const age = this.now() - this.fetchedAt, usable = this.keys.size > 0 && age <= 6 * CACHE_MS;
+    // With usable cached keys, refreshes (stale cache or unknown key ID) happen at most once a minute, so neither
+    // forged key IDs nor a key-endpoint outage turn every request into a tenant fetch that waits for its timeout.
+    if ((age > CACHE_MS || !this.keys.has(kid)) && (!usable || this.now() - this.lastAttempt >= REFRESH_FLOOR_MS)) {
+      try { await (this.inflight ??= this.refresh().finally(() => { this.inflight = undefined; })); }
+      catch (error) { if (!this.keys.has(kid) || this.now() - this.fetchedAt > 6 * CACHE_MS) throw error; }
     }
     const key = this.keys.get(kid);
     if (!key) throw new AuthenticationError();

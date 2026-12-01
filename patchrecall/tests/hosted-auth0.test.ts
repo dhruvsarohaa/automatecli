@@ -118,6 +118,29 @@ test("key outages fail closed without cached keys and keep working briefly with 
   });
 });
 
+test("a key-endpoint outage with cached keys refetches at most once a minute instead of on every request", async () => {
+  await keyServer(async (url, control) => {
+    const clock = { value: now }, client = provider(url, clock);
+    await client.verify(sign());
+    control.status = 500;
+    clock.value += 11 * 60_000;
+    const later = sign({ ...claims, iat: seconds + 650, exp: seconds + 900 });
+    await client.verify(later);
+    assert.equal(control.requests, 2);
+    for (let index = 0; index < 5; index++) await client.verify(later);
+    assert.equal(control.requests, 2, "stale cached keys are served without a fetch per request");
+    clock.value += 61_000;
+    await client.verify(sign({ ...claims, iat: seconds + 711, exp: seconds + 960 }));
+    assert.equal(control.requests, 3, "the outage is retried after a minute");
+    control.status = 200;
+    clock.value += 61_000;
+    await client.verify(sign({ ...claims, iat: seconds + 772, exp: seconds + 1_020 }));
+    assert.equal(control.requests, 4);
+    await client.verify(sign({ ...claims, iat: seconds + 772, exp: seconds + 1_020 }));
+    assert.equal(control.requests, 4, "a recovered key set is cached again");
+  });
+});
+
 test("configuration refuses URLs, plain claims and unbounded lifetimes", () => {
   const base = { domain, audience, sessionClaim };
   for (const bad of [{ ...base, domain: `https://${domain}/` }, { ...base, domain: "localhost" }, { ...base, sessionClaim: "sid" },

@@ -30,6 +30,12 @@ test("verified provider sessions register only for enrolled accounts and sign-ou
     await persistence.assertApplicationRole();
     await registry.assertIdentityRole();
     await assert.rejects(new PostgresSessionRegistry(app).assertIdentityRole(), /over-privileged/);
+    const writer = await db.createRolePool("sessions_identity_writer", "automatecli_identity");
+    await db.adminPool.query("GRANT INSERT ON automatecli.sessions TO sessions_identity_writer");
+    await assert.rejects(new PostgresSessionRegistry(writer).assertIdentityRole(), /over-privileged/, "write grants are refused, not only reads");
+    const creator = await db.createRolePool("sessions_identity_creator", "automatecli_identity");
+    await db.adminPool.query("GRANT CREATE ON SCHEMA automatecli TO sessions_identity_creator");
+    await assert.rejects(new PostgresSessionRegistry(creator).assertIdentityRole(), /over-privileged/, "schema CREATE is refused");
     await assert.rejects(app.query("SELECT automatecli.register_verified_session($1,'auth0|carol','forged',$2)", [issuer, inMinutes(5)]), code("42501"));
     await assert.rejects(identity.query("SELECT * FROM automatecli.accounts"), code("42501"));
     await assert.rejects(identity.query("INSERT INTO automatecli.sessions(account_id,provider_session_id,expires_at) VALUES($1,'direct',$2)", [account, inMinutes(5)]), code("42501"));
@@ -44,7 +50,8 @@ test("verified provider sessions register only for enrolled accounts and sign-ou
     assert.equal(await registry.register({ ...carol("s-wrong-issuer"), issuer: "https://other.us.auth0.com/" }), false);
     await assert.rejects(persistence.listWorkspaces(carol("s-1")), code("access_denied"));
     await assert.rejects(registry.register(carol("s-long", 90)), code("22023"));
-    await assert.rejects(registry.register(carol("s-past", -1)), code("22023"));
+    assert.equal(await registry.register(carol("s-past", -1)), false, "a token that expired in flight is unauthenticated, not an outage");
+    assert.equal((await session("s-past")), undefined);
   });
 
   await t.test("the first verified request registers the session and later tokens extend it", async () => {
@@ -55,6 +62,7 @@ test("verified provider sessions register only for enrolled accounts and sign-ou
     assert.equal(((await session("s-1")).expires_at as Date).getTime(), before.getTime(), "an older token never shortens or lengthens past the newest");
     assert.equal(await registry.register(carol("s-1", 10)), true);
     assert.ok(((await session("s-1")).expires_at as Date).getTime() > before.getTime());
+    assert.equal(await registry.register(carol("s-skew", 61)), true, "a maximum-lifetime token issued within the allowed clock skew registers");
     await assert.rejects(persistence.listWorkspaces({ ...fixture.principals.alice, sessionId: "s-1" }), code("access_denied"), "a session ID is bound to its account");
   });
 
