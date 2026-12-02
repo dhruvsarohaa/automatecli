@@ -9,6 +9,25 @@ import type { Settings } from "./types";
 /** A lifetime-scoped loopback gateway lets external Aider calls enforce the
  * same full-message budget as native analysis, including follow-up requests.
  * The caller holds the actual endpoint lease; this gateway never takes it twice. */
+/** Absent, null, empty string or empty array: clients such as LiteLLM send these placeholders on plain text messages. */
+const empty = (value: unknown) => value == null || value === "" || (Array.isArray(value) && value.length === 0);
+/**
+ * One external chat message reduced to { role, content } text. Text split into typed parts is joined; empty placeholder fields are
+ * dropped. Real images, tool calls and tool results are still refused, and the error names the field.
+ */
+export function textMessage(message: any): { role: string; content: string } {
+  if (!message || !["system", "user", "assistant"].includes(message.role)) throw Error("External messages must be complete text without multimodal or tool context (unsupported role).");
+  for (const key of ["images", "tool_calls", "function_call", "tool_call_id"]) if (!empty(message[key])) throw Error(`External messages must be complete text without multimodal or tool context (${key}).`);
+  let content = message.content;
+  if (Array.isArray(content)) {
+    if (!content.every((part: any) => part && part.type === "text" && typeof part.text === "string")) throw Error("External messages must be complete text without multimodal or tool context (non-text content part).");
+    content = content.map((part: any) => part.text).join("");
+  }
+  if (content == null && message.role === "assistant") content = "";
+  if (typeof content !== "string") throw Error("External messages must be complete text without multimodal or tool context (content).");
+  return { role: message.role, content };
+}
+
 export async function localModelGateway(settings: Settings, endpoint: string, provider: "ollama" | "compatible", call: ModelCallContext, signal?: AbortSignal) {
   const allowed = new Set([settings.model, settings.editorModel].filter(Boolean).map(value => bareModelName(value!).replace(/:latest$/, "")));
   const base = provider === "ollama" ? ollamaBase(endpoint) : endpoint.replace(/\/$/, "");
@@ -41,11 +60,8 @@ export async function localModelGateway(settings: Settings, endpoint: string, pr
       generating = true;
       try {
       if (Array.isArray(body.messages) && (body.system != null || body.prompt != null)) throw Error("External requests must use one complete text-message format.");
-      const messages = Array.isArray(body.messages) ? body.messages.map((message: any) => {
-        if (!message || typeof message.content !== "string" || !["system", "user", "assistant"].includes(message.role)
-          || ["images", "tool_calls", "function_call", "tool_call_id", "name"].some(key => message[key] != null)) throw Error("External messages must be complete text without multimodal or tool context.");
-        return message.content;
-      }) : [body.system || "", body.prompt];
+      if (Array.isArray(body.messages)) body.messages = body.messages.map(textMessage);
+      const messages = Array.isArray(body.messages) ? body.messages.map((message: { content: string }) => message.content) : [body.system || "", body.prompt];
       if (!messages.every((message: unknown) => typeof message === "string")) throw Error("External prompt is incomplete.");
       const budget = await call.metadata(() => modelCapacity(endpoint, body.model, messages, { local: true, ollama: provider === "ollama", signal, configuration: settings.modelCapacity, maxTokens: body.max_tokens || body.options?.num_predict }));
       call.telemetry.capacity = budget;

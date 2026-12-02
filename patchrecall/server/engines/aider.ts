@@ -1,7 +1,7 @@
 import path from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { execute } from "../process";
+import { execute, redact } from "../process";
 import { scopedAiderEnvironment } from "../env";
 import { memoryContext } from "../memory";
 import { baselineContext } from "../diagnostics";
@@ -14,6 +14,7 @@ import { questionAnswer, repositoryQuestionContext } from "./question";
 import { runModelCall } from "../model-scheduler";
 import { localModelGateway } from "../local-model-gateway";
 import { effectiveCodingConnection } from "../context-policy";
+import { isLocalModel, settingTimeoutMs } from "../model-timeout";
 
 /** `aider --version` imports its whole Python stack; on Windows a warm start measured 28 s and a cold one 61 s. */
 export const AIDER_STARTUP_TIMEOUT_MS = 120_000;
@@ -183,7 +184,8 @@ export class AiderRepairEngine implements RepairEngine {
       }, {
         cwd: folder,
         signal,
-        timeoutMs: Math.min(settings.timeoutSeconds * 1000, 60_000),
+        // A local CPU model must load and answer a cold prompt first; give it the whole setting, a hosted model keeps the 60 s cap.
+        timeoutMs: isLocalModel(settings) ? settingTimeoutMs(settings) : Math.min(settingTimeoutMs(settings), 60_000),
         inheritEnv: false,
         env: await scopedAiderEnvironment(settings.model, gateway ? { ...connection!, baseUrl: gateway.baseUrl } : settings.codingConnection || settings.codingBaseUrl, options.secrets),
       }); } finally { await gateway?.close(); }
@@ -194,7 +196,7 @@ export class AiderRepairEngine implements RepairEngine {
         ready,
         detail: ready
           ? `A live request through Aider/LiteLLM succeeded for ${settings.model}.${local ? ` ${local}` : ""} Future availability and successful file edits are not guaranteed.`
-          : `Aider/LiteLLM did not return the expected coding-model response (exit ${probe.code}).${providerStatus ? ` Provider status: ${providerStatus}.` : ""} Check coding model access, credentials, and provider availability.`,
+          : `Aider/LiteLLM did not return the expected coding-model response (exit ${probe.code}).${providerStatus ? ` Provider status: ${providerStatus}.` : ""} Check coding model access, credentials, and provider availability.${probe.output.trim() ? ` Aider output (last lines): ${redact(probe.output.trim().slice(-600))}` : ""}`,
       };
     } finally {
       await rm(folder, { recursive: true, force: true });
