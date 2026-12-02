@@ -33,6 +33,12 @@ test("observed 4K context wins over advertised 32K and the operator cannot raise
 test("cold or unavailable metadata gets a labelled bounded default, never an advertised-only increase", async t => {
   const base = await endpoint(t, route => route === "/api/show" ? { model_info: { "model.context_length": 32768 } } : { models: [] });
   const budget = await modelCapacity(base, "model", ["small"], { local: true, ollama: true }); assert.equal(budget.effectiveContextTokens, 4096); assert.equal(budget.runtimeVerified, false); assert.equal(budget.metadataUnavailable, true);
+
+  // A busy Ollama that cannot answer /api/ps in time: the configured served context is used, so num_ctx does not shrink and reload the model.
+  const configured = await modelCapacity(base, "model", ["small"], { local: true, ollama: true, configuration: { contextTokens: 32768 } });
+  assert.equal(configured.effectiveContextTokens, 32768); assert.equal(configured.runtimeVerified, false);
+  const bounded = await modelCapacity(base, "model", ["small"], { local: true, ollama: true, configuration: { contextTokens: 65536 } });
+  assert.equal(bounded.effectiveContextTokens, 32768);
 });
 test("truncation, refusal, tools and missing completion metadata are never accepted", () => {
   for (const data of [{ done: true, done_reason: "length" }, { message: { content: "answer" } }, { done: false, done_reason: "stop" }]) assert.throws(() => assertCompleteModelOutput("ollama", data));

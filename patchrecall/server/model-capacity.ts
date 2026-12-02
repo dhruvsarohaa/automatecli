@@ -89,9 +89,12 @@ export async function modelCapacity(endpoint: string, model: string, messages: r
     }
     if (!runtimeContextTokens) metadataUnavailable = true;
   }
-  let effectiveContextTokens = runtimeContextTokens ?? CONSERVATIVE_CONTEXT_TOKENS;
-  if (advertisedContextTokens) effectiveContextTokens = Math.min(effectiveContextTokens, advertisedContextTokens);
   const operatorContextCap = positiveInteger(configuration.contextTokens) ? configuration.contextTokens : undefined;
+  // A busy Ollama can be slow to answer /api/ps. Falling back to 4K there would send num_ctx 4096 and make Ollama reload the model at
+  // the smaller size, so the next call reloads it again. For a local Ollama model the operator's configured context is the size it is
+  // served at; use it when the runtime cannot be observed, still bounded by the model's advertised context.
+  let effectiveContextTokens = runtimeContextTokens ?? (options.local && options.ollama && operatorContextCap ? operatorContextCap : CONSERVATIVE_CONTEXT_TOKENS);
+  if (advertisedContextTokens) effectiveContextTokens = Math.min(effectiveContextTokens, advertisedContextTokens);
   if (operatorContextCap) effectiveContextTokens = Math.min(effectiveContextTokens, operatorContextCap);
   const safetyTokens = 256;
   const defaultOutput = Math.min(4096, Math.floor(effectiveContextTokens / 4));
