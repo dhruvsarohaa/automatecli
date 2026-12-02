@@ -11,7 +11,7 @@ AutomateCLI finds and fixes bugs in a real Git repository using a coding model t
    - runs the gateway and timeout unit tests,
    - starts AutomateCLI at http://127.0.0.1:3000.
 4. Open http://127.0.0.1:3000/workspace and pick **shop-cart** in the left sidebar.
-5. Have the completed run from this morning open under **History**, as a backup.
+5. Have the completed run f1df2a61 (2 Dec, "Checks passed · review clear") open under **History**, as a backup.
 
 ## The bug (show this first, 1 minute)
 
@@ -22,7 +22,7 @@ AutomateCLI finds and fixes bugs in a real Git repository using a coding model t
 
 Run `npm test` in `demo\shop-cart`: all 3 tests fail.
 
-## Live run (Workbench → Change code, about 10–15 minutes on this CPU)
+## Live run (Workbench → Change code, about 25 minutes on this CPU)
 
 Task to paste:
 
@@ -45,7 +45,7 @@ Expected result: `i = 0` and `amount - amount * percent / 100`; 3/3 tests pass.
 
 ## If the live run is slow
 
-The CPU model takes about 4 minutes to plan and 3–4 minutes per edit. Start the run, explain the stages, then switch to the completed run in **History** to show the diff, test evidence and review, and come back to the live one.
+The CPU model takes about 4 minutes to plan, 4–5 minutes per edit phase, and 2 minutes to review (verified run f1df2a61 on 2 Dec: 11:46 → 12:10, checks passed, review clear). Start the run, explain the stages, then switch to the completed run in **History** to show the diff, test evidence and review, and come back to the live one.
 
 ## Other features to show while it runs
 
