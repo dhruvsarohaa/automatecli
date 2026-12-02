@@ -49,7 +49,13 @@ const iso = () => new Date().toISOString();
 export function evidenceText(item: unknown): unknown {
   if (!item || typeof item !== "object" || Array.isArray(item)) return item;
   const record = item as Record<string, unknown>;
-  const text = ["content", "note", "reason", "detail", "description", "text"].map(key => record[key]).find(value => typeof value === "string" && value.trim());
+  let text = ["content", "note", "reason", "detail", "description", "text"].map(key => record[key]).find(value => typeof value === "string" && value.trim());
+  // { path, excerpts: [{ startLine, text }] }: quoted source is evidence too. Excerpts without text are still not evidence.
+  if (typeof text !== "string" && Array.isArray(record.excerpts)) {
+    const quoted = record.excerpts.map(excerpt => excerpt && typeof excerpt === "object" ? (excerpt as Record<string, unknown>).text : undefined)
+      .filter((value): value is string => typeof value === "string" && Boolean(value.trim())).join("\n").replace(/\r\n/g, "\n").trim();
+    if (quoted) text = quoted.length > 900 ? quoted.slice(0, 900) + "…" : quoted;
+  }
   if (typeof text !== "string") return item;
   return typeof record.path === "string" && record.path.trim() ? `${record.path.trim()}: ${text.trim()}` : text;
 }
@@ -755,8 +761,8 @@ export class Workflow {
             : "\n\nYour previous response had invalid JSON or schema. Return the required JSON once more using the SAME attached source and hashes. Do not widen scope. Details: " + receipt.error;
           continue;
         }
-        if (misquoted && phase.number > 1) {
-          // The corrected search text still matched nothing, so nothing was written. In a later phase this usually means an earlier
+        if ((misquoted || error instanceof SyntaxError || error instanceof z.ZodError) && phase.number > 1) {
+          // The corrected reply still had a search text that matched nothing, or still had the wrong shape, so nothing was written. In a later phase this usually means an earlier
           // phase already made the change. Record it like an unchanged edit and continue: the candidate's checks still decide the result.
           const reason = `no edit could be applied after one correction (${receipt.error}); nothing was written`;
           phase.status = "no-change-needed"; receipt.status = phase.status; receipt.reason = reason; receipt.error = undefined;

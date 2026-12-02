@@ -29,4 +29,8 @@ test("a 'no change needed' evidence item written as { path, content } is read as
   // Its first reply carried no sentence at all; it stays an object, and the schema rejects it.
   const empty = { path: "package.json", baseHash: null, excerpts: [{ search: "", replace: "" }] };
   assert.equal(evidenceText(empty), empty);
+  // Its shop-cart "fix total" reply quoted the already-correct source as excerpts.
+  assert.equal(evidenceText({ path: "src/cart.js", baseHash: "d0f8", excerpts: [{ startLine: 18, text: "export function total(items) {\r\n  return 1;\r\n}\r\n" }] }), "src/cart.js: export function total(items) {\n  return 1;\n}");
+  const long = evidenceText({ path: "a.js", excerpts: [{ text: "x".repeat(2000) }] }) as string;
+  assert.ok(long.length < 1000);
 });
