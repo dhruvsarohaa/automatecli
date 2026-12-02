@@ -755,6 +755,14 @@ export class Workflow {
             : "\n\nYour previous response had invalid JSON or schema. Return the required JSON once more using the SAME attached source and hashes. Do not widen scope. Details: " + receipt.error;
           continue;
         }
+        if (misquoted && phase.number > 1) {
+          // The corrected search text still matched nothing, so nothing was written. In a later phase this usually means an earlier
+          // phase already made the change. Record it like an unchanged edit and continue: the candidate's checks still decide the result.
+          const reason = `no edit could be applied after one correction (${receipt.error}); nothing was written`;
+          phase.status = "no-change-needed"; receipt.status = phase.status; receipt.reason = reason; receipt.error = undefined;
+          await this.event(run, "edit", `Phase ${phase.number}: no change made — ${reason}. Validation remains separate.`, true);
+          return;
+        }
         throw error;
       } finally {
         receipt.finishedAt = iso(); receipt.elapsedMs = Date.now() - Date.parse(receipt.startedAt);

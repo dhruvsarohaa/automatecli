@@ -301,3 +301,26 @@ test("a misquoted search text gets one correction that says so; an all-no-op rep
     assert.match(await readFile(path.join(g.root, "src/a.ts"), "utf8"), /paper/);
   } finally { await g.dispose(); }
 });
+
+test("a search text that still misses after the correction stops phase 1, but a later phase records no change", async () => {
+  for (const number of [1, 3]) {
+    const f = await fixture();
+    try {
+      const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project]; store.data.runs = [f.run];
+      const workflow = new Workflow(store); let calls = 0;
+      workflow.edit = async () => { throw Error("Forbidden autonomous fallback"); };
+      const base = digest("export const theme = 'paper';\r\n// preserve me\r\n");
+      // qwen2.5-coder:7b's shop-cart "fix total" phase: earlier phases already fixed the code, and both replies quoted text that is not there.
+      workflow.textGenerator = async () => { calls++; return JSON.stringify({ edits: [{ path: "src/a.ts", baseHash: base, changes: [{ search: "papyrus", replace: "glass" }] }] }); };
+      const phase = { ...f.phase, number };
+      if (number === 1) await assert.rejects(workflow.executeImplementationPhase(f.run, phase, new AbortController().signal), /must match exactly once/);
+      else {
+        await workflow.executeImplementationPhase(f.run, phase, new AbortController().signal);
+        assert.equal(phase.status, "no-change-needed");
+        assert.match(phase.attempts?.at(-1)?.reason || "", /nothing was written/);
+      }
+      assert.equal(calls, 2);
+      assert.match(await readFile(path.join(f.root, "src/a.ts"), "utf8"), /paper/);
+    } finally { await f.dispose(); }
+  }
+});
