@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { fork } from "node:child_process";
@@ -12,7 +12,9 @@ async function fixture(t: any) {
   const directory = await mkdtemp(path.join(tmpdir(), "folder-recovery-")), root = path.join(directory, "source"); await mkdir(root);
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(path.join(root, "a.txt"), "original");
-  return { directory, root, binding: { runId: "run", projectId: "project", snapshotId: "snapshot", baseSha: "a".repeat(40), candidateSha: "b".repeat(40), manifestDigest: sha("manifest"), root, rootIdentity: root }, changes: [{ path: "a.txt", action: "write" as const, original: { sha256: sha("original"), mode: 0o666 }, bytes: Buffer.from("candidate"), mode: 0o666 }] };
+  // The created mode depends on the umask (0o644 on most Linux runners); Windows reports 0o666. Use what the file really has.
+  const mode = (await stat(path.join(root, "a.txt"))).mode & 0o777;
+  return { directory, root, binding: { runId: "run", projectId: "project", snapshotId: "snapshot", baseSha: "a".repeat(40), candidateSha: "b".repeat(40), manifestDigest: sha("manifest"), root, rootIdentity: root }, changes: [{ path: "a.txt", action: "write" as const, original: { sha256: sha("original"), mode }, bytes: Buffer.from("candidate"), mode }] };
 }
 function request(summary: FolderRecoverySummary) { return { operationId: summary.operationId, expectedRevision: summary.revision, expectedDigest: summary.digest, candidateSha: summary.candidateSha, snapshotId: summary.snapshotId }; }
 async function terminate(config: any) {
