@@ -1,0 +1,7 @@
+# Scheduled hosted evidence retention
+
+The opt-in hosted maintenance process expires confirmed evidence 30 days after both confirmation and terminal execution. It leaves recent evidence, active work and files held by pending publication operations in place. Once expiration starts, authorized download requests receive HTTP 410. The original artifact identifier and checksum remain available in metadata and workspace exports. [Maintenance configuration](../../patchrecall/server/hosted/README.md#hosted-evidence-retention)
+
+The sweep verifies the original file and records the store identity before removing bytes. If removal or recording completion fails, the allocation remains reserved. The PostgreSQL drill rejected an unrelated directory, interrupted cleanup after file removal, and resumed against the bound store. It released storage exactly once. Native tests also verified that pending publication retained its evidence and that workspace purge still closed the correct scoped records. All 39 focused artifact, access, publication and lifecycle tests passed. Typecheck passed. The compiled maintenance entry point expired a file in the isolated production integration test, and the TLS API returned HTTP 410 for the expired download.
+
+The work used the ₹0 operating cap. This is scheduled retention for confirmed hosted evidence in the local byte store. Data-class schedules for scratch source, sensitive diagnostics and backups, and provider storage adapters remain open.

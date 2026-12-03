@@ -3,14 +3,14 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { redact } from "./process";
-import { verifyVerdict } from "./verification";
+import { recordedVerifyVerdict, verifyVerdict } from "./verification";
 import { weakCheckReason } from "./check-strength";
 import { endpointHost } from "./model-endpoint";
 import type { CheckResult, IntegrityFlag, Run, ReviewerRecord, VerifyVerdict } from "./types";
 
 export type EvidenceCheck = { index: number; command: string; args: string[]; exitCode: number | null; error: string | null; completedAt: string; outputSha256: string; logFile: string;
   /** Added without a schema bump. Why this check cannot fail on a bug (for example `git status`), or null when it may be a real test. */
-  provesNothing?: string | null };
+  provesNothing?: string | null; runnerCapability?: import("./security-evidence").FindingCheckCapability };
 export type Evidence = {
   schemaVersion: 1;
   tool: { name: string; version: string };
@@ -45,6 +45,7 @@ export function buildEvidence(run: Run, options: { createdAt: string; tool: { na
     index: index + 1, command: check.command.command, args: check.command.args, exitCode: check.code, error: check.error ?? null,
     completedAt: check.at, outputSha256: sha256(check.output), logFile: `${prefix}-check-${index + 1}.log`,
     provesNothing: weakCheckReason(check.command) ?? null,
+    ...(check.command.runnerCapability ? { runnerCapability: structuredClone(check.command.runnerCapability) } : {}),
   }));
   const verify = run.verify;
   return {
@@ -59,7 +60,7 @@ export function buildEvidence(run: Run, options: { createdAt: string; tool: { na
       reviewedSha: run.reviewedSha || null, findings: run.findings.map(item => ({ file: item.file, line: item.line ?? null, severity: item.severity, body: item.body })), error: run.reviewError ?? null,
       reviewer: verify?.reviewer ?? { kind: verify?.reviewerKind ?? "saved-settings", engine: verify?.reviewEngine ?? run.reviewEvidence?.engine ?? null, model: run.reviewEvidence?.model ?? null, endpointHost: endpointHost(run.reviewEvidence?.endpoint) },
     },
-    integrity: verify?.integrity ?? [], verdict: verify?.verdict ?? verifyVerdict(run),
+    integrity: run.integrity?.flags ?? verify?.integrity ?? [], verdict: recordedVerifyVerdict(run) ?? verifyVerdict(run),
   };
 }
 

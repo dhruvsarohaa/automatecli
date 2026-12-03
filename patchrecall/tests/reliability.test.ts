@@ -9,6 +9,7 @@ import { readRunEvents } from "../server/run-evidence";
 import { lightweightState } from "../server/api";
 import { WorkspacePoller, currentRun } from "../src/lib/workspace-sync";
 import type { Run } from "../server/types";
+import { persistedRun } from "./fixtures/persisted-run";
 
 const phasePlan = () => ({ phases: [{ id: "theme", title: "Theme", description: "Update the surface", dependencies: [], permittedFiles: ["src/a.ts"], acceptanceCriteria: ["Text remains readable"] }, { id: "polish", title: "Polish", description: "Refine controls", dependencies: ["theme"], permittedFiles: ["src/b.ts"], acceptanceCriteria: ["Keyboard interaction works"] }] });
 test("phase ledgers validate dependencies and retain Markdown compatibility", () => {
@@ -49,7 +50,7 @@ test("stream evidence survives snapshot compaction and can be paged backwards", 
   const directory = await mkdtemp(path.join(tmpdir(), "event-pages-"));
   try {
     const store = new Store(directory); await store.load();
-    const run = { id: "evidence", events: [] } as unknown as Run; store.data.runs.push(run);
+    const run = persistedRun({ id: "evidence" }); store.data.runs.push(run);
     for (let i = 0; i < 500; i++) { const event = { at: "now", phase: "edit" as const, message: `${i} ${"source output ".repeat(60)}` }; run.events.push(event); store.queueEvent(run, event); }
     await store.save();
     assert.equal(JSON.parse(await readFile(store.stateFile, "utf8")).runs[0].events.length, 120);
@@ -65,7 +66,7 @@ test("restart marks interrupted implementation operations failed and retains ear
     const store = new Store(directory); await store.load();
     const phases = parseImplementationPhases(JSON.stringify(phasePlan())); phases[0].status = "applied"; phases[1].status = "building";
     phases[1].attempts = [{ attempt: 1, operation: "direct", status: "building", startedAt: new Date().toISOString() }];
-    store.data.runs.push({ id: "restart", status: "running", events: [], phases: [{ id: "edit", status: "running", detail: "Building" }], implementationPhases: phases } as unknown as Run);
+    store.data.runs.push(persistedRun({ id: "restart", status: "running", phases: [{ id: "edit", status: "running", detail: "Building" }], implementationPhases: phases }));
     await store.save(); const reloaded = new Store(directory); await reloaded.load();
     const run = reloaded.data.runs[0]; assert.equal(run.status, "blocked"); assert.equal(run.implementationPhases?.[0].status, "applied"); assert.equal(run.implementationPhases?.[1].status, "failed"); assert.ok(run.implementationPhases?.[1].attempts?.[0].finishedAt);
   } finally { await rm(directory, { recursive: true, force: true }); }

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "revision": 2,
+  "recordedAt": "2026-11-16",
+  "package": "0.2",
+  "status": "owner_confirmed_zero_spend_local_direction_hosted_acceptance_deferred_open",
+  "productionApproved": false,
+  "operatingPlan": {
+    "status": "owner_confirmed_zero_spend_local_first",
+    "monthlyOperatingCapUsd": 0,
+    "newRecurringPlatformCommitmentsUsd": 0,
+    "budgetSource": "maintainer/user stated they have no money available",
+    "execution": "standalone-local-on-existing-resources",
+    "modelRoute": "available-local-model-installation-capacity-and-qualification-pending",
+    "modelInstallationAndCapacityConfirmed": false,
+    "modelQualificationPackage": "2.5",
+    "hostedCloudAndPaidModelsDeferred": true,
+    "newVendorAccountsOrInfrastructureProvisioned": false,
+    "savedUserSettingsChanged": false,
+    "hardwareElectricityInternetStorageCosts": "existing_user_resources_not_estimated"
+  },
+  "planningScenario": {
+    "status": "superseded_operating_plan_deferred_hosted_comparison_only",
+    "monthlyBudgetUsd": 100,
+    "invitedUsers": 10,
+    "customerRegion": "India-first",
+    "merchantCountry": null,
+    "launchDate": null,
+    "authorizesAccountsProvisioningPurchasesOrProductionSpending": false
+  },
+  "decisions": [
+    {
+      "id": "ADR-0001",
+      "file": "0001-product-ownership-privacy.md",
+      "owner": "maintainer/user",
+      "engineeringOwner": "Codex",
+      "status": "local_direction_recorded_model_support_unqualified_hosted_deferred",
+      "chosenDefault": "Standalone local use on existing hardware/storage with a local model if available; installation/capacity and Node/npm qualification pending; local privacy and tenant-aware deferred-hosted contracts",
+      "fallback": "Refuse unsupported input or local capacity; no automatic paid API/cloud fallback",
+      "qualificationGates": ["two_tenant_isolation", "local_privacy_wire_evidence", "revocation", "real_model_toolchain_evaluation", "maintainer_support_and_privacy_approval"]
+    },
+    {
+      "id": "ADR-0002",
+      "file": "0002-hosted-foundation.md",
+      "owner": "maintainer/user",
+      "engineeringOwner": "Codex",
+      "status": "local_adapters_default_hosted_providers_deferred_unqualified",
+      "chosenDefault": "Existing local Store/filesystem artifacts/execution adapters and filesystem-local credential resolver; OS vault is a future runner requirement. Supabase/pg-boss/Render/KMS are deferred candidates",
+      "fallback": "Qualified managed OIDC/PostgreSQL/native S3/KMS/service adapters; transactional outbox if pg-boss fails; hosted capability disabled before qualification",
+      "qualificationGates": ["pinned_runtime_and_versions", "transactional_enqueue_rollback", "fencing_and_idempotency", "tenant_route_query_object_isolation", "session_revocation", "secret_context_and_redaction", "checksum_and_full_restore", "actual_provider_quotes"]
+    },
+    {
+      "id": "ADR-0003",
+      "file": "0003-cloud-sandbox.md",
+      "owner": "maintainer/user",
+      "engineeringOwner": "Codex",
+      "status": "local_execution_default_cloud_candidate_spike_deferred_not_run",
+      "chosenDefault": "Existing local execution within US$0; E2B managed microVM/gateway isolation research deferred until funded feasibility",
+      "fallback": "Another qualified managed microVM or cloud disabled with customer-selected local execution; no shared-kernel container substitute",
+      "qualificationGates": ["isolation_and_privileged_attack_cases", "egress_dns_metadata_gateway_controls", "no_raw_credentials", "bounded_resources_and_termination", "cleanup_and_pause_deletion", "regional_entitlement_and_billing", "security_contract_review", "real_runtime_and_load"],
+      "spike": { "status": "deferred_not_run_under_zero_cap", "engineeringDays": 2, "maximumSandboxCreations": 4, "maximumAggregateSandboxHours": 3, "authorizationRequiredForActualAccessAndSpend": true }
+    },
+    {
+      "id": "ADR-0004",
+      "file": "0004-github-publication-identity.md",
+      "owner": "maintainer/user",
+      "engineeringOwner": "Codex",
+      "status": "existing_local_identity_retained_hosted_app_spike_deferred_not_run",
+      "chosenDefault": "Existing explicitly authorized local Git/GitHub identity with exact approval/policy guards; hosted installation/App-user-token external-fork approach deferred",
+      "fallback": "Customer-managed authorized fork/grant or patch export; unsupported publication refused without broad PAT/platform-identity escalation",
+      "qualificationGates": ["owned_and_unrelated_upstream_scopes", "exact_token_api_version_evidence", "fork_readiness_push_draft_pr", "failure_reconciliation", "revocation_and_stale_approvals", "policy_and_tenant_boundaries"],
+      "spike": { "status": "deferred_not_run_for_hosted_stage", "engineeringDays": 1, "testAccounts": 2, "onlyMaintainerControlledDisposableRepositories": true, "authorizationRequiredForExternalMutation": true }
+    },
+    {
+      "id": "ADR-0005",
+      "file": "0005-region-limits-recovery.md",
+      "owner": "maintainer/user",
+      "engineeringOwner": "Codex",
+      "status": "local_limits_recovery_direction_hosted_region_and_targets_deferred",
+      "chosenDefault": "Existing local disk/backups and bounded local capacity without hosted SLA; Mumbai/Singapore and RPO24h/RTO8h are deferred unapproved hosted comparisons",
+      "fallback": "Qualified region/provider replacement or residency refusal; mutation/publication disabled after failed restore; stronger targets require budget and drill",
+      "qualificationGates": ["actual_cross_border_processing_and_consent", "atomic_quota_enforcement", "load_measurement", "database_plus_bytes_restore_within_target", "backup_freshness_alerts", "deletion_export", "post_restore_lease_fencing_and_github_reconciliation"],
+      "deferredHostedComparisonLimits": { "projectsPerWorkspace": 3, "activeJobsPerWorkspace": 1, "globalCloudJobs": 2, "cloudJobsPerWorkspacePerMonth": 10, "cloudJobDeadlineMinutes": 45, "assignedAttemptsPerJob": 2, "aggregateInputTokensPerJob": 120000, "aggregateBillableOutputTokensPerJob": 20000, "activeArtifactsGBPerWorkspace": 2, "aggregateOrdinaryDownloadsGBPerMonth": 50, "sourceArtifactRetentionDays": 30, "operationalEvidenceRetentionDays": 90, "dailyRecoverySets": 7, "rpoHours": 24, "rtoHours": 8, "changesStandaloneSettings": false }
+    },
+    {
+      "id": "ADR-0006",
+      "file": "0006-commercial-model.md",
+      "owner": "maintainer/user",
+      "engineeringOwner": "Codex",
+      "status": "zero_cap_confirmed_local_first_commercial_and_hosted_launch_deferred",
+      "chosenDefault": "US$0 new recurring platform commitments; local implementation/model qualification on existing resources. Hosted BYOK, paid tokens, checkout and $19 subscription remain deferred comparisons",
+      "fallback": "Local implementation/export and truthful capacity blocks; later hosted adoption requires changed funded budget and qualification",
+      "qualificationGates": ["merchant_country_and_processor_eligibility", "approved_actual_budget_and_customer_count", "pricing_and_launch_validation", "provider_quotes_and_measured_costs", "reservation_metering_reconciliation", "processor_test_webhooks_and_refunds", "sandbox_and_github_gates"]
+    }
+  ],
+  "humanFactsPending": ["initial_invited_customer_count", "merchant_country_and_entity", "customer_region", "launch_date_and_paid_scope", "cross_border_processing_acceptance", "retention_and_recovery_targets", "subscription_price_validation"],
+  "vendorQualificationPending": ["sandbox_isolation_and_actual_region_entitlement", "github_external_fork_authorization", "auth_tenant_database_queue_storage_and_kms_adapters", "provider_checkout_quotes", "database_plus_object_restore", "billing_processor_eligibility"],
+  "costScenarioFile": "cost-scenario.v1.json",
+  "sourceCatalogFile": "sources.md"
+}

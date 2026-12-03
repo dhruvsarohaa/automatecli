@@ -313,7 +313,7 @@ function synthetic(overrides: Partial<Run> = {}): Run {
     phases: ["prepare", "diagnose", "validate", "review"].map(id => ({ id, status: "done", detail: "" })) as Run["phases"], attempt: 1, branch: "b", worktree: "w", baseSha: base, candidateSha: sha, reviewedSha: sha,
     settings: { ...defaults(), reviewPolicy: "required" }, facts: [], findings: [], checks: [check(0, sha)], diff: "", changedFiles: ["src/a.ts"], events: [],
     baseline: { startedAt: "2026-01-01T00:00:00.000Z", plan: [{ command: "npm", args: ["test"] }], checks: [check(0, base)] },
-    verify: { headRef: "feature", integrity: [], diffSha256: "c".repeat(64), reviewEngine: "fixture" }, ...overrides } as Run;
+    integrity: { baseSha: base, candidateSha: sha, flags: [] }, verify: { headRef: "feature", integrity: [], diffSha256: "c".repeat(64), reviewEngine: "fixture" }, ...overrides } as Run;
 }
 
 test("the verdict is derived from recorded evidence alone, and agrees with candidateVerified", () => {
@@ -483,7 +483,7 @@ test("CLI runVerify uses its own store, reads saved settings without writing the
   const f = await fixture();
   await branch(f.repo, "fix", { "sum.mjs": "export const sum = (a, b) => a + b;\n" });
   const appData = path.join(f.directory, "app-data"); await mkdir(appData);
-  const saved = JSON.stringify({ schemaVersion: 2, settings: { ...defaults(), model: "saved-model" }, projects: [{ id: "known", path: f.project.path, contextPolicy: "public", visibility: "public" }], runs: [] });
+  const saved = JSON.stringify({ schemaVersion: 2, settings: { ...defaults(), model: "saved-model" }, projects: [{ ...f.project, id: "known", contextPolicy: "public", visibility: "public" }], runs: [] });
   await writeFile(path.join(appData, "state.json"), saved);
   const out = path.join(f.directory, "out");
   const outcome = await runVerify({ repo: f.repo, head: "fix", checks: [{ command: process.execPath, args: ["check.mjs"] }], json: false, out, keepWorktree: false }, { appDataDirectory: appData, reviewEngine: new FixtureReviewEngine() });
@@ -530,6 +530,16 @@ type ChatBody = { model: string; messages: { role: string; content: string }[] }
 async function modelServer(reply: (body: ChatBody) => string) {
   const requests: { authorization?: string; url: string; body: ChatBody }[] = [];
   const server = createServer((request, response) => {
+    if (request.method === "GET" && request.url === "/v1/models") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      return void response.end(JSON.stringify({ data: ["fixture-review", "saved-review", "hosted-model"].map(id => ({ id })) }));
+    }
+    // The fixture has no Ollama capacity metadata. Such probes must neither
+    // invoke the review reply nor count as source/credential-bearing generation.
+    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+      response.writeHead(404, { "Content-Type": "application/json" });
+      return void response.end(JSON.stringify({ error: "Fixture route unavailable" }));
+    }
     let text = ""; request.on("data", chunk => { text += chunk; });
     request.on("end", () => {
       const body = JSON.parse(text || "{}") as ChatBody; requests.push({ authorization: request.headers.authorization, url: request.url!, body });
@@ -545,7 +555,7 @@ const completeReview = (body: ChatBody) => JSON.stringify({ commit: JSON.parse(b
 /** A stand-in for the app's data directory: saved settings, one project policy and optionally saved credentials. */
 async function appData(f: Fixture, settings: Partial<Settings>, project: Partial<Project> = {}, credentials?: Record<string, string>) {
   const directory = path.join(f.directory, `app-data-${Math.random().toString(36).slice(2)}`); await mkdir(directory);
-  const saved = JSON.stringify({ schemaVersion: 2, settings: { ...defaults(), ...settings }, projects: [{ id: "known", path: f.project.path, contextPolicy: "local-only", ...project }], runs: [] });
+  const saved = JSON.stringify({ schemaVersion: 2, settings: { ...defaults(), ...settings }, projects: [{ ...f.project, id: "known", contextPolicy: "local-only", ...project }], runs: [] });
   await writeFile(path.join(directory, "state.json"), saved);
   if (credentials) await writeFile(path.join(directory, "credentials.json"), JSON.stringify(credentials));
   return { directory, saved, read: () => readFile(path.join(directory, "state.json"), "utf8") };
@@ -667,6 +677,76 @@ test("--reviewer hosted opts in for this run only: the diff goes to the saved ho
   } finally { if (envKey !== undefined) process.env.OPENAI_API_KEY = envKey; await loadCredentials(f.directory); await hosted.close(); }
 });
 
+test("CLI review cannot inherit a missing app credential from its separate run store", async () => {
+  const f = await fixture(); await branch(f.repo, "fix", FIX);
+  const hosted = await modelServer(() => '{"findings":[]}'), envKey = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  try {
+    const app = await appData(f, { model: "hosted-model", codingConnection: { mode: "api", provider: "compatible", baseUrl: `${hosted.url}/v1` } }, { contextPolicy: "public", visibility: "public" });
+    const runsDirectory = path.join(f.directory, "separate-cli-runs"); await mkdir(runsDirectory);
+    const unrelated = JSON.stringify({ OPENAI_API_KEY: "unrelated-run-store-key-must-not-be-used" });
+    await writeFile(path.join(runsDirectory, "credentials.json"), unrelated);
+    const outcome = await runVerify(options(f), { appDataDirectory: app.directory, runsDirectory });
+    assert.equal(outcome.exitCode, 2); assert.match(outcome.verdict!.reasons.join(" "), /A key is required for the selected provider/);
+    assert.equal(hosted.requests.length, 0, "a run store's credential cannot authorize the selected app context");
+    assert.equal(await app.read(), app.saved); assert.equal(await readFile(path.join(runsDirectory, "credentials.json"), "utf8"), unrelated);
+    for (const evidence of [outcome.evidenceJson!, outcome.evidenceMarkdown!]) assert.ok(!evidence.includes("unrelated-run-store-key-must-not-be-used"));
+    const savedKey = JSON.stringify({ OPENAI_API_KEY: "selected-app-key-suppressed-by-explicit-scope" });
+    await writeFile(path.join(app.directory, "credentials.json"), savedKey);
+    const explicit = await runVerify(options(f), { appDataDirectory: app.directory, secrets: { resolve: async () => undefined } });
+    assert.equal(explicit.exitCode, 2); assert.match(explicit.verdict!.reasons.join(" "), /A key is required for the selected provider/);
+    assert.equal(hosted.requests.length, 0, "an explicit missing scope cannot fall through to the selected app's saved key");
+    assert.equal(await app.read(), app.saved); assert.equal(await readFile(path.join(app.directory, "credentials.json"), "utf8"), savedKey);
+  } finally { if (envKey !== undefined) process.env.OPENAI_API_KEY = envKey; await loadCredentials(f.directory); await hosted.close(); }
+});
+
+test("--reviewer hosted validates and uses the explicit execution scope without reading unrelated credentials", async () => {
+  const f = await fixture(); await branch(f.repo, "fix", FIX);
+  const hosted = await modelServer(() => '{"findings":[]}'), envKey = process.env.OPENAI_API_KEY;
+  const selected = "fixture-explicit-hosted-key", unrelated = "fixture-unselected-hosted-key";
+  delete process.env.OPENAI_API_KEY;
+  try {
+    await loadCredentials(f.directory);
+    const settings: Partial<Settings> = { model: "hosted-model", codingConnection: { mode: "api", provider: "compatible", baseUrl: `${hosted.url}/v1` } };
+    for (const malformed of [false, true]) {
+      const app = await appData(f, settings), seen: string[] = [];
+      const credentialPath = path.join(app.directory, "credentials.json"), invalid = "{ unrelated malformed credentials";
+      if (malformed) await writeFile(credentialPath, invalid);
+      const outcome = await runVerify(options(f, { reviewer: "hosted" }), {
+        appDataDirectory: app.directory,
+        secrets: { resolve: async name => { seen.push(name); return name === "OPENAI_API_KEY" ? selected : undefined; } },
+      });
+      assert.equal(outcome.exitCode, 0, outcome.error + JSON.stringify(outcome.verdict));
+      assert.equal(hosted.requests.length, malformed ? 2 : 1);
+      assert.equal(hosted.requests.at(-1)!.authorization, `Bearer ${selected}`);
+      assert.ok(seen.length >= 2, "preflight and the actual reviewer use the same resolver");
+      assert.ok(seen.every(name => name === "OPENAI_API_KEY"), "no unrelated provider key is requested");
+      const project = await cliProject(app.directory);
+      assert.equal(project.allowHostedReview, true); assert.equal(project.contextPolicy, "scoped"); assert.deepEqual(project.contextPaths, ["sum.mjs"]);
+      assert.equal(JSON.parse(outcome.evidenceJson!).review.reviewer.kind, "hosted");
+      for (const text of [outcome.evidenceJson!, outcome.evidenceMarkdown!]) assert.equal(text.includes(selected), false);
+      assert.equal(await app.read(), app.saved);
+      if (malformed) assert.equal(await readFile(credentialPath, "utf8"), invalid, "explicit scopes do not read or rewrite credentials.json");
+    }
+    const app = await appData(f, settings, {}, { OPENAI_API_KEY: unrelated });
+    const credentials = await readFile(path.join(app.directory, "credentials.json"), "utf8");
+    process.env.OPENAI_API_KEY = unrelated; await loadCredentials(app.directory);
+    const seen: string[] = [];
+    const refused = await runVerify(options(f, { reviewer: "hosted" }), {
+      appDataDirectory: app.directory, secrets: { resolve: async name => { seen.push(name); return undefined; } },
+    });
+    assert.equal(refused.exitCode, 3); assert.equal(refused.verdict, undefined);
+    assert.match(refused.error!, /needs OPENAI_API_KEY, but the selected execution context did not provide it/);
+    assert.deepEqual(seen, ["OPENAI_API_KEY"]); assert.equal(hosted.requests.length, 2, "saved/cache/environment keys cannot satisfy an explicitly missing scope");
+    assert.equal(refused.error!.includes(unrelated), false);
+    assert.equal(await app.read(), app.saved); assert.equal(await readFile(path.join(app.directory, "credentials.json"), "utf8"), credentials);
+    assert.equal(await git(f.repo, ["branch", "--list", "patchrecall/*"]), "");
+  } finally {
+    if (envKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = envKey;
+    await loadCredentials(f.directory); await hosted.close();
+  }
+});
+
 test("--reviewer hosted keeps a scoped project's own paths", async () => {
   const seen: Project[] = [];
   const engine = new FixtureReviewEngine(async (run, project) => { seen.push(structuredClone(project)); return { findings: [], raw: {}, reviewedSha: run.candidateSha }; });
@@ -687,7 +767,7 @@ test("--reviewer hosted fails before anything runs when no hosted reviewer or cr
   const envKey = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY;
   const cases: [string, Partial<Settings>, RegExp][] = [
     ["default settings", {}, /No review model is chosen in the app's saved settings\. No hosted reviewer is configured/],
-    ["a saved model but no key", { model: "m", codingConnection: { mode: "api", provider: "openai" } }, /needs OPENAI_API_KEY, which is in neither the app's saved credentials nor the environment/],
+    ["a saved model but no key", { model: "m", codingConnection: { mode: "api", provider: "openai" } }, /needs OPENAI_API_KEY, but the selected execution context did not provide it/],
     ["a saved local model", { model: "m", codingConnection: { mode: "local", provider: "ollama", baseUrl: "http://127.0.0.1:11434" } }, /runs on this machine/],
     ["an account CLI", { model: "m", codingConnection: { mode: "account", provider: "openai", tool: "codex" } }, /account CLI/],
     ["a saved loopback reviewer", { engineRegistry: { review: "local-model" }, modelReview: { baseUrl: "http://127.0.0.1:11434/v1", model: "m" } }, /runs on this machine \(127\.0\.0\.1:11434\)/],

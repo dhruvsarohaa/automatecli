@@ -1,0 +1,9 @@
+# Physical purge for the local hosted store
+
+The privileged lifecycle command can now remove a workspace's PostgreSQL records and tracked artifact files after deletion has been requested and producers are stopped. It refuses unsettled execution, unknown usage, retained paid exposure, an external publication installation, and ambiguous storage ownership. Completed local purge returns artifact capacity and retains the original receipt. The requester's status endpoint reports **Local purge complete**. [Operator instructions](../../patchrecall/server/hosted/README.md#workspace-deletion-and-restore-replay)
+
+The disposable PostgreSQL and file-store drill refused purge with a held worker, an unknown usage receipt and an external installation record. A confirmed file and an incomplete upload were assigned to the workspace. An unexpected hard link interrupted the first attempt after one file was removed. Database records and quota remained held. A retry against a different directory failed. Once the extra link was removed, a retry against the bound store cleared the remaining bytes and workspace records, removed the scoped secret ciphertext, and released the correct quota. A repeated purge returned success with zero further removals. The other tenant's artifact remained byte-for-byte intact, and a sibling workspace in the same tenant retained its project.
+
+The compiled lifecycle command passed the purge and restore drill. All 32 focused PostgreSQL and API tests passed. The Next production build and the desktop and mobile hosted console checks also passed.
+
+The tombstone is exported independently of the purged workspace rows. Replaying it on an older physical database backup restored access blocking while leaving that backup's local purge pending. The work used the ₹0 operating cap. Scheduled age-based retention, external provider cleanup, and automated replication outside the backup remain open.

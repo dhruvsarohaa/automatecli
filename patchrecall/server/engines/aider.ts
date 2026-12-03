@@ -1,18 +1,28 @@
 import path from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { execute } from "../process";
-import { aiderEnvironment } from "../env";
+import { execute, redact } from "../process";
+import { scopedAiderEnvironment } from "../env";
 import { memoryContext } from "../memory";
 import { baselineContext } from "../diagnostics";
 import { dataRoot } from "../store";
-import type { Project, Run, Settings } from "../types";
-import type { EngineReadiness, RepairEngine, RepairOptions, RepairResult } from "./types";
+import type { CodingConnection, Project, Run, Settings } from "../types";
+import type { EngineReadiness, RepairEngine, RepairOptions, RepairReadinessOptions, RepairResult } from "./types";
+import { generateText } from "../text-model";
 import { codingModelIsLocal, probeCodingModel } from "../model-probe";
 import { questionAnswer, repositoryQuestionContext } from "./question";
+import { runModelCall } from "../model-scheduler";
+import { localModelGateway } from "../local-model-gateway";
+import { effectiveCodingConnection } from "../context-policy";
+import { isLocalModel, settingTimeoutMs } from "../model-timeout";
 
 /** `aider --version` imports its whole Python stack; on Windows a warm start measured 28 s and a cold one 61 s. */
 export const AIDER_STARTUP_TIMEOUT_MS = 120_000;
+
+function aiderConnection(settings: Settings): CodingConnection | undefined {
+  return effectiveCodingConnection(settings) ?? (/^ollama(?:_chat)?\//.test(settings.model)
+    ? { mode: "local", provider: "ollama", baseUrl: "http://127.0.0.1:11434" } : undefined);
+}
 
 export class AiderRepairEngine implements RepairEngine {
   readonly id = "aider";
@@ -69,7 +79,11 @@ export class AiderRepairEngine implements RepairEngine {
       "--exit",
     ];
 
-    const result = await execute({
+    const connection = aiderConnection(run.settings);
+    const endpoint = connection?.baseUrl || run.settings.codingBaseUrl || "https://api.openai.com/v1";
+    const result = await runModelCall({ endpoint, model: run.settings.model, step: "Aider repair", signal: options.signal, queueTimeoutMs: (run.settings.modelCapacity?.queueTimeoutSeconds ?? 30) * 1000, onModelCall: options.onModelCall }, async call => {
+    const gateway = connection?.mode === "local" ? await localModelGateway(run.settings, endpoint, connection.provider === "ollama" ? "ollama" : "compatible", call, options.signal) : undefined;
+    try { return await execute({
       command: aiderCmd,
       args: flags,
     }, {
@@ -77,8 +91,10 @@ export class AiderRepairEngine implements RepairEngine {
       signal: options.signal,
       timeoutMs: run.settings.timeoutSeconds * 1000,
       inheritEnv: false,
-      env: aiderEnvironment(run.settings.model, run.settings.codingConnection || run.settings.codingBaseUrl),
+      env: await scopedAiderEnvironment(run.settings.model, gateway ? { ...connection!, baseUrl: gateway.baseUrl } : run.settings.codingConnection || run.settings.codingBaseUrl, options.secrets,
+        !asking && run.settings.aiderArchitect && run.settings.editorModel ? [run.settings.editorModel] : []),
       onOutput: options.onOutput,
+    }); } finally { await gateway?.close(); }
     });
 
     const logPath = path.join(folder, `aider-${run.attempt}.log`);
@@ -99,8 +115,8 @@ export class AiderRepairEngine implements RepairEngine {
     };
   }
 
-  async checkReadiness(settings: Settings, signal?: AbortSignal, options: { probeModel?: boolean } = {}): Promise<EngineReadiness> {
-    if (!settings.model.trim()) return { ready: false, detail: "Choose a coding model in Engines." };
+  async checkReadiness(settings: Settings, signal?: AbortSignal, options: RepairReadinessOptions = {}): Promise<EngineReadiness> {
+    if (!settings.model.trim()) return { ready: false, detail: "Choose a coding model in Connections." };
     let result: Awaited<ReturnType<typeof execute>>;
     try {
       result = await execute({
@@ -110,7 +126,7 @@ export class AiderRepairEngine implements RepairEngine {
         timeoutMs: AIDER_STARTUP_TIMEOUT_MS,
         signal,
         inheritEnv: false,
-        env: aiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl),
+        env: await scopedAiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl, options.secrets),
       });
     } catch (error) {
       if (signal?.aborted || !/timed out/i.test(String((error as Error)?.message))) throw error;
@@ -123,7 +139,8 @@ export class AiderRepairEngine implements RepairEngine {
     // A local model costs nothing to ask, so ask it the way a run does: the server must be reachable, the model installed, and one tiny request answered.
     let local = "";
     if (codingModelIsLocal(settings)) {
-      const probe = await probeCodingModel(settings, { signal });
+      const secrets = options.secrets;
+      const probe = await probeCodingModel(settings, { signal, ...(secrets ? { generate: (config, prompt, requestSignal, requestOptions) => generateText(config, prompt, requestSignal, { ...requestOptions, resolveSecret: name => secrets.resolve(name) }) } : {}) });
       if (!probe.ok) return { ready: false, detail: probe.detail };
       local = probe.detail;
       if (!options.probeModel) return { ready: true, verified: true, detail: `${installed}. ${local}` };
@@ -145,7 +162,11 @@ export class AiderRepairEngine implements RepairEngine {
       // The expected response is never present verbatim in the prompt. An echoed
       // input or a zero exit after a provider error cannot satisfy this check.
       await writeFile(message, `Reply with only the concatenation of these three strings, without quotes or spaces: "PATCHRECALL", "_READY_", "${nonce}". Do not read or write any files.`);
-      const probe = await execute({
+      const connection = aiderConnection(settings);
+      const endpoint = connection?.baseUrl || settings.codingBaseUrl || "https://api.openai.com/v1";
+      const probe = await runModelCall({ endpoint, model: settings.model, step: "Aider readiness", signal, queueTimeoutMs: (settings.modelCapacity?.queueTimeoutSeconds ?? 30) * 1000 }, async call => {
+      const gateway = connection?.mode === "local" ? await localModelGateway(settings, endpoint, connection.provider === "ollama" ? "ollama" : "compatible", call, signal) : undefined;
+      try { return await execute({
         command: settings.aider.command || "aider",
         args: [
           ...(settings.aider.args || []),
@@ -163,9 +184,11 @@ export class AiderRepairEngine implements RepairEngine {
       }, {
         cwd: folder,
         signal,
-        timeoutMs: Math.min(settings.timeoutSeconds * 1000, 60_000),
+        // A local CPU model must load and answer a cold prompt first; give it the whole setting, a hosted model keeps the 60 s cap.
+        timeoutMs: isLocalModel(settings) ? settingTimeoutMs(settings) : Math.min(settingTimeoutMs(settings), 60_000),
         inheritEnv: false,
-        env: aiderEnvironment(settings.model, settings.codingConnection || settings.codingBaseUrl),
+        env: await scopedAiderEnvironment(settings.model, gateway ? { ...connection!, baseUrl: gateway.baseUrl } : settings.codingConnection || settings.codingBaseUrl, options.secrets),
+      }); } finally { await gateway?.close(); }
       });
       const ready = probe.code === 0 && probe.stdout.includes(expected);
       const providerStatus = probe.output.match(/"status"\s*:\s*"([A-Z_]+)"/)?.[1];
@@ -173,7 +196,7 @@ export class AiderRepairEngine implements RepairEngine {
         ready,
         detail: ready
           ? `A live request through Aider/LiteLLM succeeded for ${settings.model}.${local ? ` ${local}` : ""} Future availability and successful file edits are not guaranteed.`
-          : `Aider/LiteLLM did not return the expected coding-model response (exit ${probe.code}).${providerStatus ? ` Provider status: ${providerStatus}.` : ""} Check coding model access, credentials, and provider availability.`,
+          : `Aider/LiteLLM did not return the expected coding-model response (exit ${probe.code}).${providerStatus ? ` Provider status: ${providerStatus}.` : ""} Check coding model access, credentials, and provider availability.${probe.output.trim() ? ` Aider output (last lines): ${redact(probe.output.trim().slice(-600))}` : ""}`,
       };
     } finally {
       await rm(folder, { recursive: true, force: true });

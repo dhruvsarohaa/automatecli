@@ -1,0 +1,15 @@
+# Scoped secret foundation
+
+`PostgresSecretService` accepts an explicit private PostgreSQL pool and `EnvelopeKeyProvider`. It creates no production wrapping key, reads no process-global credential store and has no environment fallback. Tests inject an ephemeral AES-256-GCM wrapping provider; production key persistence, rotation, access policy and managed KMS qualification remain deferred.
+
+Migration 003 stores scoped secret metadata, immutable encrypted versions and metadata-only audit events. Every version uses a dedicated random data key/nonce with AES-256-GCM authentication bound to tenant, workspace, project, secret ID, version and purpose. Temporary plaintext byte/key buffers are erased, including keys returned after a provider timeout. Provider operations are bounded to five seconds by default. A JavaScript credential string returned to its trusted consumer cannot be erased; consumers must not cache or log it.
+
+The private login belongs only to `automatecli_secrets`, with no API/worker/control/owner privileges. Forced RLS, composite ownership and current session/membership checks apply. API credentials can read metadata/audit but cannot read ciphertext or write secret authority. Startup and sensitive operations refuse unsafe role combinations. Revocation is irreversible through the supported table transition; rotation/revocation use exact revisions and commit their version/audit changes atomically.
+
+The existing `SecretResolver` port is bound by a trusted consumer to one project, purpose and explicit reference/version grants. Resolution validates current identity, membership, purpose, version and revocation on every call. Unknown references return no value and never fall back to another credential source. Authority and secret-row locks serialize admitted resolution with revocation; later resolutions fail. The resolver does not independently call the identity provider: HTTP requests perform fresh provider verification before constructing a service request, and internal consumers must supply a verified principal.
+
+HTTP create/list/read/rotate/revoke expose metadata only. No decrypted-value route exists. Purposes are `model`, `repository` and `check`; a model consumer cannot substitute repository/check credentials. Maximum credential size is 16 KiB of valid UTF-8. Public metadata export excludes values, ciphertext, wrapping keys and grant credentials; full external-system export/deletion remains package 6.3.
+
+Current job admission still rejects secret references and input artifacts. This foundation does not enable a paid model call or inject hosted credentials into local tools. Enable secret HTTP capabilities only by explicitly supplying the service to `HostedApi`; the default entry point leaves the provider unavailable.
+
+Run the crypto and native PostgreSQL secret suites with the pinned local fixture. Their canaries are synthetic; no real credential or managed key provider is used. Rollback preserves versions and revocation history. Never downgrade by deleting encrypted records or generating a replacement wrapping key that cannot decrypt existing data.

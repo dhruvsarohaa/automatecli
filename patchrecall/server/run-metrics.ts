@@ -1,4 +1,5 @@
 import type { Run } from "./types";
+import { candidateVerified } from "./verification";
 import type { RetryCause } from "./retry";
 
 export const metricCategories = ["context", "model", "apply", "validation", "fallback", "persistence", "review", "agent"] as const;
@@ -10,6 +11,7 @@ export type RunMetrics = {
   operations: Partial<Record<MetricCategory, OperationStats>>;
   counters: { editExecutions: number; corrections: number; fallbacks: number; /** Model HTTP requests repeated after a transient failure. */ retries?: number; retriesByCause?: Partial<Record<RetryCause, number>> };
   samples: { category: MetricCategory; purpose?: string; phase?: number; attempt: number; ms: number; status: "ok" | "failed" | "cancelled"; at: string }[];
+  modelCalls?: import("./model-scheduler").ModelCallTelemetry[];
 };
 export const emptyStats = (): OperationStats => ({ calls: 0, failed: 0, cancelled: 0, totalMs: 0, maxMs: 0, lastMs: 0 });
 export function metricsFor(run: Run): RunMetrics {
@@ -59,7 +61,7 @@ export function beginRunSession(run: Run) {
 }
 export function summarizeMetrics(runs: Run[]) {
   const measured = runs.filter(run => run.metrics), settled = measured.filter(run => !run.metrics!.active), timed = settled.filter(run => !run.metrics!.incomplete);
-  const verified = (run: Run) => Boolean(run.candidateSha && run.candidateSha === run.reviewedSha && run.phases.some(phase => phase.id === "review" && phase.status === "done") && run.checks.length && run.checks.every(check => check.code === 0 && !check.error) && !run.findings.length);
+  const verified = candidateVerified;
   const successful = settled.filter(run => ["candidate-ready", "completed"].includes(run.metrics!.outcome) && verified(run));
   const percentile = (values: number[], p: number) => { values.sort((a, b) => a - b); return values.length ? values[Math.ceil(values.length * p) - 1] : null; };
   const operations: Partial<Record<MetricCategory, OperationStats>> = {};

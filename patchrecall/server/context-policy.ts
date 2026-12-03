@@ -18,7 +18,7 @@ export function effectiveCodingConnection(settings: Settings): CodingConnection 
 }
 export function assertModelAccess(project: Project, settings: Settings) {
   const connection = effectiveCodingConnection(settings);
-  if (project.contextPolicy === "local-only" && !loopbackModel(connection)) throw new ModelAccessError("This project is local-only. Choose a loopback local model in Engines, or explicitly allow scoped external access in Project context.");
+  if (project.contextPolicy === "local-only" && !loopbackModel(connection)) throw new ModelAccessError("This project is local-only. Choose a loopback local model in Connections, or explicitly allow scoped external access in Project context.");
   if (project.contextPolicy === "local-only" && settings.aiderArchitect && settings.editorModel && settings.editorModel !== settings.model) {
     const prefix = connection?.provider === "ollama" ? /^(?:ollama_chat|ollama)\// : /^openai\//;
     if (!prefix.test(settings.editorModel)) throw new ModelAccessError("A local-only project also requires a local editor model. Remote architect/editor routes are blocked.");

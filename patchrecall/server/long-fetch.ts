@@ -12,7 +12,7 @@ import { Readable } from "node:stream";
 /** The longest a request can take before the built-in fetch gives up by itself. */
 export const BUILTIN_FETCH_LIMIT_MS = 300_000;
 
-export type LongFetchInit = { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal };
+export type LongFetchInit = { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; direct?: boolean };
 
 /** Shorter limits are served well by the built-in fetch; only a longer one needs this. Never follows redirects, like `redirect: "error"`. */
 export function longFetch(input: URL | string, init: LongFetchInit = {}): Promise<Response> {
@@ -22,6 +22,7 @@ export function longFetch(input: URL | string, init: LongFetchInit = {}): Promis
     const body = init.body === undefined ? undefined : Buffer.from(init.body);
     const request = (target.protocol === "https:" ? https : http).request(target, {
       method: init.method ?? "GET",
+      ...(init.direct ? { agent: false } : {}),
       headers: { ...init.headers, ...(body ? { "Content-Length": String(body.byteLength) } : {}) },
     }, incoming => {
       const status = incoming.statusCode ?? 0;

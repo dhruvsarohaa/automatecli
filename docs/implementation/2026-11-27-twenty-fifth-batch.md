@@ -1,0 +1,15 @@
+# Browser pairing through an installed live runner
+
+The hosted console now shows the exact launcher command, pairing code and workspace UUID required by the installed runner. The desktop browser fixture issued a pairing code through the owner's API session. The installed Windows runner refused the untrusted TLS certificate, a mismatched workspace confirmation and reuse of the consumed code. The accepted enrollment wrote its device credential to Windows Credential Manager. A new runner process authenticated with that stored credential, and the console showed the same device online. Browser trust was scoped to the disposable certificate's public key. [Registration and test commands](../../patchrecall/server/hosted/runner.md) · [Chromium fixture certificate flag](https://chromium.googlesource.com/chromium/src/+/main/services/network/public/cpp/network_switches.cc)
+
+The same device staged a private Git repair, submitted its opaque task reference and ran the repair with local `qwen2.5-coder:1.5b` at a confirmed 8,192-token context. The browser showed `Queued` and then `Awaiting local approval` for that run. The local checks and completed review covered `26c286fd05e07c9caef66771d6f234d4e71ff491`. Entering that SHA at the installed runner's apply prompt created an approved branch at the same commit. The original checkout stayed at its original commit and file content. Hosted storage retained its metadata-only receipt. After local apply, the console retains the runner's last reported status. The owner revoked the fixture device, the native credential was removed, and a subsequent status call failed.
+
+The first qualification attempts reproduced Git for Windows' `$GIT_DIR` length error. An independent disposable Git probe reproduced the failures with a 216-character candidate worktree path. The runner now passes a relative destination for Windows worktree creation and uses a validated relative Git directory for Windows commits and transfer bundles. The live browser-to-runner path passed after both changes.
+
+## Verification
+
+- The Next production build and typecheck passed. In the live-enabled Chromium suite, the desktop case completed the live repair and both the 1280 px and 390 px cases passed their console checks. The default Chromium suite also passed at both widths with Ollama stopped. [Masked desktop pairing capture](../../patchrecall/test-results/hosted-console/1280-pairing.png) · [Masked mobile pairing capture](../../patchrecall/test-results/hosted-console/390-pairing.png)
+- All 16 installed-runner integration cases passed on Windows with the longer test profile, including exact Git apply, approved-source upload and resumption, and non-Git recovery with simulated inference.
+- The fixture used native PostgreSQL 18.6, Windows Node 26.13.0, Git for Windows 2.55.0.windows.5, and loopback Ollama 0.40.16. The services and model ran locally under the ₹0 operating cap.
+
+This qualification covers the Windows browser journey through local apply. Provider signup, a browser flow through live GitHub draft publication and feedback, and the equivalent browser-to-runner live journey on Linux remain open.

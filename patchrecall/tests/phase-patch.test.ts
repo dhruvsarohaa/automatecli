@@ -10,6 +10,7 @@ import { defaults, Store } from "../server/store";
 import { Workflow } from "../server/workflow";
 import type { ImplementationPhase, Project, Run } from "../server/types";
 import type { RepairEngine } from "../server/engines";
+import { persistedRun } from "./fixtures/persisted-run";
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 async function fixture() {
@@ -19,8 +20,8 @@ async function fixture() {
   await writeFile(path.join(root, "src/b.ts"), "export const count = 1;\n// TARGET_B_UNSHARED\n");
   await git(root, ["add", "."]);
   await git(root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "Initial fixture"]);
-  const project = { id: "fixture", name: "Fixture", path: root, contextPolicy: "public", visibility: "public", namespace: "fixture", setup: [], checks: [] } as unknown as Project;
-  const run = { id: "phase-run", projectId: project.id, task: "Improve the theme", worktree: root, settings: defaults(), attempt: 1, baseSha: "base", checks: [], facts: [], findings: [], changedFiles: [], events: [], updatedAt: new Date().toISOString(), implementationPlan: "### Permitted Files\n`src/a.ts`, `src/b.ts`" } as unknown as Run;
+  const project: Project = { id: "fixture", name: "Fixture", path: root, contextPolicy: "public", visibility: "public", namespace: "fixture", baseBranch: "main", language: "TypeScript", createdAt: new Date().toISOString(), setup: [], checks: [] };
+  const run = persistedRun({ id: "phase-run", projectId: project.id, projectName: project.name, task: "Improve the theme", status: "running", worktree: root, settings: defaults(), attempt: 1, baseSha: "base", updatedAt: new Date().toISOString(), implementationPlan: "### Permitted Files\n`src/a.ts`, `src/b.ts`" });
   const phase: ImplementationPhase = { number: 1, title: "Theme", description: "Update `src/a.ts`", status: "pending" };
   return { directory, root, project, run, phase, dispose: () => rm(directory, { recursive: true, force: true }) };
 }
@@ -210,7 +211,7 @@ test("unsafe phase patches block the cycle without autonomous fallback or false 
 test("malformed direct JSON gets one correction using the same source and no CLI fallback", async () => {
   const f = await fixture();
   try {
-    const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project];
+    const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project]; store.data.runs = [f.run];
     const workflow = new Workflow(store); let calls = 0;
     workflow.edit = async () => { throw Error("Forbidden autonomous fallback"); };
     workflow.textGenerator = async (_settings, prompt) => {
@@ -230,7 +231,7 @@ test("empty edits are not success, two malformed responses stop, provider failur
   for (const providerFailure of [false, true]) {
     const f = await fixture();
     try {
-      const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project];
+      const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project]; store.data.runs = [f.run];
       const workflow = new Workflow(store); let calls = 0;
       workflow.edit = async () => { throw Error("Forbidden autonomous fallback"); };
       workflow.textGenerator = async () => { calls++; if (providerFailure) throw Error("Provider unavailable"); return '{"edits":[]}'; };
@@ -245,7 +246,7 @@ test("empty edits are not success, two malformed responses stop, provider failur
 test("an explicit justified no-change response records evidence without editing", async () => {
   const f = await fixture();
   try {
-    const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project];
+    const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project]; store.data.runs = [f.run];
     const workflow = new Workflow(store);
     workflow.textGenerator = async () => JSON.stringify({ noChangeNeeded: true, reason: "The paper theme already satisfies this phase.", evidence: ["src/a.ts exports the paper theme constant."] });
     await workflow.executeImplementationPhase(f.run, f.phase, new AbortController().signal);
@@ -275,7 +276,7 @@ test("an edit that leaves a file unchanged is skipped; a reply where every edit 
 test("a misquoted search text gets one correction that says so; an all-no-op reply is recorded as no change", async () => {
   const f = await fixture();
   try {
-    const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project];
+    const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project]; store.data.runs = [f.run];
     const workflow = new Workflow(store); let calls = 0;
     workflow.edit = async () => { throw Error("Forbidden autonomous fallback"); };
     const base = digest("export const theme = 'paper';\r\n// preserve me\r\n");
@@ -291,7 +292,7 @@ test("a misquoted search text gets one correction that says so; an all-no-op rep
 
   const g = await fixture();
   try {
-    const store = new Store(path.join(g.directory, "data")); await store.load(); store.data.projects = [g.project];
+    const store = new Store(path.join(g.directory, "data")); await store.load(); store.data.projects = [g.project]; store.data.runs = [g.run];
     const workflow = new Workflow(store); let calls = 0;
     workflow.textGenerator = async () => { calls++; return JSON.stringify({ edits: [{ path: "src/a.ts", baseHash: digest("export const theme = 'paper';\r\n// preserve me\r\n"), changes: [{ search: "paper", replace: "paper" }] }] }); };
     await workflow.executeImplementationPhase(g.run, g.phase, new AbortController().signal);
@@ -299,4 +300,27 @@ test("a misquoted search text gets one correction that says so; an all-no-op rep
     assert.match(g.phase.attempts?.[0].reason || "", /left src\/a.ts unchanged/);
     assert.match(await readFile(path.join(g.root, "src/a.ts"), "utf8"), /paper/);
   } finally { await g.dispose(); }
+});
+
+test("a search text that still misses after the correction stops phase 1, but a later phase records no change", async () => {
+  for (const number of [1, 3]) {
+    const f = await fixture();
+    try {
+      const store = new Store(path.join(f.directory, "data")); await store.load(); store.data.projects = [f.project]; store.data.runs = [f.run];
+      const workflow = new Workflow(store); let calls = 0;
+      workflow.edit = async () => { throw Error("Forbidden autonomous fallback"); };
+      const base = digest("export const theme = 'paper';\r\n// preserve me\r\n");
+      // qwen2.5-coder:7b's shop-cart "fix total" phase: earlier phases already fixed the code, and both replies quoted text that is not there.
+      workflow.textGenerator = async () => { calls++; return JSON.stringify({ edits: [{ path: "src/a.ts", baseHash: base, changes: [{ search: "papyrus", replace: "glass" }] }] }); };
+      const phase = { ...f.phase, number };
+      if (number === 1) await assert.rejects(workflow.executeImplementationPhase(f.run, phase, new AbortController().signal), /must match exactly once/);
+      else {
+        await workflow.executeImplementationPhase(f.run, phase, new AbortController().signal);
+        assert.equal(phase.status, "no-change-needed");
+        assert.match(phase.attempts?.at(-1)?.reason || "", /nothing was written/);
+      }
+      assert.equal(calls, 2);
+      assert.match(await readFile(path.join(f.root, "src/a.ts"), "utf8"), /paper/);
+    } finally { await f.dispose(); }
+  }
 });

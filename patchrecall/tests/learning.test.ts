@@ -38,7 +38,13 @@ async function endpoint(t: TestContext, reply: (body: any) => any) {
   const requests: any[] = [];
   const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
-    if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "synthetic-fixture-model" }] }));
+    if (req.method === "GET" && req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "synthetic-fixture-model" }] }));
+    // Capacity metadata is unavailable on this OpenAI-compatible fixture.
+    // Keep metadata probes out of generation assertions and reply handlers.
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+      res.statusCode = 404;
+      return void res.end(JSON.stringify({ error: "Fixture route unavailable" }));
+    }
     let input = ""; for await (const chunk of req) input += chunk;
     const body = JSON.parse(input); requests.push(body); const result = reply(body);
     res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(result) } }] }));

@@ -93,7 +93,7 @@ test("Python and Aider: uv or an installed Aider is enough; a missing Aider fail
 
 test("a coding model or an account CLI must be configured in the saved settings, read-only", async () => {
   const unset = await runDoctor(healthy({ savedSettings: async () => configured({ model: "", codingConnection: undefined }) }));
-  assert.equal(byId(unset.checks, "coding").status, "warn"); assert.match(byId(unset.checks, "coding").fix!, /Engines/);
+  assert.equal(byId(unset.checks, "coding").status, "warn"); assert.match(byId(unset.checks, "coding").fix!, /Connections/);
   const missingCli = await runDoctor(healthy({ savedSettings: async () => configured({ model: "", codingConnection: { mode: "account", provider: "openai", tool: "claude" } }), findExecutable: () => null }));
   assert.equal(byId(missingCli.checks, "coding").status, "warn");
   const unreadable = await runDoctor(healthy({ savedSettings: async () => new Error("Saved settings could not be read.") }));

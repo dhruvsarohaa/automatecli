@@ -1,5 +1,6 @@
 import type { Run, RunStatus, VerifyVerdict } from "./types";
 import { checkPassed } from "./diagnostics";
+import { recordedVerifyVerdict } from "./verification";
 
 export interface RunStatusAction {
   label: string;
@@ -27,7 +28,7 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
   // A verify run ends as completed (verified, needs attention) or blocked (evidence missing or a check regressed). Its verdict, not the
   // generic run status, is the outcome. A stopped run keeps its stopped status even though a verdict was recorded while it unwound.
   if (run?.kind === "verify" && run.verify?.verdict && (status === "completed" || status === "blocked" || status === "failed")) {
-    const verdict = run.verify.verdict, label = verifyVerdictLabels[verdict.status];
+    const verdict = recordedVerifyVerdict(run)!, label = verifyVerdictLabels[verdict.status];
     return { status, label, shortLabel: label, iconName: verdict.status === "verified" ? "completed" : verdict.status === "blocked" ? "blocked" : "awaiting_fix", explanation: verdict.reasons.join(" ") };
   }
 
@@ -143,6 +144,7 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
     }
 
     case "awaiting_fix": {
+      if (run?.integrity?.flags.length) return { status, label: "Test integrity needs attention", shortLabel: "Test integrity", explanation: run.integrity.flags.map(flag => `${flag.file}: ${flag.reason}`).join(" "), iconName: "awaiting_fix", actions: [{ label: "Repair findings", kind: "fix" }, { label: "Finish with diagnostics", kind: "discard" }] };
       const count = run?.findings?.length ?? 0;
       return {
         status: "awaiting_fix",
@@ -164,7 +166,7 @@ export function getRunStatusInfo(run?: Partial<Run> | null): RunStatusInfo {
         status: "completed",
         label: "Finished",
         shortLabel: "Finished",
-        explanation: "Run completed successfully. Candidate verification and outcomes were saved.",
+        explanation: "Run finished. Inspect its recorded checks, review and test-integrity evidence for the verification result.",
         iconName: "completed",
       };
     }

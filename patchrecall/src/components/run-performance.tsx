@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Run } from "../../server/types";
 import type { MetricCategory, OperationStats, summarizeMetrics } from "../../server/run-metrics";
+import { Timer } from "@phosphor-icons/react";
 import { Button } from "./ui/button";
 
 const labels: Record<MetricCategory, string> = { context: "Context selection", model: "Model requests", apply: "Applying edits", validation: "Validation commands", fallback: "Autonomous fallback", persistence: "State saves", review: "Review", agent: "Agent execution" };
@@ -14,7 +15,7 @@ function TimingTable({ operations }: { operations: Partial<Record<MetricCategory
 }
 export function RunPerformance({ run }: { run: Run }) {
   const metrics = run.metrics;
-  return <details className="performance-disclosure"><summary>Execution timing <span>{metrics ? `${duration(metrics.durationMs)} recorded${metrics.active ? " · running" : ""}` : "Historical run · not measured"}</span></summary>{metrics ? <>
+  return <details className="performance-disclosure"><summary><Timer size={16} weight="regular" aria-hidden="true" />Execution timing<span>{metrics ? `${duration(metrics.durationMs)} recorded${metrics.active ? " · running" : ""}` : "Historical run · not measured"}</span></summary>{metrics ? <>
     <dl className="performance-facts"><div><dt>Outcome</dt><dd>{metrics.outcome.replaceAll("-", " ")}</dd></div><div><dt>Edit executions</dt><dd data-lead={metrics.counters.editExecutions != null}>{metrics.counters.editExecutions}</dd></div><div><dt>Format corrections</dt><dd>{metrics.counters.corrections}</dd></div><div><dt>Autonomous fallbacks</dt><dd>{metrics.counters.fallbacks} / {metrics.counters.editExecutions}</dd></div></dl>
     {metrics.incomplete && <p className="evidence-qualifier">Timing was interrupted by a process restart. Recorded duration is a lower bound and is excluded from latency percentiles.</p>}
     <p className="evidence-qualifier">Recorded processing time excludes waiting for your decision. Running-session time is added when the operation settles. Categories can overlap: model review is part of both model and review time. Agent execution includes its internal work; individual model calls inside an external CLI are not observable.</p>

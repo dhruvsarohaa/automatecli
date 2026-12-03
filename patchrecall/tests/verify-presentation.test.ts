@@ -1,3 +1,4 @@
+import { eligibleCandidate } from "./fixtures/eligible-candidate";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { integrityChecked, needsReviewerSetup, reviewerView, runTitle, stageTitle, statusTone, verifyErrorMessage, verifyRequest } from "../src/lib/verify-presentation";
@@ -13,20 +14,20 @@ test("a verify run is named by its head; other runs keep their task", () => {
 });
 
 test("verify runs take their verdict's existing tone and other runs keep their status", () => {
-  const done = (status: Run["status"], v: "verified" | "needs_attention" | "blocked") => ({ kind: "verify" as const, status, verify: verify({ verdict: { status: v, reasons: [] } }) });
+  const done = (status: Run["status"], v: "verified" | "needs_attention" | "blocked") => ({ ...eligibleCandidate(), kind: "verify" as const, status, verify: verify({ verdict: { status: v, reasons: [] } }) });
   assert.equal(statusTone(done("completed", "verified"), "completed"), "completed");
   assert.equal(statusTone(done("completed", "needs_attention"), "completed"), "awaiting_fix");
   assert.equal(statusTone(done("blocked", "blocked"), "blocked"), "failed");
   assert.equal(statusTone(done("cancelled", "blocked"), "cancelled"), "cancelled");
-  assert.equal(statusTone({ kind: "verify", status: "running", verify: verify() }, "running"), "running");
+  assert.equal(statusTone({ ...eligibleCandidate(), kind: "verify", status: "running", verify: verify() }, "running"), "running");
   assert.equal(statusTone({ kind: "change", status: "completed" }, "completed"), "completed");
   assert.equal(statusTone(null, "blocked"), "blocked");
 });
 
 test("stage titles name the base and head checks for verify runs only", () => {
-  assert.equal(stageTitle({ kind: "verify" }, "diagnose", "Baseline"), "Base checks");
-  assert.equal(stageTitle({ kind: "verify" }, "validate", "Checks"), "Head checks");
-  assert.equal(stageTitle({ kind: "verify" }, "review", "Review"), "Review");
+  assert.equal(stageTitle({ ...eligibleCandidate(), kind: "verify" }, "diagnose", "Baseline"), "Base checks");
+  assert.equal(stageTitle({ ...eligibleCandidate(), kind: "verify" }, "validate", "Checks"), "Head checks");
+  assert.equal(stageTitle({ ...eligibleCandidate(), kind: "verify" }, "review", "Review"), "Review");
   assert.equal(stageTitle({ kind: "change" }, "diagnose", "Baseline"), "Baseline");
 });
 
@@ -60,10 +61,10 @@ test("integrity is only called clean after the integrity step recorded a diff ha
 });
 
 test("a blocked verify run whose policy leaves no reviewer points to the settings; other blocked runs do not", () => {
-  const blocked = (reviewerUnavailable?: boolean): Partial<Run> => ({ kind: "verify", status: "blocked", error: "x", verify: verify({ reviewerUnavailable, verdict: { status: "blocked", reasons: ["x"] } }) });
+  const blocked = (reviewerUnavailable?: boolean): Partial<Run> => ({ ...eligibleCandidate(), kind: "verify", status: "blocked", error: "x", verify: verify({ reviewerUnavailable, verdict: { status: "blocked", reasons: ["x"] } }) });
   assert.equal(needsReviewerSetup(blocked(true)), true);
   // Message text alone never triggers it: the server records the refusal as a fact.
-  assert.equal(needsReviewerSetup({ ...blocked(), error: "This project is local-only. Choose a loopback local model in Engines." }), false);
+  assert.equal(needsReviewerSetup({ ...blocked(), error: "This project is local-only. Choose a loopback local model in Connections." }), false);
   assert.equal(needsReviewerSetup(blocked(false)), false);
   assert.equal(needsReviewerSetup({ kind: "change", status: "blocked", verify: verify({ reviewerUnavailable: true }) }), false);
   assert.equal(needsReviewerSetup({ ...blocked(true), verify: verify({ reviewerUnavailable: true, verdict: { status: "needs_attention", reasons: [] } }) }), false);

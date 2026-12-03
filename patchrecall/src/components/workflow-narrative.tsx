@@ -43,7 +43,6 @@ export function WorkflowNarrative({ steps }: { steps: WorkflowStep[] }) {
       </article>)}
     </div>
     <div className="workflow-stage">
-      <img className="stage-scene" src="/landing-dawn.png" alt="" aria-hidden="true" width={1672} height={941} loading="lazy" />
       <div className="stage-window">
         <div className="window-bar">
           <span className="window-dots" aria-hidden="true"><i /><i /><i /></span>

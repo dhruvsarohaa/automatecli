@@ -11,6 +11,18 @@ function Sources({ files, claim }: { files: string[]; claim?: ClaimEvidence }) {
   return files.length ? <details className="guide-sources"><summary>Source files ({files.length})</summary><ul>{files.map(file => <li key={file}><code>{file}</code></li>)}</ul></details> : null;
 }
 
+// Identical recorded checks (the same command passing on several runs) read as one line with a run count; every run's evidence stays attached.
+function groupChecks(checks: { id: string; text: string }[], claims: Map<string, ClaimEvidence>) {
+  const groups = new Map<string, { id: string; text: string; count: number; claim?: ClaimEvidence }>();
+  checks.forEach((check, index) => {
+    const claim = claims.get(`/gettingStarted/recordedChecks/${index}`), group = groups.get(check.text);
+    if (!group) { groups.set(check.text, { id: check.id, text: check.text, count: 1, claim }); return; }
+    group.count++;
+    if (claim?.status === "referenced") group.claim = group.claim?.status === "referenced" ? { ...group.claim, basis: [...new Set([...group.claim.basis, ...claim.basis])], references: [...group.claim.references, ...claim.references] } : claim;
+  });
+  return [...groups.values()];
+}
+
 function Command({ command, claim, reasonClaim }: { command: DeclaredCommand & { reason?: string }; claim?: ClaimEvidence; reasonClaim?: ClaimEvidence }) {
   const [copied, setCopied] = useState("");
   async function copy() {
@@ -52,7 +64,7 @@ export function RepositoryGuide({ summary, issueEvidence, claimEvidence = [] }: 
       {summary.gettingStarted.prerequisites.length > 0 && <ul className="guide-prerequisites">{summary.gettingStarted.prerequisites.map((prerequisite, index) => <li key={index}><p>{prerequisite.description}</p><ClaimSources claim={claims.get(`/gettingStarted/prerequisites/${index}/description`)} /></li>)}</ul>}
       <p className="guide-caption evidence-qualifier">Commands are declared in repository files. This overview has not run them.</p>
       {summary.gettingStarted.commands.length ? <div className="guide-commands">{summary.gettingStarted.commands.map((command, index) => <Command key={command.id} command={command} claim={claims.get(`/gettingStarted/commands/${index}`)} reasonClaim={claims.get(`/gettingStarted/commands/${index}/reason`)} />)}</div> : <p className="guide-empty">No declared commands were selected. Check Unknowns for missing setup or validation evidence.</p>}
-      {!!summary.gettingStarted.recordedChecks?.length && <div className="guide-recorded-checks"><h4>Recorded checks at this commit</h4><p className="guide-caption evidence-qualifier">Saved outcomes apply to their recorded snapshots, not automatically to the current checkout or every feature.</p>{summary.gettingStarted.recordedChecks.map((check, index) => <article key={check.id}><p>{check.text}</p><ClaimSources claim={claims.get(`/gettingStarted/recordedChecks/${index}`)} /></article>)}</div>}
+      {!!summary.gettingStarted.recordedChecks?.length && <div className="guide-recorded-checks"><h4>Recorded checks at this commit</h4><p className="guide-caption evidence-qualifier">Saved outcomes apply to their recorded snapshots, not automatically to the current checkout or every feature.</p>{groupChecks(summary.gettingStarted.recordedChecks, claims).map(group => <article key={group.id}><p>{group.text}{group.count > 1 && <span className="guide-check-count"> · {group.count} runs</span>}</p><ClaimSources claim={group.claim} /></article>)}</div>}
     </section>
 
     <section aria-labelledby="guide-contribute" className="guide-section">

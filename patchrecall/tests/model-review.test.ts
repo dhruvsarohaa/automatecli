@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,10 +17,19 @@ import { aiderEnvironment } from "../server/env";
 import type { Run } from "../server/types";
 
 type Request = { url: string; body?: any };
+/** Capacity observations are separate from generation and must not consume a
+ * scripted generation response or trigger its candidate mutation callback. */
+function capacityReply(req: IncomingMessage, res: ServerResponse): boolean {
+  const value = req.url === "/api/ps" ? { models: [{ name: "fixture-review-model", context_length: 4096 }] }
+    : req.url === "/api/show" ? { model_info: { "fixture.context_length": 32768 } } : undefined;
+  if (!value) return false;
+  res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(value)); return true;
+}
 async function modelServer(t: TestContext, reply: (request: Request) => unknown | Promise<unknown>) {
   const requests: Request[] = [];
   const server = createServer(async (req, res) => {
     try {
+      if (capacityReply(req, res)) return;
       let body = ""; for await (const chunk of req) body += chunk;
       const request = { url: req.url || "", body: body ? JSON.parse(body) : undefined }; requests.push(request);
       if (request.url === "/v1/models") { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ data: [{ id: "fixture-review-model" }] })); return; }
@@ -234,6 +243,7 @@ test("the reviewer's model request is repeated after a 429 and a 503, each retry
   t.after(() => { if (previous === undefined) delete process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS; else process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS = previous; });
   const statuses = [429, 503]; const requests: Request[] = [];
   const server = createServer(async (req, res) => {
+    if (capacityReply(req, res)) return;
     let body = ""; for await (const chunk of req) body += chunk;
     const request = { url: req.url || "", body: body ? JSON.parse(body) : undefined }; requests.push(request);
     const next = statuses.shift();
@@ -253,7 +263,7 @@ test("the reviewer's model request is repeated after a 429 and a 503, each retry
 test("the reviewer does not repeat a 400 or 401, and the failure stays incomplete", async t => {
   for (const code of [400, 401]) {
     let hits = 0;
-    const server = createServer((_req, res) => { hits++; res.writeHead(code); res.end("{}"); });
+    const server = createServer((req, res) => { if (capacityReply(req, res)) return; hits++; res.writeHead(code); res.end("{}"); });
     server.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(async () => { server.closeAllConnections(); server.close(); await once(server, "close"); });
     const f = await candidate(t, `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`);

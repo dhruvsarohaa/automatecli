@@ -20,6 +20,9 @@ import { accountCommand } from "./account-tools";
 import { greptileEnvironment } from "./env";
 import { indexRepository } from "./repository-context";
 import { IssueService, localIssues, sortIssues } from "./project-issues";
+import { SecurityScanService, findingCheck, scanSummary, securityIssues } from "./security-scan";
+import { ContributionService } from "./contribution";
+import { followUpTask } from "./contribution-status";
 import { ProjectIntelligence } from "./project-intelligence";
 import { graphAllowed, graphMemoryEnabled, graphRecallEnabled } from "./context-policy";
 import { selectReviewer } from "./engines/selection";
@@ -35,7 +38,7 @@ import { summarizeMetrics } from "./run-metrics";
 import { candidateVerified } from "./verification";
 import { explainError } from "./user-errors";
 
-const command = z.object({ command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(60) });
+const command = z.object({ command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(60), restartPolicy: z.enum(["rerun", "manual"]).optional() });
 // Keys can be sent to any of these endpoints, so plain HTTP is only accepted on loopback.
 const endpointSchema = z.string().max(1000).refine(value => { if (!value) return true; try { modelEndpoint(value); return true; } catch { return false; } }, "Use HTTPS or loopback HTTP, without credentials or query parameters.");
 const codingConnectionSchema = z.object({ mode: z.enum(["api", "local", "account"]), provider: z.enum(["openai", "anthropic", "gemini", "openrouter", "compatible", "ollama"]), baseUrl: endpointSchema.optional(), tool: z.enum(["codex", "claude", "antigravity"]).optional(), executable: command.optional() }).refine(value => value.mode !== "local" || ["ollama", "compatible"].includes(value.provider), "Local connections require Ollama or an OpenAI-compatible server.").refine(value => value.mode !== "api" || value.provider !== "ollama", "Use the local model connection for Ollama.");
@@ -50,6 +53,7 @@ const settingsSchema = z.object({ reviewMode: z.enum(["selected-model", "greptil
   memoryBaseUrl: endpointSchema, embeddingBaseUrl: endpointSchema,
   maxAttempts: z.number().int().min(1).max(5), timeoutSeconds: z.number().int().min(30).max(1800),
   phaseTimeoutSeconds: z.record(z.string().regex(/^[a-z0-9-]{1,60}$/), z.number().int().min(1).max(1800)).optional(),
+  modelCapacity: z.strictObject({ contextTokens: z.number().int().min(512).max(1048576).optional(), outputTokens: z.number().int().positive().max(1048576).optional(), queueTimeoutSeconds: z.number().int().min(1).max(1800).optional() }).optional(),
   engineRegistry: engineRegistrySchema, reviewPolicy: z.enum(["required", "best_effort"]).optional(), codingBaseUrl: endpointSchema.optional(), modelReview: z.object({ baseUrl: endpointSchema.refine(value => !!value, "Set a reviewer endpoint."), model: z.string().trim().max(200) }).optional(), memoryPolicy: z.enum(["required", "optional", "local_only"]).optional(), learning: z.object({ enabled: z.boolean() }).optional(), codingConnection: codingConnectionSchema.optional(), accountExecutables: z.object({ codex: command.optional(), claude: command.optional(), antigravity: command.optional() }).optional() }).refine(value => !value.codingConnection || /^[\w./:-]*$/.test(value.model), "Use a model identifier without spaces or shell characters.");
 const projectSchema = z.object({ name: z.string().trim().min(1).max(100), baseBranch: z.string().min(1).max(300), setup: z.array(command).max(8), checks: z.array(command).max(8),
   runtime: z.object({ mode: z.enum(["host", "container"]), image: z.string().max(200).optional() }).optional() });
@@ -86,6 +90,7 @@ export function lightweightState(data: StoreData, offset = 0, limit = 50): Store
     imports: data.imports,
     revision: data.revision,
     persistence: data.persistence,
+    recovery: data.recovery,
     runPage: { total: data.runs.length, offset, limit, hasMore: offset + limit < data.runs.length },
     settings: data.settings,
     projects: data.projects.map(project => presentProject(project, data.settings)),
@@ -120,13 +125,21 @@ export class Api {
   workflow: Workflow;
   repositories: RepositoryConnector;
   issues: IssueService;
+  security: SecurityScanService;
+  contributions: ContributionService;
+  private publishing = new Set<string>();
+  private publicationRecoveryDirty = false;
   intelligence: ProjectIntelligence;
   imports: ProjectImports;
   folders: FolderImports;
   constructor(public store: Store, public origin: string, workflow?: Workflow, intelligence?: ProjectIntelligence) {
     this.issues = new IssueService(store.directory);
+    this.security = new SecurityScanService(store.directory);
     this.intelligence = intelligence || new ProjectIntelligence(store, undefined, undefined, this.issues);
     this.workflow = workflow || new Workflow(store);
+    this.contributions = new ContributionService(store.directory, undefined, undefined, undefined, {
+      verify: (run, project, sha) => this.workflow.validatePublication(run, project, sha),
+    });
     this.repositories = new RepositoryConnector(store.directory);
     this.imports = new ProjectImports(store, this.repositories, async (project, signal) => {
       await indexRepository(project, this.workflow.local, signal);
@@ -139,7 +152,35 @@ export class Api {
   async shutdown() {
     this.workflow.stopAdmitting();
     await Promise.all([this.intelligence.shutdown(), this.workflow.shutdown(), this.imports.shutdown(), this.folders.shutdown()]);
-    await this.store.save();
+    await this.store.close();
+  }
+  /** Restore confirmed publication receipts when the external effect outlived its state.json save. */
+  async recoverPublications() {
+    const receipts = await Promise.all(this.store.data.runs.map(async run => ({ run, saved: await this.contributions.receiptFor(run.id) })));
+    receipts.sort((a, b) => {
+      const at = (value: typeof a) => value.saved ? value.saved.mode === "publish" ? value.saved.receipt.openedAt : value.saved.receipt.at : "";
+      return at(a).localeCompare(at(b));
+    });
+    let changed = false;
+    for (const { run, saved } of receipts) {
+      if (!saved) continue;
+      if (saved.mode === "publish") {
+        if (!run.contribution) { run.contribution = saved.receipt; changed = true; }
+      } else {
+        const parent = this.store.data.runs.find(item => item.id === saved.parentRunId && item.projectId === run.projectId);
+        if (!parent?.contribution) throw new Error("A confirmed publication update has no matching parent receipt. Its journal is preserved for recovery.");
+        const previous = parent.contribution.updates || [];
+        if (!previous.some(item => item.runId === run.id && item.sha === saved.receipt.sha)) {
+          const latest = previous.map(item => item.at).sort().at(-1);
+          parent.contribution.updates = [...previous, saved.receipt];
+          if (!latest || latest <= saved.receipt.at) parent.contribution.sha = saved.receipt.sha;
+          changed = true;
+        }
+        if (run.contributionUpdate?.sha !== saved.receipt.sha) { run.contributionUpdate = { sha: saved.receipt.sha, at: saved.receipt.at }; changed = true; }
+      }
+    }
+    if (changed) this.publicationRecoveryDirty = true;
+    if (this.publicationRecoveryDirty) { await this.store.save(); this.publicationRecoveryDirty = false; }
   }
   /**
    * One row each for Git, coding, review and memory. A row is "ready" only when the thing a run needs was actually tried: a model on this machine is
@@ -218,7 +259,7 @@ export class Api {
       }
       if (req.method === "GET" && (route === "/api/state" || route === "/api/state/lightweight")) {
         const lightweight = route === "/api/state/lightweight" || url.searchParams.get("lightweight") === "true";
-        return json(res, 200, lightweight ? lightweightState({ ...this.store.data, persistence: this.store.persistence }) : { ...this.store.data, projects: this.store.data.projects.map(project => presentProject(project, this.store.data.settings)) });
+        return json(res, 200, lightweight ? lightweightState({ ...this.store.data, persistence: this.store.persistence, recovery: this.store.recovery }) : { ...this.store.data, persistence: this.store.persistence, recovery: this.store.recovery, projects: this.store.data.projects.map(project => presentProject(project, this.store.data.settings)) });
       }
       if (req.method === "GET" && route === "/api/metrics") {
         const projectId = url.searchParams.get("projectId");
@@ -385,6 +426,12 @@ export class Api {
         const recorded = attachRecordedChecks(overview.summary, overview.claimEvidence, this.workflow.local.recordedEvidence(project.id, overview.commitSha), overview.commitSha);
         return json(res, 200, { ...overview, summary: analysis?.summary || recorded.summary, claimEvidence: analysis?.summary ? analysis.claimEvidence || [] : recorded.claimEvidence, analysis, memory: this.workflow.local.contextRevision(project.id), tests: this.workflow.local.tests(project.id, "all", 1).counts });
       }
+      const scanRoute = route.match(/^\/api\/projects\/([\w-]+)\/security-scan$/);
+      if (req.method === "POST" && scanRoute) {
+        const project = this.store.data.projects.find(p => p.id === scanRoute[1]);
+        if (!project) return json(res, 404, { error: "Repository not found." });
+        return json(res, 200, scanSummary(await this.security.scan(project)));
+      }
       const insightsRoute = route.match(/^\/api\/projects\/([\w-]+)\/(issues|tests|memory\/index)$/);
       if (req.method === "GET" && insightsRoute) {
         const project = this.store.data.projects.find(p => p.id === insightsRoute[1]);
@@ -392,14 +439,14 @@ export class Api {
         const limit = z.coerce.number().int().min(1).max(100).parse(url.searchParams.get("limit") || 20);
         const offset = z.coerce.number().int().min(0).max(100000).parse(url.searchParams.get("offset") || 0);
         if (insightsRoute[2] === "issues") {
-          const [snapshot, github] = await Promise.all([indexRepository(project, this.workflow.local), this.issues.github(project, url.searchParams.get("refresh") === "true")]);
+          const [snapshot, github, scan] = await Promise.all([indexRepository(project, this.workflow.local), this.issues.github(project, url.searchParams.get("refresh") === "true"), this.security.latest(project)]);
           const difficulty = z.enum(["all", "easy", "medium", "hard"]).parse(url.searchParams.get("difficulty") || "all");
-          const source = z.enum(["all", "github", "local"]).parse(url.searchParams.get("source") || "all");
-          const issues = sortIssues([...github.issues, ...localIssues(project, this.store.data.runs, snapshot)]);
+          const source = z.enum(["all", "github", "local", "security"]).parse(url.searchParams.get("source") || "all");
+          const issues = sortIssues([...github.issues, ...securityIssues(scan), ...localIssues(project, this.store.data.runs, snapshot)]);
           const available = url.searchParams.get("available") === "true";
-          const filtered = issues.filter(issue => (!available || issue.source === "github" && !issue.assigned && !issue.locked) && (difficulty === "all" || issue.difficulty === difficulty) && (source === "all" || (source === "github" ? issue.source === "github" : issue.source !== "github")));
+          const filtered = issues.filter(issue => (!available || issue.source === "github" && !issue.assigned && !issue.locked) && (difficulty === "all" || issue.difficulty === difficulty) && (source === "all" || (source === "github" || source === "security" ? issue.source === source : issue.source !== "github" && issue.source !== "security")));
           const { issues: githubIssues, ...githubState } = github;
-          return json(res, 200, { issues: filtered.slice(offset, offset + limit), total: filtered.length, counts: Object.fromEntries(["easy", "medium", "hard"].map(level => [level, issues.filter(issue => issue.difficulty === level).length])), github: { ...githubState, count: githubIssues.length } });
+          return json(res, 200, { issues: filtered.slice(offset, offset + limit), total: filtered.length, counts: Object.fromEntries(["easy", "medium", "hard"].map(level => [level, issues.filter(issue => issue.difficulty === level).length])), github: { ...githubState, count: githubIssues.length }, security: scanSummary(scan) });
         }
         if (insightsRoute[2] === "tests") {
           this.workflow.local.reconcile(this.store.data, project.id);
@@ -451,11 +498,25 @@ export class Api {
       }
       if (req.method === "POST" && route === "/api/runs") {
         if (this.folders.busy()) throw new Error("Wait for the folder operation to finish before starting a run.");
-        const input = z.object({ projectId: z.string(), task: z.string().trim().min(3).max(12_000), kind: z.enum(["change", "ask"]).optional() })
+        const input = z.object({ projectId: z.string(), task: z.string().trim().min(3).max(12_000), kind: z.enum(["change", "ask"]).optional(), securityPackage: z.string().trim().min(1).max(200).optional(), followUpOf: z.string().max(100).optional() })
           .refine(value => value.kind === "ask" || value.task.length >= 10, "Describe the coding change in at least 10 characters.").parse(await body(req));
         const project = this.store.data.projects.find(p => p.id === input.projectId);
         if (!project) return json(res, 404, { error: "Choose a connected repository." });
-        return json(res, 201, await this.workflow.create(project, input.task, input.kind));
+        // A fix started from a scan finding carries that finding as a check, so the run shows it present at baseline and gone on the candidate.
+        const proof = input.securityPackage && input.kind !== "ask" ? findingCheck(await this.security.latest(project), project, input.securityPackage) : null;
+        if (input.securityPackage && input.kind !== "ask" && !proof) throw new Error("This dependency finding has no current source-bound verification. Run a new dependency scan before starting its repair.");
+        const parent = input.followUpOf && input.kind !== "ask" ? this.store.data.runs.find(r => r.id === input.followUpOf && r.projectId === project.id && r.contribution) : undefined;
+        if (input.followUpOf && input.kind !== "ask" && !parent) throw new Error("The pull request this follows could not be found for this repository.");
+        if (parent) {
+          const current = await this.contributions.sync(parent.contribution!);
+          parent.contribution!.status = current;
+          await this.store.save();
+          if (["closed", "merged"].includes(current.state)) throw new Error(`Pull request #${parent.contribution!.number} is ${current.state}. Refresh Contributions before starting a follow-up.`);
+          if (!current.headSha || current.headSha !== parent.contribution!.sha) throw new Error("The pull request branch moved outside this workspace. Its current revision needs verification before starting a follow-up.");
+        }
+        const created = await this.workflow.create(project, input.task, input.kind, proof ? [proof] : [], parent?.contribution!.sha);
+        if (parent) { created.followUpOf = parent.id; await this.store.save(); }
+        return json(res, 201, created);
       }
       if (req.method === "POST" && route === "/api/runs/verify") {
         if (this.folders.busy()) throw new Error("Wait for the folder operation to finish before starting a run.");
@@ -463,6 +524,58 @@ export class Api {
         const project = this.store.data.projects.find(p => p.id === input.projectId);
         if (!project) return json(res, 404, { error: "Choose a connected repository." });
         return json(res, 201, await this.workflow.createVerify(project, { head: input.head, base: input.base }));
+      }
+      if (route === "/api/contributions" || route === "/api/contributions/refresh") {
+        await this.recoverPublications();
+        const opened = () => this.store.data.runs.filter(r => r.contribution);
+        const list = (errors: Record<string, string> = {}) => ({ items: opened().map(r => ({ runId: r.id, projectId: r.projectId, projectName: r.projectName, task: r.task.split(/\r?\n/)[0].slice(0, 200), contribution: r.contribution!,
+          followUpTask: r.contribution!.status ? followUpTask(r.contribution!, r.contribution!.status) : "", error: errors[r.id] })) });
+        if (req.method === "GET" && route === "/api/contributions") return json(res, 200, list());
+        if (req.method === "POST" && route === "/api/contributions/refresh") {
+          const errors: Record<string, string> = {};
+          // One at a time, and only pull requests that can still change.
+          for (const r of opened().filter(r => r.contribution!.status?.state !== "merged").slice(0, 60)) {
+            try { r.contribution!.status = await this.contributions.sync(r.contribution!); } catch (failure) { errors[r.id] = (failure as Error).message.slice(0, 300); }
+          }
+          await this.store.save();
+          return json(res, 200, list(errors));
+        }
+      }
+      const contributionRoute = route.match(/^\/api\/runs\/([\w-]+)\/contribution$/);
+      if (contributionRoute && (req.method === "GET" || req.method === "POST")) {
+        await this.recoverPublications();
+        const run = this.store.data.runs.find(r => r.id === contributionRoute[1]);
+        if (!run) return json(res, 404, { error: "Run not found." });
+        const project = this.store.data.projects.find(p => p.id === run.projectId);
+        if (!project) return json(res, 404, { error: "Repository not found." });
+        if (run.followUpOf) {
+          const parent = this.store.data.runs.find(r => r.id === run.followUpOf);
+          if (req.method === "GET") return json(res, 200, await this.contributions.previewUpdate(run, parent, project));
+          const input = z.object({ action: z.literal("prepare").optional(), title: z.string().trim().min(5).max(200), confirm: z.literal(true).optional(), operationDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), policyDigest: z.string().regex(/^[a-f0-9]{64}$/), policyConfirmed: z.boolean().optional(), claSigned: z.boolean().optional() })
+            .refine(value => value.action === "prepare" || value.confirm === true && Boolean(value.operationDigest), "Publication requires explicit approval of a prepared operation.").parse(await body(req));
+          if (this.publishing.has(run.id)) throw new Error("This commit is already being pushed.");
+          this.publishing.add(run.id);
+          try {
+            if (input.action === "prepare") return json(res, 200, await this.contributions.prepareUpdate(run, parent, project, { ...input, message: input.title }));
+            const pushed = await this.contributions.update(run, parent, project, { ...input, message: input.title });
+            if (!parent!.contribution!.updates?.some(item => item.at > pushed.at)) parent!.contribution!.sha = pushed.sha;
+            if (!parent!.contribution!.updates?.some(item => item.runId === pushed.runId && item.sha === pushed.sha)) parent!.contribution!.updates = [...(parent!.contribution!.updates || []), pushed];
+            run.contributionUpdate = { sha: pushed.sha, at: pushed.at }; run.updatedAt = pushed.at; await this.store.save();
+            return json(res, 201, { ...parent!.contribution!, updated: true });
+          } finally { this.publishing.delete(run.id); }
+        }
+        if (req.method === "GET") return json(res, 200, await this.contributions.preview(run, project));
+        // Opening a pull request is public and cannot be taken back, so the request must carry the approved text and an explicit confirmation.
+        const input = z.object({ action: z.literal("prepare").optional(), title: z.string().trim().min(5).max(200), body: z.string().max(20_000).refine(value => value.trim().length >= 20, "Describe the contribution in at least 20 characters."), confirm: z.literal(true).optional(), operationDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), policyDigest: z.string().regex(/^[a-f0-9]{64}$/), policyConfirmed: z.boolean().optional(), claSigned: z.boolean().optional() })
+          .refine(value => value.action === "prepare" || value.confirm === true && Boolean(value.operationDigest), "Publication requires explicit approval of a prepared operation.").parse(await body(req));
+        if (this.publishing.has(run.id)) throw new Error("A pull request is already being opened for this run.");
+        this.publishing.add(run.id);
+        try {
+          if (input.action === "prepare") return json(res, 200, await this.contributions.prepare(run, project, input));
+          run.contribution = await this.contributions.publish(run, project, input); run.updatedAt = new Date().toISOString(); await this.store.save();
+        }
+        finally { this.publishing.delete(run.id); }
+        return json(res, 201, run.contribution);
       }
       const runRoute = route.match(/^\/api\/runs\/([\w-]+)\/action$/);
       if (req.method === "POST" && runRoute) {
@@ -533,6 +646,17 @@ export class Api {
         return json(res, 200, { envFile: path.join(root, ".env.local"), keys: ["GOOGLE_API_KEY", "OPENAI_API_KEY", "AUTOMATECLI_REVIEW_API_KEY", "NEO4J_URI", "NEO4J_PASSWORD"].map(name => ({ name, present: Boolean(process.env[name]) })) });
       }
       const artifactRoute = route.match(/^\/api\/runs\/([\w-]+)\/patch$/);
+      const folderRecoveryRoute = route.match(/^\/api\/runs\/([\w-]+)\/folder-recovery$/);
+      if (folderRecoveryRoute) {
+        const run = this.store.data.runs.find(item => item.id === folderRecoveryRoute[1]);
+        if (!run) return json(res, 404, { error: "Run not found." });
+        if (req.method === "GET") return json(res, 200, { operations: await this.folders.recoveries(run) });
+        if (req.method === "POST") {
+          if (this.workflow.busy() || this.folders.busy()) throw Error("Wait for the active operation before restoring original files.");
+          const input = z.strictObject({ confirmed: z.literal(true), operationId: z.string().uuid(), expectedRevision: z.number().int().nonnegative(), expectedDigest: z.string().regex(/^[a-f0-9]{64}$/), candidateSha: z.string().regex(/^[a-f0-9]{40,64}$/), snapshotId: z.string().uuid() }).parse(await body(req));
+          return json(res, 200, await this.folders.recover(run, input));
+        }
+      }
       const folderResultRoute = route.match(/^\/api\/runs\/([\w-]+)\/(folder-export|folder-apply)$/);
       if (folderResultRoute) {
         const run = this.store.data.runs.find(item => item.id === folderResultRoute[1]);

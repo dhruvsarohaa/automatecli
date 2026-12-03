@@ -46,20 +46,20 @@ const statusAdvice = (status: number, context: ErrorContext): string => {
   const ollama = context.provider === "ollama";
   const model = context.model ?? "the selected model", host = hostOf(context.endpoint);
   if (status === 404) return ollama
-    ? `HTTP 404, model not found or wrong endpoint. Run "ollama pull ${model.replace(/^ollama(?:_chat)?\//, "")}" or pick an installed model in Engines, and check the endpoint${host ? ` (${host})` : ""} is Ollama's address.`
-    : `HTTP 404, model not found or wrong endpoint. Check ${model} and the endpoint${host ? ` (${host})` : ""} in Engines.`;
-  if (status === 401 || status === 403) return `HTTP ${status}, the API key is missing, wrong or not allowed to use ${model}. Check the key in Engines.`;
+    ? `HTTP 404, model not found or wrong endpoint. Run "ollama pull ${model.replace(/^ollama(?:_chat)?\//, "")}" or pick an installed model in Connections, and check the endpoint${host ? ` (${host})` : ""} is Ollama's address.`
+    : `HTTP 404, model not found or wrong endpoint. Check ${model} and the endpoint${host ? ` (${host})` : ""} in Connections.`;
+  if (status === 401 || status === 403) return `HTTP ${status}, the API key is missing, wrong or not allowed to use ${model}. Check the key in Connections.`;
   if (status === 429) return "HTTP 429, a rate limit or quota was hit. Wait a minute and run again, or switch to another model.";
   if (status === 400 || status === 422) return `HTTP ${status}, the server rejected the request. ${model} may not support this kind of request, or its context window is too small for this task.`;
   if (status >= 500) return `HTTP ${status}, the model service is failing or still loading ${model}. Try again shortly; if it keeps happening, check the server's own log.`;
-  return `HTTP ${status}. Check ${model} and the endpoint in Engines.`;
+  return `HTTP ${status}. Check ${model} and the endpoint in Connections.`;
 };
 
 /** Output tail of a failed Aider run, mapped to the same advice. Aider reports model errors only as text. */
 function aiderOutput(message: string, context: ErrorContext): string | undefined {
   if (!/^Aider exited with code/i.test(message)) return undefined;
   const ctx = { ...context, tool: "Aider" };
-  if (/APIConnectionError|Connection refused|ConnectError|Max retries exceeded|actively refused|getaddrinfo/i.test(message)) return `${where(ctx)} Aider could not reach the model server. ${context.provider === "ollama" ? "Start Ollama (ollama serve) and run again." : "Check that the server is running and the endpoint is right in Engines."}`;
+  if (/APIConnectionError|Connection refused|ConnectError|Max retries exceeded|actively refused|getaddrinfo/i.test(message)) return `${where(ctx)} Aider could not reach the model server. ${context.provider === "ollama" ? "Start Ollama (ollama serve) and run again." : "Check that the server is running and the endpoint is right in Connections."}`;
   // Bare numbers are ambiguous in a log tail, so a status only counts when it follows a word like "status" or "HTTP".
   const http = (codes: string) => new RegExp(`(?:status(?:[_ ]code)?|HTTP(?:/[\\d.]+)?|error)\\W{0,3}(?:${codes})\\b`, "i");
   if (/NotFoundError|model ['"]?[\w./:-]+['"]? not found/i.test(message) || http("404").test(message)) return `${where(ctx)} Aider's model server answered ${statusAdvice(404, context)}`;
@@ -86,24 +86,24 @@ export function explainError(error: unknown, context: ErrorContext = {}): string
   }
   const generic = /^(?:the operation was aborted due to timeout|this operation was aborted|the operation was aborted|operation timed out|aborted)\.?$/i.test(message.trim()) || !message.trim();
   if (value.name === "TimeoutError" && generic || value.name === "AbortError" && generic || generic && chain.some(item => item.name === "TimeoutError")) {
-    return `${where(context)} the model did not finish in time (request timed out). ${context.provider === "ollama" ? "A large local model can take minutes to load on its first request; run it once in Ollama, or raise the timeout in Engines." : "Check the server is responding, or raise the timeout in Engines."}`;
+    return `${where(context)} the model did not finish in time (request timed out). ${context.provider === "ollama" ? "A large local model can take minutes to load on its first request; run it once in Ollama, or raise the timeout in Connections." : "Check the server is responding, or raise the timeout in Connections."}`;
   }
   const network = new Set(["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
   if ((value.name === "TypeError" && /^fetch failed$/i.test(message.trim())) || (code && network.has(code) && !/^Cannot launch /.test(message))) {
     const refused = code === "ECONNREFUSED" || /ECONNREFUSED/.test(message);
     const missing = code === "ENOTFOUND" || code === "EAI_AGAIN";
     const advice = refused && context.provider === "ollama" ? "Ollama is not running there. Start it (ollama serve or the Ollama app) and run again."
-      : refused ? "Nothing is listening at that address. Start the model server, or correct the endpoint in Engines."
-      : missing ? "The host name could not be found. Check the endpoint spelling in Engines and your network."
-      : "The connection dropped or timed out. Check the server is running, and the endpoint in Engines.";
+      : refused ? "Nothing is listening at that address. Start the model server, or correct the endpoint in Connections."
+      : missing ? "The host name could not be found. Check the endpoint spelling in Connections and your network."
+      : "The connection dropped or timed out. Check the server is running, and the endpoint in Connections.";
     return `${where(context)} could not reach ${host ?? "the model server"}${code ? ` (${code})` : ""}. ${advice}`;
   }
   const launch = message.match(/^Cannot launch (.+?): /);
   if (launch || ((code === "ENOENT" || code === "EACCES" || code === "EPERM") && /^spawn/.test(value.syscall ?? "") ) || /^spawn \S+ (?:ENOENT|EACCES|EPERM)/.test(message)) {
     const command = launch?.[1] ?? value.path ?? message.match(/^spawn (\S+)/)?.[1] ?? context.tool ?? "the command";
     const tool = context.tool && context.tool !== command ? `${context.tool} (${command})` : command;
-    if (/EACCES|EPERM/.test(message) || code === "EACCES" || code === "EPERM") return `${where(context)} Cannot launch ${tool}: it was found but is not allowed to run (spawn ${command} ${code === "EPERM" || /EPERM/.test(message) ? "EPERM" : "EACCES"}). Check its file permissions or antivirus, or set a different path in Engines.`;
-    if (/ENOENT/.test(message) || code === "ENOENT") return `${where(context)} Cannot launch ${tool}: it is not installed or not on PATH. Install it, or set its full path in Engines (Repository settings for a check command).`;
+    if (/EACCES|EPERM/.test(message) || code === "EACCES" || code === "EPERM") return `${where(context)} Cannot launch ${tool}: it was found but is not allowed to run (spawn ${command} ${code === "EPERM" || /EPERM/.test(message) ? "EPERM" : "EACCES"}). Check its file permissions or antivirus, or set a different path in Connections.`;
+    if (/ENOENT/.test(message) || code === "ENOENT") return `${where(context)} Cannot launch ${tool}: it is not installed or not on PATH. Install it, or set its full path in Connections (Repository settings for a check command).`;
   }
   // A parse error is only a model reply when the caller says a model was in use; a bad request body is not.
   const modelStep = Boolean(context.model || context.endpoint);

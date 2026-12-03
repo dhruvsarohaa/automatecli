@@ -98,7 +98,7 @@ export class LocalMemory {
   }
   indexRun(run: Run, project: Project) {
     if (run.kind === "verify") return; // Judging someone else's patch is not project knowledge.
-    const signature = createHash("sha256").update(JSON.stringify([run.updatedAt, run.status, run.attempt, run.memoryNote, run.checks.map(check => [check.at, check.code, check.error, check.commitSha]), run.reviewedSha, run.candidateSha, run.reviewError, run.phases, project.pinnedMemories])).digest("hex");
+    const signature = createHash("sha256").update(JSON.stringify([run.updatedAt, run.status, run.attempt, run.memoryNote, run.checks.map(check => [check.at, check.code, check.error, check.commitSha]), run.reviewedSha, run.candidateSha, run.reviewError, run.reviewEvidence, run.integrity, run.verify?.integrity, run.phases, project.pinnedMemories])).digest("hex");
     if (this.versions.get(run.id) === signature) return;
     const documents: MemoryDocument[] = [];
     const common = { projectId: project.id, runId: run.id, commitSha: run.reviewedSha || run.candidateSha || run.baseSha, updatedAt: run.updatedAt };

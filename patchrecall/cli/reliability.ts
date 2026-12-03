@@ -9,6 +9,8 @@ import { Store, getDataRoot, root as appRoot } from "../server/store";
 import { Workflow } from "../server/workflow";
 import { inspectProject } from "../server/projects";
 import { loadCredentials } from "../server/credentials";
+import { LocalSecretResolver } from "../server/adapters/local-secrets";
+import type { SecretResolver } from "../server/ports";
 import { git, redact } from "../server/process";
 import { effectiveCodingConnection } from "../server/context-policy";
 import { describeReviewer } from "../server/reviewer-route";
@@ -64,6 +66,8 @@ export type ReliabilityDeps = {
   reviewEngine?: ReviewEngine;
   memory?: MemoryEngine;
   textGenerator?: TextGenerator;
+  /** An explicit execution context overrides the selected app profile's local resolver. */
+  secrets?: SecretResolver;
   temporaryRoot?: string;
   log?: (line: string) => void;
 };
@@ -123,17 +127,18 @@ export async function runOnce(context: RunContext): Promise<ReliabilityRecord> {
     finishedWithoutInfraError: false, outcome: "infra_error", runStatus: "unknown", failure: null, retries: { total: 0, byCause: {} }, lastEvents: [], environment: environmentOf(settings),
   };
   const root = await mkdtemp(path.join(deps.temporaryRoot ?? tmpdir(), "automatecli-reliability-"));
-  let workflow: Workflow | undefined, run: Run | undefined, timedOut = false, finishError: string | undefined;
+  let workflow: Workflow | undefined, run: Run | undefined, store: Store | undefined, timedOut = false, finishError: string | undefined;
   let timer: NodeJS.Timeout | undefined;
   try {
     const repository = path.join(root, "project");
     await createFixtureRepository(repository);
-    const store = new Store(path.join(root, "store")); await store.load();
+    store = new Store(path.join(root, "store")); await store.load();
     store.data.settings = settings;
     const project: Project = await inspectProject(repository);
     Object.assign(project, { name: "reliability-fixture", autoConfigure: false, setup: [], checks: [{ ...FIXTURE.check, args: [...FIXTURE.check.args] }], smartContext: false, contextPolicy: "public", visibility: "public" });
     store.data.projects = [project]; await store.save();
-    workflow = new Workflow(store, deps.memory, deps.repairEngine, deps.reviewEngine, deps.textGenerator);
+    workflow = new Workflow(store, deps.memory, deps.repairEngine, deps.reviewEngine, deps.textGenerator,
+      { secrets: deps.secrets ?? new LocalSecretResolver(path.resolve(deps.appDataDirectory ?? getDataRoot())) });
     const deadline = started + context.runTimeoutMs;
     const settle = async (task: Promise<void> | undefined) => {
       if (!task) return;
@@ -157,6 +162,7 @@ export async function runOnce(context: RunContext): Promise<ReliabilityRecord> {
   } finally {
     clearTimeout(timer);
     await workflow?.shutdown().catch(() => {});
+    await store?.close().catch(error => { record.finishedWithoutInfraError = false; record.outcome = "infra_error"; record.failure = { class: "unknown", phase: "shutdown", message: redact((error as Error).message).slice(0, 600) }; });
     await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }).catch(() => {});
     record.endedAt = new Date().toISOString(); record.durationMs = Date.now() - started;
   }
@@ -451,7 +457,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
       let settings: Settings | undefined = deps.settings, problem: string | undefined;
       try { settings ??= (await savedState(appData)).settings; } catch { /* The plan still prints. */ }
       if (settings && effectiveCodingConnection(settings)?.mode === "account" && !options.allowAccountCli) problem = "the saved settings use an account CLI as the coding agent. Pass --allow-account-cli to accept that.";
-      if (settings && !settings.model.trim() && effectiveCodingConnection(settings)?.mode !== "account") problem = "no coding model is configured. Choose one in Engines first.";
+      if (settings && !settings.model.trim() && effectiveCodingConnection(settings)?.mode !== "account") problem = "no coding model is configured. Choose one in Connections first.";
       out(planText(settings && reliabilitySettings(settings, options), options, appData, outDirectory, problem));
       return 0;
     }

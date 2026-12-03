@@ -1,6 +1,7 @@
 import "./env";
-import { mkdir, readFile, writeFile, rename, chmod, unlink, open, readdir, copyFile } from "node:fs/promises";
+import { mkdir, readFile, rename, chmod, unlink, open, readdir, copyFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Settings, StoreData } from "./types";
 import type { Run } from "./types";
@@ -8,6 +9,9 @@ import { interruptImplementation } from "./implementation-plan";
 import { redact } from "./process";
 import { addTiming, beginTiming, emptyStats } from "./run-metrics";
 import { projectSource } from "./project-capabilities";
+import { storeSchemaIssues, validateStoreSchema } from "./store-schema";
+import { claimFileLock, claimStoreOwner } from "./store-lock";
+export { validateStoreSchema } from "./store-schema";
 
 import { fileURLToPath } from "node:url";
 
@@ -23,7 +27,7 @@ export function getDataRoot(): string {
 }
 
 export const dataRoot = getDataRoot();
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 function compatibleSettings(configured: Settings): Settings {
   const legacyGraph = configured.memoryMode === undefined && (configured.memoryPolicy !== undefined || Boolean(configured.memoryModel || configured.embeddingModel));
@@ -36,8 +40,10 @@ function compatibleSettings(configured: Settings): Settings {
   };
 }
 
-export function migrateStoreData(data: StoreData): StoreData {
+export function migrateStoreData(data: StoreData, options: { recoverInterrupted?: boolean } = {}): StoreData {
   if ((data.schemaVersion || 0) > CURRENT_SCHEMA_VERSION) throw new Error("This data was written by a newer AutomateCLI version. Update the app before opening it.");
+  const issues = storeSchemaIssues(data);
+  if (issues.length) throw Error(`Saved state is invalid: ${issues.join("; ")}`);
   const configured = data.settings;
   data.settings = compatibleSettings(configured);
   if (!data.schemaVersion) {
@@ -49,7 +55,7 @@ export function migrateStoreData(data: StoreData): StoreData {
     }
   }
   data.imports ||= [];
-  for (const operation of data.imports) if (operation.status === "running") {
+  for (const operation of data.imports) if (options.recoverInterrupted !== false && operation.status === "running") {
     operation.status = "interrupted";
     operation.error = "The app stopped during this import. Any staging directory is preserved; retry the connection.";
     operation.updatedAt = new Date().toISOString();
@@ -101,25 +107,41 @@ export function defaults(): Settings {
   };
 }
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    const err = error as NodeJS.ErrnoException;
-    return err.code === "EPERM";
-  }
+const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
+const backupTime = (file: string) => Number(/^state-(\d+)/.exec(file)?.[1] || 0);
+const newestBackupsFirst = (left: string, right: string) => backupTime(right) - backupTime(left) || right.localeCompare(left);
+export class StoreRecoveryError extends Error {
+  constructor(message: string, public readonly stateFile: string) { super(message); this.name = "StoreRecoveryError"; }
 }
-
-export function validateStoreSchema(data: unknown): data is StoreData {
-  if (!data || typeof data !== "object") return false;
-  const candidate = data as Partial<StoreData>;
-  if (!candidate.settings || typeof candidate.settings !== "object") return false;
-  if (!Array.isArray(candidate.projects)) return false;
-  if (!Array.isArray(candidate.runs)) return false;
-  if (candidate.schemaVersion !== undefined && (!Number.isInteger(candidate.schemaVersion) || candidate.schemaVersion < 0)) return false;
-  if (candidate.imports !== undefined && !Array.isArray(candidate.imports)) return false;
-  return true;
+function assertCompatible(value: unknown) {
+  if (value && typeof value === "object") {
+    const version = (value as { schemaVersion?: unknown }).schemaVersion;
+    if (typeof version === "number" && version > CURRENT_SCHEMA_VERSION) throw Error("This data was written by a newer AutomateCLI version. Update the app before opening it. The state and backups were left unchanged.");
+    if (version !== undefined && (typeof version !== "number" || !Number.isInteger(version) || version < 0)) throw Error("This data uses an unknown AutomateCLI schema version. The state and backups were left unchanged; use a compatible app to recover it.");
+    const runs = (value as { runs?: unknown }).runs;
+    if (Array.isArray(runs) && runs.some(run => run?.metrics?.version > 1)) throw Error("This data contains a newer AutomateCLI metrics version. Update the app before opening it. The state and backups were left unchanged.");
+    const commandGroups: unknown[] = [];
+    const collectSettings = (settings: any) => {
+      if (!settings || typeof settings !== "object") return;
+      commandGroups.push(settings.aider, settings.greptile, settings.python, settings.codingConnection?.executable, ...Object.values(settings.accountExecutables || {}));
+    };
+    collectSettings((value as StoreData).settings);
+    const projects = (value as StoreData).projects;
+    if (Array.isArray(projects)) for (const project of projects) {
+      if (Array.isArray(project?.setup)) commandGroups.push(...project.setup);
+      if (Array.isArray(project?.checks)) commandGroups.push(...project.checks);
+    }
+    if (Array.isArray(runs)) for (const run of runs) {
+      collectSettings(run?.settings);
+      if (Array.isArray(run?.validationSetup)) commandGroups.push(...run.validationSetup);
+      if (Array.isArray(run?.baseline?.plan)) commandGroups.push(...run.baseline.plan);
+      for (const checks of [run?.checks, run?.baseline?.checks]) if (Array.isArray(checks)) commandGroups.push(...checks.map(check => check?.command));
+    }
+    if (commandGroups.some(command => {
+      const capability = (command as any)?.runnerCapability;
+      return capability && typeof capability === "object" && (capability.id !== "npm-advisory-check" || capability.version !== 1);
+    })) throw Error("This data uses an unknown AutomateCLI runner capability or version. The state and backups were left unchanged; use a compatible app to recover it.");
+  }
 }
 
 export class Store {
@@ -132,10 +154,23 @@ export class Store {
   private pendingEvents: { runId: string; event: Run["events"][number] }[] = [];
   private saveParticipants = new Set<Run>();
   private persistenceMeasurements = emptyStats();
+  private ownerRelease?: () => Promise<void>;
+  private expectedStateDigest?: string;
+  private loaded = false;
+  private closed = false;
+  private readonly readOnly: boolean;
+  recovery?: { restoredFrom: string; preservedState?: string; reason: string };
   persistence: NonNullable<StoreData["persistence"]> = { status: "healthy", measurements: this.persistenceMeasurements };
 
-  constructor(directory?: string) {
+  constructor(directory?: string, options: { readOnly?: boolean } = {}) {
     this.directory = directory ? path.resolve(directory) : getDataRoot();
+    this.readOnly = options.readOnly === true;
+  }
+
+  /** Adapter preflight: refuse a write before it can mutate the live local records. */
+  assertWritable(): void {
+    if (this.closed || this.readOnly) throw Error("This Store cannot write after closing or in read-only mode.");
+    if (!this.loaded || !this.ownerRelease) throw Error("Load the Store before writing so writer ownership is established.");
   }
 
   get lockFile(): string {
@@ -152,69 +187,47 @@ export class Store {
 
   async acquireLock(timeoutMs = 5000): Promise<() => Promise<void>> {
     await mkdir(this.directory, { recursive: true });
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      try {
-        const handle = await open(this.lockFile, "wx");
-        const lockInfo = JSON.stringify({ pid: process.pid, createdAt: Date.now() });
-        await handle.writeFile(lockInfo, "utf8");
-        await handle.sync();
-        await handle.close();
-        let released = false;
-        return async () => {
-          if (released) return;
-          released = true;
-          try {
-            await unlink(this.lockFile);
-          } catch {
-            // ignore unlink error on cleanup
-          }
-        };
-      } catch (error: unknown) {
-        const err = error as NodeJS.ErrnoException;
-        if (err.code === "EEXIST") {
-          try {
-            const raw = await readFile(this.lockFile, "utf8");
-            const parsed = JSON.parse(raw);
-            const lockAge = Date.now() - (parsed.createdAt || 0);
-            if (typeof parsed.pid === "number" && (!isPidAlive(parsed.pid) || lockAge > 30_000)) {
-              await unlink(this.lockFile);
-              continue;
-            }
-          } catch {
-            await unlink(this.lockFile).catch(() => {});
-            continue;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        } else {
-          throw error;
-        }
-      }
-    }
-    throw new Error(`Timeout waiting for Store lock on ${this.lockFile}`);
+    return claimFileLock(this.lockFile, timeoutMs);
   }
 
   async load(): Promise<void> {
-    await mkdir(this.directory, { recursive: true });
-    const release = await this.acquireLock();
+    if (this.closed) throw Error("This Store has been closed.");
+    this.recovery = undefined;
+    if (!this.readOnly && !this.ownerRelease) this.ownerRelease = await claimStoreOwner(this.directory, this);
+    let release = async () => {};
     try {
+      if (!this.readOnly) release = await this.acquireLock();
       if (existsSync(this.stateFile)) {
+        const raw = await readFile(this.stateFile, "utf8");
+        this.expectedStateDigest = digest(raw);
+        let parsed: unknown;
         try {
-          const raw = await readFile(this.stateFile, "utf8");
-          const parsed = JSON.parse(raw);
-          if (validateStoreSchema(parsed)) {
-            this.data = parsed;
-          } else {
-            await this.quarantineCorruptState("Schema validation failed");
+          parsed = JSON.parse(raw);
+        } catch (error) {
+          if (this.readOnly) throw new StoreRecoveryError(`Saved state is not valid JSON. Open the app to restore a backup. ${this.stateFile}`, this.stateFile);
+          await this.quarantineCorruptState(error instanceof Error ? error.message : "JSON parse failed");
+        }
+        if (parsed !== undefined) {
+          assertCompatible(parsed);
+          const issues = storeSchemaIssues(parsed);
+          if (!issues.length) this.data = parsed as StoreData;
+          else {
+            if (this.readOnly) throw new StoreRecoveryError(`Saved state needs recovery: ${issues.join("; ")}`, this.stateFile);
+            await this.quarantineCorruptState(issues.join("; "));
           }
-        } catch (readErr) {
-          await this.quarantineCorruptState(readErr instanceof Error ? readErr.message : "JSON parse failed");
         }
       } else {
-        this.data = { settings: defaults(), projects: [], runs: [] };
+        if ((await this.listBackups()).length) {
+          if (this.readOnly || !await this.restoreLatestBackup()) throw new StoreRecoveryError(`The primary state is missing and needs backup recovery: ${this.stateFile}`, this.stateFile);
+          this.recovery = { restoredFrom: this.recovery!.restoredFrom, reason: "Primary state is missing; restored an interrupted write from backup." };
+        } else {
+          this.data = { settings: defaults(), projects: [], runs: [] };
+        }
+        this.expectedStateDigest = undefined;
       }
-
-      this.data = migrateStoreData(this.data);
+      if (!this.readOnly && (this.data.schemaVersion || 0) < CURRENT_SCHEMA_VERSION && existsSync(this.stateFile)) await this.preserveMigrationSource();
+      this.data = migrateStoreData(this.data, { recoverInterrupted: !this.readOnly });
+      if (this.readOnly) { this.loaded = true; return; }
       for (const run of this.data.runs) {
         if (/^[\w-]+$/.test(run.id) && !existsSync(path.join(this.directory, "runs", run.id, "events.jsonl"))) {
           for (const event of run.events || []) this.pendingEvents.push({ runId: run.id, event });
@@ -230,55 +243,68 @@ export class Store {
         }
       }
       await this.saveInternal();
+      this.loaded = true;
+    } catch (error) {
+      this.persistence = { ...this.persistence, status: "error", error: redact(error instanceof Error ? error.message : String(error)).slice(0, 1000) };
+      if (!this.loaded) { await this.ownerRelease?.(); this.ownerRelease = undefined; }
+      throw error;
     } finally {
       await release();
     }
   }
 
   private async quarantineCorruptState(reason: string): Promise<void> {
-    const corruptFile = path.join(this.directory, `state.corrupt-${Date.now()}.json`);
-    try {
-      await rename(this.stateFile, corruptFile);
-    } catch {
-      // ignore rename failure
-    }
+    // Find a valid compatible backup first. If none exists, preserve the exact
+    // primary file in place and report an error instead of writing empty history.
     const restored = await this.restoreLatestBackup();
-    if (!restored) {
-      this.data = { settings: defaults(), projects: [], runs: [] };
-    }
+    if (!restored) throw new StoreRecoveryError(`Saved state cannot be opened (${reason}). No valid backup is available. The original file was preserved at ${this.stateFile}; restore a known-good backup before retrying.`, this.stateFile);
+    const corruptFile = path.join(this.directory, `state.corrupt-${Date.now()}-${randomUUID()}.json`);
+    await copyFile(this.stateFile, corruptFile);
+    await chmod(corruptFile, 0o600);
+    const handle = await open(corruptFile, "r+"); try { await handle.sync(); } finally { await handle.close(); }
+    this.recovery = { restoredFrom: this.recovery!.restoredFrom, preservedState: corruptFile, reason };
+  }
+
+  protected async preserveMigrationSource(): Promise<void> {
+    const folder = path.join(this.directory, "migrations");
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    const file = path.join(folder, `state-v${this.data.schemaVersion || 0}-${Date.now()}-${randomUUID()}.json`);
+    await copyFile(this.recovery?.restoredFrom || this.stateFile, file);
+    await chmod(file, 0o600);
+    const handle = await open(file, "r+"); try { await handle.sync(); } finally { await handle.close(); }
   }
 
   async listBackups(): Promise<string[]> {
     try {
       if (!existsSync(this.backupsDir)) return [];
       const files = (await readdir(this.backupsDir)).filter((f) => f.startsWith("state-") && f.endsWith(".json"));
-      files.sort().reverse();
+      files.sort(newestBackupsFirst);
       return files;
-    } catch {
-      return [];
-    }
+    } catch (error) { throw new StoreRecoveryError(`Backups could not be listed: ${error instanceof Error ? error.message : String(error)}`, this.stateFile); }
   }
 
   async restoreLatestBackup(): Promise<boolean> {
+    if (this.readOnly) throw Error("A read-only Store cannot restore backups.");
     try {
       if (!existsSync(this.backupsDir)) return false;
       const files = (await readdir(this.backupsDir)).filter((f) => f.startsWith("state-") && f.endsWith(".json"));
-      files.sort().reverse();
+      files.sort(newestBackupsFirst);
       for (const file of files) {
         try {
           const content = await readFile(path.join(this.backupsDir, file), "utf8");
           const parsed = JSON.parse(content);
+          assertCompatible(parsed);
           if (validateStoreSchema(parsed)) {
             this.data = parsed;
+            this.recovery = { restoredFrom: path.join(this.backupsDir, file), reason: "Restored the latest valid backup." };
             return true;
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof Error && /newer AutomateCLI|unknown AutomateCLI/.test(error.message)) throw error;
           continue;
         }
       }
-    } catch {
-      // ignore backup scan failure
-    }
+    } catch (error) { throw new StoreRecoveryError(`Backup recovery failed: ${error instanceof Error ? error.message : String(error)}`, this.stateFile); }
     return false;
   }
 
@@ -287,17 +313,19 @@ export class Store {
       if (!existsSync(this.backupsDir)) return;
       const files = (await readdir(this.backupsDir)).filter((f) => f.startsWith("state-") && f.endsWith(".json"));
       if (files.length <= maxBackups) return;
-      files.sort();
-      const toDelete = files.slice(0, files.length - maxBackups);
-      for (const file of toDelete) {
-        await unlink(path.join(this.backupsDir, file)).catch(() => {});
-      }
-    } catch {
-      // ignore prune errors
-    }
+      files.sort(newestBackupsFirst);
+      const toDelete = files.slice(maxBackups);
+      for (const file of toDelete) await unlink(path.join(this.backupsDir, file));
+    } catch (error) { throw new StoreRecoveryError(`Backup retention failed: ${error instanceof Error ? error.message : String(error)}`, this.stateFile); }
   }
 
   protected async saveInternal(): Promise<void> {
+    if (this.readOnly) throw Error("This Store is read-only; saving is disabled.");
+    if (this.closed) throw Error("This Store has been closed.");
+    const currentRaw = await readFile(this.stateFile, "utf8").catch(error => { if (error.code === "ENOENT") return undefined; throw error; });
+    if ((currentRaw === undefined ? undefined : digest(currentRaw)) !== this.expectedStateDigest) throw Error("Saved state changed since this Store loaded it. Reload before saving; this stale writer cannot overwrite newer history.");
+    const issues = storeSchemaIssues(this.data);
+    if (issues.length) throw Error(`State cannot be saved: ${issues.join("; ")}`);
     await mkdir(this.directory, { recursive: true });
     await mkdir(this.backupsDir, { recursive: true });
 
@@ -320,7 +348,7 @@ export class Store {
       }
     } catch (error) { this.pendingEvents.unshift(...pending.filter(item => !completed.has(item.event))); throw error; }
     const snapshot = JSON.stringify({ ...this.data, persistence: this.persistence, runs: this.data.runs.map(run => ({ ...run, events: run.events?.slice(-120) })) });
-    const temp = path.join(this.directory, `state-${process.pid}-${Date.now()}.tmp`);
+    const temp = path.join(this.directory, `state-${process.pid}-${Date.now()}-${randomUUID()}.tmp`);
     const handle = await open(temp, "w", 0o600);
     try {
       await handle.writeFile(snapshot, "utf8");
@@ -328,16 +356,33 @@ export class Store {
     } finally {
       await handle.close();
     }
-    await rename(temp, this.stateFile);
+    // A synced, atomically named backup exists before replacing primary state.
+    // Backup failure stops the write and is visible through persistence status.
+    try { await this.writeBackup(snapshot); await rename(temp, this.stateFile); }
+    catch (error) { await unlink(temp).catch(() => {}); throw error; }
+    this.expectedStateDigest = digest(snapshot);
     await chmod(this.stateFile, 0o600).catch(() => {});
 
-    // Save a copy to backups
-    try {
-      const backupFile = path.join(this.backupsDir, `state-${Date.now()}.json`);
-      await copyFile(this.stateFile, backupFile);
-      await this.pruneBackups(5);
-    } catch {
-      // ignore backup copy failure
+    await this.pruneBackups(5);
+  }
+
+  protected async writeBackup(snapshot: string): Promise<void> {
+    const previous = (await readdir(this.backupsDir)).map(file => /^state-(\d+)(?:-|\.json$)/.exec(file)?.[1]).filter(Boolean).map(Number).filter(Number.isSafeInteger);
+    const timestamp = previous.reduce((latest, value) => Math.max(latest, value + 1), Date.now());
+    const file = path.join(this.backupsDir, `state-${timestamp}-${randomUUID()}.json`), temp = `${file}.tmp`;
+    const handle = await open(temp, "wx", 0o600);
+    try { await handle.writeFile(snapshot, "utf8"); await handle.sync(); }
+    finally { await handle.close(); }
+    try { await rename(temp, file); }
+    catch (error) { await unlink(temp).catch(() => {}); throw error; }
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    try { if (this.saving) await this.saving; if (this.dirty && !this.readOnly) await this.save(); }
+    finally {
+      if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = undefined; }
+      this.closed = true; await this.ownerRelease?.(); this.ownerRelease = undefined;
     }
   }
 
@@ -347,6 +392,7 @@ export class Store {
   }
 
   scheduleSave(delayMs = 200) {
+    if (this.closed || this.readOnly) throw Error("This Store cannot schedule writes after closing or in read-only mode.");
     this.dirty = true;
     if (this.saveTimer || this.saving) return;
     this.saveTimer = setTimeout(() => {
@@ -360,6 +406,8 @@ export class Store {
 
   /** All callers share one drain, rather than queueing a full snapshot per chunk. */
   save(participant?: Run): Promise<void> {
+    if (this.closed || this.readOnly) return Promise.reject(Error("This Store cannot save after closing or in read-only mode."));
+    if (!this.ownerRelease) return Promise.reject(Error("Load the Store before saving so writer ownership is established."));
     if (participant?.metrics) this.saveParticipants.add(participant);
     this.dirty = true;
     this.data.revision = (this.data.revision || 0) + 1;
@@ -368,6 +416,8 @@ export class Store {
     this.saving = (async () => {
       while (this.dirty) {
         this.dirty = false;
+        const issues = storeSchemaIssues(this.data);
+        if (issues.length) throw Error(`State cannot be saved: ${issues.join("; ")}`);
         const participants = new Set([...this.saveParticipants, ...this.data.runs.filter(run => run.metrics?.active)]);
         this.saveParticipants.clear();
         const finish = [...participants].map(run => beginTiming(run, "persistence")), start = performance.now();

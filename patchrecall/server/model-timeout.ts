@@ -6,13 +6,14 @@
 // aborted due to timeout" text is never shown, and a cancellation by the user is never reported as a timeout.
 import { effectiveCodingConnection } from "./context-policy";
 import type { Settings } from "./types";
+import { timeoutSettingLocation } from "./ui-routes";
 
 /** What a hosted model call may take unless the caller asks for something else. */
 export const HOSTED_MODEL_TIMEOUT_MS = 90_000;
 /** The largest value the "Timeout (seconds)" setting accepts. */
 export const MAX_TIMEOUT_SECONDS = 1800;
 const DEFAULT_TIMEOUT_SECONDS = 600;
-const SETTING_LOCATION = 'Engines → Advanced settings → "Timeout (seconds)"';
+const SETTING_LOCATION = timeoutSettingLocation;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export const isLoopbackHost = (host: string) => LOOPBACK.has(host.toLowerCase());

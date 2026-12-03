@@ -68,8 +68,8 @@ test("legacy graph and implicit hosted-review choices migrate without rewriting 
   const runSettings = structuredClone(legacy);
   const task = "Keep this original task.\nAnd its punctuation.";
   const reason = "Original failure.\nFull original output.";
-  const record = { id: "legacy-run", settings: runSettings, task, error: reason } as Run;
-  const project = { id: "legacy-project", namespace: "unchanged_namespace", path: "unchanged/source", managed: true } as Project;
+  const record = { id: "legacy-run", projectId: "legacy-project", projectName: "Legacy", createdAt: "2026-10-01", updatedAt: "2026-10-01", status: "failed", phases: [], attempt: 0, branch: "", worktree: "", baseSha: "", candidateSha: "", reviewedSha: "", facts: [], findings: [], checks: [], diff: "", changedFiles: [], events: [], settings: runSettings, task, error: reason } as Run;
+  const project = { id: "legacy-project", name: "Legacy", language: "TypeScript", baseBranch: "main", setup: [], checks: [], createdAt: "2026-10-01", namespace: "unchanged_namespace", path: "unchanged/source", managed: true } as Project;
   const data = { settings: legacy, projects: [project], runs: [record], tombstones: [{ uuid: "old-fact", namespace: project.namespace, deletedAt: "2026-10-01" }] } as StoreData;
   const snapshot = structuredClone(record);
   migrateStoreData(data);
@@ -177,6 +177,7 @@ test("convention writes require matching evidence while historical accepted note
     id: crypto.randomUUID(), projectId: f.project.id, projectName: f.project.name, task: "Keep the original task.", createdAt: at, updatedAt: at,
     status: "awaiting_memory", phases: [{ id: "review", status: "done", detail: "Fixture review" }, { id: "remember", status: "pending", detail: "" }],
     branch: "main", events: [], attempt: 1, worktree: f.repo, baseSha: sha, candidateSha: sha, reviewedSha: sha, settings: defaults(), facts: [], findings: [], changedFiles: [], diff: "",
+    integrity: { baseSha: sha, candidateSha: sha, flags: [] },
     checks: [{ command: { command: process.execPath, args: ["--test"] }, code: 0, output: "Fixture check record", at, commitSha: "older-candidate" }],
   };
   f.store.data.runs.push(run);

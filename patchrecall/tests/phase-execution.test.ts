@@ -9,17 +9,17 @@ import { Workflow } from "../server/workflow";
 import { Store, defaults } from "../server/store";
 import { git } from "../server/process";
 import { FixtureMemoryEngine, FixtureRepairEngine, FixtureReviewEngine } from "../server/engines";
-import type { Run, Project, ImplementationPhase } from "../server/types";
+import type { Run, Project, ImplementationPhase, Settings } from "../server/types";
 
-async function fixture() {
+async function fixture(phaseTimeoutSeconds?: Settings["phaseTimeoutSeconds"]) {
   const directory = await mkdtemp(path.join(tmpdir(), "phase-deadline-")), root = path.join(directory, "repo");
   await mkdir(root); await git(root, ["init", "-b", "main"]);
   await writeFile(path.join(root, "a.ts"), "export const a = 1;\n");
   await writeFile(path.join(root, "b.ts"), "export const b = 1;\n");
   await git(root, ["add", "."]); await git(root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-m", "Initial"]);
   const store = new Store(path.join(directory, "data")); await store.load();
-  const settings = {...defaults(), maxAttempts:1};
-  const project = {id:"p",name:"Fixture",path:root,namespace:"deadline-fixture",contextPolicy:"public",visibility:"public",setup:[],checks:[{command:process.execPath,args:["-e","process.exit(0)"]}]} as unknown as Project;
+  const settings = {...defaults(), maxAttempts:1, ...(phaseTimeoutSeconds ? { phaseTimeoutSeconds } : {})};
+  const project = {id:"p",name:"Fixture",path:root,namespace:"deadline-fixture",baseBranch:"main",language:"TypeScript",createdAt:new Date().toISOString(),contextPolicy:"public",visibility:"public",setup:[],checks:[{command:process.execPath,args:["-e","process.exit(0)"]}]} as Project;
   const phases: ImplementationPhase[] = ["a", "b"].map((name,index)=>({id:name,number:index+1,title:`Change ${name}`,description:`Update \`${name}.ts\``,status:"pending"}));
   const run = {id:"r",projectId:"p",projectName:"Fixture",task:"Change a and b",status:"running",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),phases:["edit","validate","review","remember"].map(id=>({id,status:"pending",detail:"Waiting"})),settings,attempt:0,worktree:root,baseSha:await git(root,["rev-parse","HEAD"]),candidateSha:"",reviewedSha:"",branch:"fixture",checks:[],facts:[],findings:[],changedFiles:[],diff:"",events:[],memoryReceipts:[],implementationPhases:phases} as Run;
   store.data.projects=[project]; store.data.runs=[run]; store.data.settings=settings;
@@ -70,9 +70,9 @@ test("cancelled late model output is never applied or sent to fallback; source a
 });
 
 test("timed-out noncooperative generator releases the phase and records a timed-out receipt",async()=>{
-  const f=await fixture();
+  const f=await fixture({a:1});
   try {
-    f.run.attempt=1;f.run.settings.phaseTimeoutSeconds={a:1};
+    f.run.attempt=1;
     f.workflow.textGenerator=()=>new Promise(()=>{});
     await assert.rejects(f.workflow.executeImplementationPhase(f.run,f.phases[0],new AbortController().signal),PhaseDeadlineError);
     assert.equal(f.phases[0].executions![0].status,"timed-out");assert.equal(f.phases[0].status,"failed");assert.equal(f.fallback(),0);

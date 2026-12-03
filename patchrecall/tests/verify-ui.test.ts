@@ -16,6 +16,7 @@ const verifyRun = (patch: Partial<Run> = {}): Run => ({
   phases: [{ id: "prepare", status: "done", detail: "Prepared" }, { id: "diagnose", status: "done", detail: "Base" }, { id: "validate", status: "done", detail: "Head" }, { id: "review", status: "done", detail: "Reviewed" }],
   facts: [], findings: [], checks: [check(0, head)], diff: "", changedFiles: [], events: [],
   baseline: { startedAt: "x", completedAt: "y", plan: [{ command: "npm", args: ["test"] }], checks: [check(0, base)] },
+  integrity: { baseSha: base, candidateSha: head, flags: [] },
   verify: { headRef: "fix-branch", integrity: [], diffSha256: "c".repeat(64), reviewer: { kind: "local", engine: "local-model", model: "qwen", endpointHost: "127.0.0.1:11434" }, verdict: { status: "verified", reasons: ["All 1 check(s) pass on the candidate commit aaaaaaaa."] } },
   ...patch,
 });
@@ -30,13 +31,23 @@ test("a verified run shows the verdict, refs with short SHAs, reasons, clean int
   assert.match(html, /fix-branch[\s\S]*aaaaaaaa/);
   assert.match(html, /Merge base[\s\S]*bbbbbbbb/);
   assert.match(html, /All 1 check\(s\) pass on the candidate commit aaaaaaaa\./);
-  assert.match(html, /No test files were deleted, renamed away or stripped of assertions\./);
+  assert.match(html, /No deterministic test-integrity flags\. Semantic weakening can still require human review\./);
   assert.match(html, /Local reviewer/);
   assert.match(html, /Host 127\.0\.0\.1:11434/);
   assert.doesNotMatch(html, /diff was sent/);
   assert.match(html, /href="\/api\/runs\/12345678-aaaa-bbbb-cccc-000000000000\/evidence\.md"/);
   assert.match(html, /href="\/api\/runs\/12345678-aaaa-bbbb-cccc-000000000000\/evidence\.json"/);
   assert.match(html, /Verify · fix-branch/);
+});
+
+test("a stored Verified label cannot survive missing or stale candidate evidence", () => {
+  const original = verifyRun();
+  for (const change of [{ integrity: undefined }, { checks: [check(0, base)] }, { reviewError: "Review failed" }]) {
+    const html = panel({ ...original, ...change });
+    assert.match(html, /data-verdict="blocked"/);
+    assert.doesNotMatch(html, /data-verified="true"|<strong>Verified<\/strong>/);
+  }
+  assert.equal(original.verify?.verdict?.status, "verified", "the original historical record is preserved");
 });
 
 test("verify runs offer no repair, convention, resume or apply actions", () => {
@@ -81,12 +92,12 @@ test("checks are shown at base and at head, without the repair wording", () => {
   assert.match(html, />Head checks</);
 });
 
-test("a run blocked for want of a reviewer points to Engines and Project context, not CLI flags", () => {
-  const error = "This project is local-only. Choose a loopback local model in Engines, or explicitly allow scoped external access in Project context.";
+test("a run blocked for want of a reviewer points to Connections and Project context, not CLI flags", () => {
+  const error = "This project is local-only. Choose a loopback local model in Connections, or explicitly allow scoped external access in Project context.";
   const run = verifyRun({ status: "blocked", error, checks: [], verify: { integrity: [], headRef: "fix-branch", diffSha256: "c".repeat(64), reviewerUnavailable: true, verdict: { status: "blocked", reasons: [`Verification stopped before it finished: ${error}`] } } });
   const html = renderToStaticMarkup(createElement(VerifyResult, { run, onOpenEngines: () => {}, onOpenContext: () => {} }));
   assert.match(html, /No reviewer could run for this project/);
-  assert.match(html, /Engines/);
+  assert.match(html, /Connections/);
   assert.match(html, /Project context/);
   assert.match(html, /No reviewer ran/);
   assert.doesNotMatch(html, /--reviewer|--base/);
@@ -119,6 +130,6 @@ test("checks that have not run yet are not counted as failures while the run is 
 test("the reviewer setup hint is plain inline text links, without an outward arrow", () => {
   const run = blockedVerify(["Review did not complete."], { verify: { ...verifyRun().verify!, reviewerUnavailable: true, verdict: { status: "blocked", reasons: ["Review did not complete."] } } });
   const hint = renderToStaticMarkup(createElement(VerifyResult, { run, onOpenEngines: () => {}, onOpenContext: () => {} })).match(/<p class="verify-setup">[\s\S]*?<\/p>/)![0];
-  assert.match(hint, /<button type="button" class="text-link">Engines<\/button>/);
+  assert.match(hint, /<button type="button" class="text-link">Connections<\/button>/);
   assert.doesNotMatch(hint, /<svg/);
 });

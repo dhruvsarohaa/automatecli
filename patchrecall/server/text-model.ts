@@ -10,9 +10,22 @@ import { ollamaBase, openaiBase } from "./connections";
 import { HttpStatusError, modelRetryPolicy, parseRetryAfter, withRetry, type RetryEvent } from "./retry";
 import { BUILTIN_FETCH_LIMIT_MS, longFetch } from "./long-fetch";
 import { ModelTimeoutError, explainModelFailure, isLocalModel, modelDeadline, modelTimeout, settingTimeoutMs } from "./model-timeout";
+import { assertCompleteModelOutput, modelCapacity, ModelCapacityError } from "./model-capacity";
+import { runModelCall, type ModelCallObserver } from "./model-scheduler";
+import { readModelResponse } from "./model-endpoint";
 
-export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: { /** A hosted-model limit for this call. A local model always gets the run-wide "Timeout (seconds)" setting instead. */ timeoutMs?: number; /** What the call is for, in words for the user ("Planning", "Review"). Named when the call times out. */ step?: string; /** A hard limit that applies to local models too, for checks that must not wait a whole run limit (readiness probes). */ capMs?: number; /** Cap on the reply length. Defaults to 4096; readiness probes ask for a handful. */ maxTokens?: number; /** Called before each repeat of a transient model failure. */ onRetry?: (event: RetryEvent) => void | Promise<void> }) => Promise<string>;
+export type TextGenerationOptions = {
+  /** A hosted call limit; local calls use the run setting unless capMs applies. */ timeoutMs?: number;
+  step?: string; capMs?: number;
+  /** Upper bound; the effective context also reserves space for input/framing. */ maxTokens?: number;
+  json?: boolean;
+  onRetry?: (event: RetryEvent) => void | Promise<void>;
+  onModelCall?: ModelCallObserver;
+  resolveSecret?: (name: string) => Promise<string | undefined>;
+};
+export type TextGenerator = (settings: Settings, prompt: string, signal?: AbortSignal, options?: TextGenerationOptions) => Promise<string>;
 export const generateText: TextGenerator = async (settings, prompt, signal, options) => {
+  const secret = (name: Parameters<typeof credentialValue>[0]) => options?.resolveSecret ? options.resolveSecret(name) : Promise.resolve(credentialValue(name));
   const connection = effectiveCodingConnection(settings);
   if (connection?.mode === "account") {
     const directory = await mkdtemp(path.join(tmpdir(), "automatecli-text-"));
@@ -42,38 +55,46 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
     : /^(gemini|anthropic|openrouter)\//.exec(settings.model)?.[1] || "openai");
   const model = settings.model.replace(/^(?:gemini|openai|anthropic|openrouter|ollama_chat|ollama)\//, "");
   if (!model) throw new Error("Choose a coding model before generating project intelligence.");
-  const maxTokens = options?.maxTokens ?? 4096;
+  const endpoint = provider === "gemini" ? "https://generativelanguage.googleapis.com/" : provider === "anthropic" ? "https://api.anthropic.com/"
+    : provider === "ollama" ? ollamaBase(connection?.baseUrl || "http://127.0.0.1:11434") : openaiBase(connection?.baseUrl || (provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"));
+  const chosen = modelTimeout(settings, options?.timeoutMs, isLocalModel(settings));
+  const limit = options?.capMs && options.capMs < chosen.ms ? { ...chosen, ms: options.capMs, fromSetting: false } : chosen;
+  return runModelCall({ endpoint, model, step: options?.step, signal,
+    queueTimeoutMs: Math.min(limit.ms, (settings.modelCapacity?.queueTimeoutSeconds ?? 30) * 1000), onModelCall: options?.onModelCall }, async call => {
+  const deadline = modelDeadline(limit.ms, signal);
+  let budget;
+  try { budget = await call.metadata(() => modelCapacity(endpoint, model, [prompt], { local: limit.local, ollama: provider === "ollama", signal: deadline.signal, timeoutMs: limit.ms, configuration: settings.modelCapacity, maxTokens: options?.maxTokens })); }
+  catch (error) { if (error instanceof ModelCapacityError) call.telemetry.capacity = error.budget; throw explainModelFailure(error, deadline, { step: options?.step, model, limit, settings }); }
+  call.telemetry.capacity = budget;
+  const maxTokens = budget.outputTokens;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   let url: string, body: unknown;
   if (provider === "gemini") {
-    const key = credentialValue("GEMINI_API_KEY") || credentialValue("GOOGLE_API_KEY");
+    const key = await secret("GEMINI_API_KEY") || await secret("GOOGLE_API_KEY");
     if (!key) throw new Error("A Gemini key is required for the selected model.");
     headers["x-goog-api-key"] = key;
     url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens } };
   } else if (provider === "anthropic") {
-    const key = credentialValue("ANTHROPIC_API_KEY"); if (!key) throw new Error("An Anthropic key is required.");
+    const key = await secret("ANTHROPIC_API_KEY"); if (!key) throw new Error("An Anthropic key is required.");
     headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01";
     url = "https://api.anthropic.com/v1/messages"; body = { model, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] };
   } else if (provider === "ollama") {
     url = ollamaBase(connection?.baseUrl || "http://127.0.0.1:11434") + "/api/chat";
-    body = { model, stream: false, messages: [{ role: "user", content: prompt }], options: { num_predict: maxTokens } };
+    body = { model, stream: false, ...(options?.json ? { format: "json" } : {}), messages: [{ role: "user", content: prompt }], options: { num_predict: maxTokens, num_ctx: budget.effectiveContextTokens, temperature: 0 } };
   } else {
     const base = connection?.baseUrl || (provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1");
-    const key = connection?.mode === "local" ? undefined : credentialValue(provider === "openrouter" ? "OPENROUTER_API_KEY" : "OPENAI_API_KEY");
+    const key = connection?.mode === "local" ? undefined : await secret(provider === "openrouter" ? "OPENROUTER_API_KEY" : "OPENAI_API_KEY");
     if (key) headers.Authorization = `Bearer ${key}`;
     if (!key && connection?.mode !== "local") throw new Error("A key is required for the selected provider.");
     url = openaiBase(base) + "/chat/completions";
     body = { model: provider === "openrouter" ? settings.model.replace(/^openrouter\//, "") : model, messages: [{ role: "user", content: prompt }], max_tokens: maxTokens };
   }
   // A model on this machine gets the whole run-wide limit (a 7B model can need minutes for a long prompt); a hosted one the short per-call default.
-  const chosen = modelTimeout(settings, options?.timeoutMs, isLocalModel(settings));
-  const limit = options?.capMs && options.capMs < chosen.ms ? { ...chosen, ms: options.capMs, fromSetting: false } : chosen;
-  const deadline = modelDeadline(limit.ms, signal);
   // The model call only reads and answers, so repeating it after a transient failure has no side effect. The limit above caps all attempts together.
   let data: any;
   try {
-    data = await withRetry(async () => {
+    data = await withRetry(() => call.request(async () => {
       // The built-in fetch abandons a request without response headers after 300 s, and a local model sends none until it has finished.
       const response = limit.ms >= BUILTIN_FETCH_LIMIT_MS
         ? await longFetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: deadline.signal })
@@ -82,11 +103,13 @@ export const generateText: TextGenerator = async (settings, prompt, signal, opti
         await response.body?.cancel();
         throw new HttpStatusError(`Selected model request failed (HTTP ${response.status}). Check access, availability and limits.`, response.status, parseRetryAfter(response.headers.get("retry-after")));
       }
-      return await response.json();
-    }, { policy: modelRetryPolicy(limit.ms), signal: deadline.signal, onRetry: options?.onRetry });
+      return await readModelResponse(response);
+    }), { policy: modelRetryPolicy(limit.ms), signal: deadline.signal, onRetry: options?.onRetry, deps: { sleep: call.wait } });
   } catch (error) { throw explainModelFailure(error, deadline, { step: options?.step, model, limit, settings }); }
+  assertCompleteModelOutput(provider, data);
   const text = provider === "gemini" ? data.candidates?.flatMap((candidate: any) => candidate.content?.parts || []).map((part: any) => part.text || "").join("") : provider === "anthropic" ? data.content?.filter((part: any) => part.type === "text").map((part: any) => part.text).join("") : provider === "ollama" ? data.message?.content : data.choices?.[0]?.message?.content;
   if (typeof text !== "string" || !text.trim()) throw new Error("The selected model returned no usable text.");
   return text;
+  });
 };
 export function jsonResponse(text: string) { const clean = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""); return JSON.parse(clean); }

@@ -177,15 +177,15 @@ test("generateText repeats a transient failure, honors Retry-After and reports t
   t.after(() => { if (previous === undefined) delete process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS; else process.env.AUTOMATECLI_MODEL_RETRY_BASE_MS = previous; });
   const settings: Settings = { ...defaults(), model: "ollama/fixture", timeoutSeconds: 30, codingConnection: { mode: "local", provider: "ollama", baseUrl: "http://127.0.0.1:11434" } };
   let calls = 0; const events: RetryEvent[] = [];
-  globalThis.fetch = (async () => { calls++; return calls < 3 ? new Response("", { status: calls === 1 ? 503 : 429, headers: calls === 2 ? { "Retry-After": "0" } : {} }) : Response.json({ message: { content: "answer" } }); }) as typeof fetch;
+    globalThis.fetch = (async (url: unknown) => { if (/\/api\/(?:ps|show)$/.test(String(url))) return Response.json({}); calls++; return calls < 3 ? new Response("", { status: calls === 1 ? 503 : 429, headers: calls === 2 ? { "Retry-After": "0" } : {} }) : Response.json({ message: { content: "answer" }, done: true, done_reason: "stop" }); }) as typeof fetch;
   assert.equal(await generateText(settings, "hello", undefined, { onRetry: event => { events.push(event); } }), "answer");
   assert.equal(calls, 3); assert.deepEqual(events.map(event => event.status), [503, 429]);
-  calls = 0; globalThis.fetch = (async () => { calls++; return new Response("", { status: 401 }); }) as typeof fetch;
+  calls = 0; globalThis.fetch = (async (url: unknown) => { if (/\/api\/(?:ps|show)$/.test(String(url))) return Response.json({}); calls++; return new Response("", { status: 401 }); }) as typeof fetch;
   await assert.rejects(generateText(settings, "hello"), /HTTP 401/); assert.equal(calls, 1);
-  calls = 0; globalThis.fetch = (async () => { calls++; return new Response("", { status: 400 }); }) as typeof fetch;
+  calls = 0; globalThis.fetch = (async (url: unknown) => { if (/\/api\/(?:ps|show)$/.test(String(url))) return Response.json({}); calls++; return new Response("", { status: 400 }); }) as typeof fetch;
   await assert.rejects(generateText(settings, "hello"), /HTTP 400/); assert.equal(calls, 1);
   const controller = new AbortController(); calls = 0;
-  globalThis.fetch = (async () => { calls++; controller.abort(); throw new TypeError("fetch failed", { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) }); }) as typeof fetch;
+  globalThis.fetch = (async (url: unknown) => { if (/\/api\/(?:ps|show)$/.test(String(url))) return Response.json({}); calls++; controller.abort(); throw new TypeError("fetch failed", { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) }); }) as typeof fetch;
   await assert.rejects(generateText(settings, "hello", controller.signal)); assert.equal(calls, 1);
 });
 
@@ -206,7 +206,7 @@ test("the classifier names rate limits, timeouts, crashes, auth, config and netw
     ["Selected model request failed (HTTP 403).", "auth"],
     ["Codex is not signed in. Run codex login.", "auth"],
     ["A Gemini key is required for the selected model.", "config"],
-    ["Choose a coding model in Engines first.", "config"],
+    ["Choose a coding model in Connections first.", "config"],
     ["No validation command could be detected. Configure a check in Repository settings.", "config"],
     ["spawn aider ENOENT", "config"],
     ["Set a valid model endpoint, for example http://127.0.0.1:11434/v1.", "config"],

@@ -1,5 +1,6 @@
 import type { FactTombstone, MemoryReceipt, Project, Run } from "./types";
 import { checkPassed } from "./diagnostics";
+import { candidateVerified } from "./verification";
 
 export interface MemoryTimelineItem {
   id: string;
@@ -98,11 +99,9 @@ export function buildMemoryTimeline(project: Project, runs: Run[] = [], tombston
     }
 
     // 2. Verified outcome item (completed run with passing checks and no findings)
-    const checksPassedAll = Array.isArray(run.checks) && run.checks.length > 0 && run.checks.every(checkPassed);
-    const findingsZero = !run.findings || run.findings.length === 0;
     const isCompleted = run.status === "completed";
 
-    if (isCompleted && checksPassedAll && findingsZero && run.reviewedSha && !run.reviewError && run.reviewedSha === run.candidateSha && !deleted.has(`outcome-${run.id}`)) {
+    if (isCompleted && candidateVerified(run) && !deleted.has(`outcome-${run.id}`)) {
       const outcomeId = `outcome-${run.id}`;
       const outcomeReceipt = (run.memoryReceipts || []).find(r => r && r.kind === "outcome");
       const syncStatus = outcomeReceipt?.status || "local";

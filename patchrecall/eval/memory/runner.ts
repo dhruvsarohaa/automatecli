@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Store } from "../../server/store";
 import { Workflow } from "../../server/workflow";
+import { LocalSecretResolver } from "../../server/adapters/local-secrets";
+import type { SecretResolver } from "../../server/ports";
 import { inspectProject } from "../../server/projects";
 import { redact } from "../../server/process";
 import { savedState } from "../../cli/automatecli";
@@ -77,6 +79,8 @@ export type MemoryRunContext = {
   /** Attempts per task. */
   maxAttempts: number;
   appDataDirectory: string;
+  /** Explicit scopes, including a missing key, never inherit another app profile. */
+  secrets?: SecretResolver;
   provenance: Provenance;
   allSequences: Sequence[];
   donorOf: Map<string, string | undefined>;
@@ -163,7 +167,8 @@ export async function runSequenceRun(item: SequenceRunItem, ctx: MemoryRunContex
           } else record.memory.donor = { sequenceId: donorSequenceId, repeat, afterTasks: 0, documents: 0, testRecords: 0, runIds: [], complete: true };
         }
 
-        workflow = new Workflow(store, noMemory, ctx.engineFor?.(sequence, task, arm), ctx.reviewEngine);
+        workflow = new Workflow(store, noMemory, ctx.engineFor?.(sequence, task, arm), ctx.reviewEngine, undefined,
+          { secrets: ctx.secrets ?? new LocalSecretResolver(ctx.appDataDirectory) });
         const changeStarted = Date.now();
         try {
           run = await workflow.create(project, task.task, "change");

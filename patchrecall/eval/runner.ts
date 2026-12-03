@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Store } from "../server/store";
 import { Workflow } from "../server/workflow";
+import { LocalSecretResolver } from "../server/adapters/local-secrets";
+import type { SecretResolver } from "../server/ports";
 import { inspectProject } from "../server/projects";
 import { redact } from "../server/process";
 import { metricsFor } from "../server/run-metrics";
@@ -94,6 +96,8 @@ export type RunContext = {
   maxAttempts: number;
   smartContext: boolean;
   appDataDirectory: string;
+  /** Explicit scopes, including a missing key, never inherit another app profile. */
+  secrets?: SecretResolver;
   provenance: Provenance;
   /** Tests inject settings and engines. A real run reads the app's saved settings (never writing them) and uses the registry engines. */
   settings?: Settings;
@@ -172,7 +176,8 @@ export async function runOne(item: PlanItem, ctx: RunContext): Promise<RunRecord
     const project: Project = await inspectProject(directories.project);
     Object.assign(project, { name: item.fixture.id, autoConfigure: false, setup: [], checks: [{ command: VISIBLE_TEST.command, args: [...VISIBLE_TEST.args] }], smartContext: ctx.smartContext, contextPolicy: "public", visibility: "public" });
     store.data.projects = [project]; await store.save();
-    workflow = new Workflow(store, noMemory, ctx.repairEngine);
+    const secrets = ctx.secrets ?? new LocalSecretResolver(ctx.appDataDirectory);
+    workflow = new Workflow(store, noMemory, ctx.repairEngine, undefined, undefined, { secrets });
 
     const changeStarted = Date.now();
     try {
@@ -214,7 +219,7 @@ export async function runOne(item: PlanItem, ctx: RunContext): Promise<RunRecord
               checks: [{ command: VISIBLE_TEST.command, args: [...VISIBLE_TEST.args] }],
               reviewer: ctx.verifyReviewer?.reviewer, reviewModel: ctx.verifyReviewer?.model, reviewEndpoint: ctx.verifyReviewer?.endpoint,
             };
-            const verified = await runVerify(options, { settings: ctx.settings, appDataDirectory: ctx.appDataDirectory, reviewEngine: ctx.reviewEngine, runsDirectory: directories.verify, stdout: quiet, stderr: quiet });
+            const verified = await runVerify(options, { settings: ctx.settings, appDataDirectory: ctx.appDataDirectory, secrets, reviewEngine: ctx.reviewEngine, runsDirectory: directories.verify, stdout: quiet, stderr: quiet });
             verifyDirectory = verified.directory;
             const evidence = verified.evidenceJson ? JSON.parse(verified.evidenceJson) as { review?: { reviewedSha: string | null; error: string | null; reviewer?: ReviewerRecord }; integrity?: IntegrityFlag[] } : undefined;
             const reviewCompleted = evidence?.review?.reviewedSha === candidateSha && !evidence.review.error;

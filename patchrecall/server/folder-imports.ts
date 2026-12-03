@@ -1,3 +1,5 @@
+import { zip } from "./zip";
+import { FolderApplyJournal, type FolderApplyBinding, type FolderRecoveryRequest, type FolderApplyHooks } from "./folder-apply-journal";
 import { constants } from "node:fs";
 import { lstat, realpath, opendir, mkdir, open, writeFile, readFile, rename, rm, link, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -13,6 +15,7 @@ import type { FolderApplyResult, FolderFile, FolderInspection, FolderManifest, P
 const exec = promisify(execFile);
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 export const FOLDER_LIMITS = { files: 5000, entries: 20000, fileBytes: 2 * 1024 * 1024, totalBytes: 50 * 1024 * 1024, depth: 24 };
+export const FOLDER_SNAPSHOT_GIT_ATTRIBUTES = "* -filter -ident -text -eol -working-tree-encoding\n";
 const generated = new Set([".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".next", ".nuxt", "dist", "build", "target", "coverage", ".cache", ".engines", ".patchrecall"]);
 
 export function folderExclusion(relative: string): string | undefined {
@@ -79,6 +82,10 @@ async function rawGit(cwd: string, args: string[], signal?: AbortSignal) {
   return result.stdout;
 }
 const fingerprint = (files: FolderFile[], excluded: FolderInspection["excluded"]) => digest(JSON.stringify({ files, excluded }));
+type LocalFolderProfile = {
+  git: typeof rawGit;
+  project: Pick<Project, "id" | "name" | "language" | "checks" | "setup">;
+};
 
 export class FolderImports {
   private previews = new Map<string, FolderInspection>();
@@ -87,7 +94,7 @@ export class FolderImports {
   private importing?: AbortController;
   private idle?: Promise<void>;
   private release?: () => void;
-  constructor(private store: Store) {}
+  constructor(private store: Store, private hooks: FolderApplyHooks = {}, private profile?: LocalFolderProfile) {}
   busy() { return this.locked; }
   async shutdown() { this.stopping = true; this.importing?.abort(); await this.idle; }
   private acquire() {
@@ -144,7 +151,7 @@ export class FolderImports {
       }
     };
     await walk(root, "", 0);
-    const configuration = await detectToolchain(root, files.map(file => file.path), async file => {
+    const configuration = this.profile?.project ?? await detectToolchain(root, files.map(file => file.path), async file => {
       const item = files.find(item => item.path === file);
       if (!item) throw new Error("The requested configuration file was excluded.");
       const { bytes } = await bytesAt(root, file);
@@ -193,23 +200,27 @@ export class FolderImports {
       }
       const after = await this.inspect(preview.root, signal);
       if (after.blockers.length || after.fingerprint !== preview.fingerprint) throw new Error("Source changed while copying. Inspect again.");
-      await rawGit(destination, ["init", "-b", "main"], signal);
+      const git = this.profile?.git ?? rawGit;
+      await git(destination, ["init", ...(this.profile ? ["--template="] : []), "-b", "main"], signal);
       // Disable hooks, global attributes, filters, ignore rules and CRLF rewriting for byte-faithful snapshots.
-      for (const [key, value] of [["core.autocrlf", "false"], ["core.hooksPath", path.join(container, "no-hooks")], ["core.attributesFile", process.platform === "win32" ? "NUL" : "/dev/null"]]) await rawGit(destination, ["config", key, value], signal);
+      for (const [key, value] of [["core.autocrlf", "false"], ["core.hooksPath", path.join(container, "no-hooks")], ["core.attributesFile", process.platform === "win32" ? "NUL" : "/dev/null"]]) await git(destination, ["config", key, value], signal);
+      // Local clone launches a separate upload process that reads this repository's own settings.
+      if (this.profile && process.platform === "win32") await git(destination, ["config", "core.longpaths", "true"], signal);
       // .gitattributes can define filters; copied source remains present but the import uses an overriding info file.
-      await writeFile(path.join(destination, ".git", "info", "attributes"), "* -filter -ident -text -eol -working-tree-encoding\n");
-      await rawGit(destination, ["add", "--force", "--all", "--", "."], signal);
-      await rawGit(destination, ["-c", "user.name=AutomateCLI", "-c", "user.email=automatecli@localhost", "commit", "-m", "Imported on-disk folder snapshot"], signal);
-      const revision = (await rawGit(destination, ["rev-parse", "HEAD"], signal)).toString().trim();
-      const configuration = await detectToolchain(destination, files.map(file => file.path));
-      const createdAt = new Date().toISOString(); const projectId = existing?.id || randomUUID();
+      await mkdir(path.join(destination, ".git", "info"), { recursive: true });
+      await writeFile(path.join(destination, ".git", "info", "attributes"), FOLDER_SNAPSHOT_GIT_ATTRIBUTES);
+      await git(destination, ["add", "--force", "--all", "--", "."], signal);
+      await git(destination, ["-c", "user.name=AutomateCLI", "-c", "user.email=automatecli@localhost", "commit", "-m", "Imported on-disk folder snapshot"], signal);
+      const revision = (await git(destination, ["rev-parse", "HEAD"], signal)).toString().trim();
+      const configuration = this.profile?.project ?? await detectToolchain(destination, files.map(file => file.path));
+      const createdAt = new Date().toISOString(); const projectId = existing?.id || this.profile?.project.id || randomUUID();
       const manifest: FolderManifest = { version: 1, snapshotId: id, projectId, root: preview.root, rootIdentity: filesystemIdentity(preview.root), fingerprint: preview.fingerprint, inspectedAt: preview.inspectedAt, createdAt, revision, files, excluded: [...preview.excluded, ...[...excludedByUser].map(file => ({ path: file, reason: "Deselected before import" }))] };
       const manifestPath = path.join(container, "manifest.json");
       await writeFile(manifestPath, JSON.stringify(manifest, null, 2), { flag: "wx" });
       const snapshot = { id, path: destination, manifestPath, revision, fingerprint: manifest.fingerprint, createdAt };
-      const project: Project = { ...(existing || {}), id: projectId, name: existing?.name || path.basename(preview.root), path: destination, namespace: existing?.namespace || `folder_${randomUUID().replaceAll("-", "")}`, baseBranch: "main", ...configuration, createdAt: existing?.createdAt || createdAt, managed: true, autoConfigure: true, source: { kind: "local_folder", location: preview.root, ownership: "application", initialRevision: revision }, folder: { rootIdentity: manifest.rootIdentity, snapshotId: id, snapshots: [...(existing?.folder?.snapshots || []), snapshot] } };
+      const project: Project = { ...(existing || {}), ...configuration, id: projectId, name: existing?.name || this.profile?.project.name || path.basename(preview.root), path: destination, namespace: existing?.namespace || `folder_${randomUUID().replaceAll("-", "")}`, baseBranch: "main", createdAt: existing?.createdAt || createdAt, managed: true, autoConfigure: !this.profile, source: { kind: "local_folder", location: preview.root, ownership: "application", initialRevision: revision }, folder: { rootIdentity: manifest.rootIdentity, snapshotId: id, snapshots: [...(existing?.folder?.snapshots || []), snapshot] } };
       delete project.readiness; delete project.capabilities;
-      project.readiness = await inspectReadiness(project, signal);
+      if (!this.profile) project.readiness = await inspectReadiness(project, signal);
       signal?.throwIfAborted();
       const index = existing ? this.store.data.projects.indexOf(existing) : -1;
       if (index >= 0) this.store.data.projects[index] = project; else this.store.data.projects.push(project);
@@ -227,14 +238,15 @@ export class FolderImports {
   }
 
   async candidate(run: Run) {
+    const git = this.profile?.git ?? rawGit;
     const project = this.store.data.projects.find(item => item.id === run.projectId);
     const snapshot = project?.folder?.snapshots.find(item => item.id === run.sourceSnapshotId);
     if (!project || !snapshot) throw new Error("This run has no recorded folder snapshot.");
     const manifest = JSON.parse(await readFile(snapshot.manifestPath, "utf8")) as FolderManifest;
     if (manifest.projectId !== project.id || manifest.snapshotId !== run.sourceSnapshotId || manifest.revision !== run.baseSha || snapshot.revision !== run.baseSha) throw new Error("Run and source manifest identities do not match.");
     if (!["completed", "awaiting_memory", "awaiting_fix"].includes(run.status) || !/^[a-f0-9]{40,64}$/.test(run.candidateSha) || !run.checks.length || run.checks.some(check => check.code !== 0 || check.error || check.commitSha !== run.candidateSha)) throw new Error("Export/apply needs a preserved candidate with passing checks tied to its revision.");
-    await rawGit(snapshot.path, ["merge-base", "--is-ancestor", run.baseSha, run.candidateSha]);
-    const raw = (await rawGit(snapshot.path, ["diff", "--no-renames", "--name-status", "-z", run.baseSha, run.candidateSha, "--"])).toString("utf8").split("\0").filter(Boolean);
+    await git(snapshot.path, ["merge-base", "--is-ancestor", run.baseSha, run.candidateSha]);
+    const raw = (await git(snapshot.path, ["diff", "--no-renames", "--name-status", "-z", run.baseSha, run.candidateSha, "--"])).toString("utf8").split("\0").filter(Boolean);
     if (raw.length % 2 || raw.length / 2 > FOLDER_LIMITS.files) throw new Error("Candidate change list is malformed or exceeds the file limit.");
     const changes: { path: string; action: "write" | "delete"; bytes?: Buffer; mode?: number }[] = [];
     let total = 0;
@@ -242,13 +254,13 @@ export class FolderImports {
       const status = raw[index]; const file = relativePath(raw[index + 1]);
       if (!["A", "M", "D"].includes(status) || folderExclusion(file)) throw new Error(`Cannot export/apply unsupported or excluded change: ${file}`);
       if (status === "D") { changes.push({ path: file, action: "delete" }); continue; }
-      const tree = (await rawGit(snapshot.path, ["ls-tree", run.candidateSha, "--", file])).toString();
+      const tree = (await git(snapshot.path, ["ls-tree", run.candidateSha, "--", file])).toString();
       if (!/^100(?:644|755) blob /.test(tree)) throw new Error(`Cannot export/apply a link, submodule or special file: ${file}`);
-      const bytes = await rawGit(snapshot.path, ["show", `${run.candidateSha}:${file}`]); total += bytes.length;
+      const bytes = await git(snapshot.path, ["show", `${run.candidateSha}:${file}`]); total += bytes.length;
       if (bytes.length > FOLDER_LIMITS.fileBytes || total > FOLDER_LIMITS.totalBytes || changes.length >= FOLDER_LIMITS.files || hasSecret(bytes)) throw new Error(`Candidate exceeds limits or contains a possible credential: ${file}`);
       changes.push({ path: file, action: "write", bytes, mode: tree.startsWith("100755") ? 0o755 : 0o644 });
     }
-    const patch = await rawGit(snapshot.path, ["diff", "--binary", "--no-ext-diff", "--no-textconv", run.baseSha, run.candidateSha, "--"]);
+    const patch = await git(snapshot.path, ["diff", "--binary", "--no-ext-diff", "--no-textconv", run.baseSha, run.candidateSha, "--"]);
     return { project, snapshot, manifest, changes, patch };
   }
 
@@ -262,6 +274,30 @@ export class FolderImports {
     ]);
   }
 
+  private async recoveryBinding(run: Run): Promise<FolderApplyBinding> {
+    const project = this.store.data.projects.find(item => item.id === run.projectId);
+    const snapshot = project?.folder?.snapshots.find(item => item.id === run.sourceSnapshotId);
+    if (!project || !snapshot) throw Error("The original folder snapshot is no longer registered. Backups remain available for manual inspection.");
+    const bytes = await readFile(snapshot.manifestPath);
+    const manifest = JSON.parse(bytes.toString("utf8")) as FolderManifest;
+    if (manifest.projectId !== project.id || manifest.snapshotId !== snapshot.id || manifest.revision !== run.baseSha || snapshot.revision !== run.baseSha) throw Error("Original folder manifest identity changed.");
+    const root = await safeRoot(manifest.root);
+    if (filesystemIdentity(root) !== manifest.rootIdentity) throw Error("Original folder identity changed.");
+    return { runId: run.id, projectId: project.id, snapshotId: snapshot.id, candidateSha: run.candidateSha, baseSha: run.baseSha, manifestDigest: digest(bytes), root, rootIdentity: manifest.rootIdentity };
+  }
+  async recoveries(run: Run) { return new FolderApplyJournal(this.store.directory).discover(await this.recoveryBinding(run)); }
+  async recover(run: Run, request: FolderRecoveryRequest) {
+    this.acquire();
+    try {
+      if (run.status === "running") throw Error("Wait for this run to stop before recovering its folder apply.");
+      const result = await new FolderApplyJournal(this.store.directory, this.hooks).recover(await this.recoveryBinding(run), request);
+      if (result.status === "restored") {
+        run.folderApply = { status: "restored", candidateSha: result.candidateSha, snapshotId: result.snapshotId, at: new Date().toISOString(), applied: [], conflicts: [], backupDirectory: result.backupDirectory };
+        await this.store.save();
+      }
+      return result;
+    } finally { this.unlock(); }
+  }
   async apply(run: Run, expected: { candidateSha: string; snapshotId: string }): Promise<FolderApplyResult> {
     this.acquire();
     try {
@@ -289,62 +325,17 @@ export class FolderImports {
           if (!( !initial && (error as NodeJS.ErrnoException).code === "ENOENT")) result.conflicts.push({ path: change.path, reason: (error as Error).message });
         }
       }
-      if (!result.conflicts.length) {
-        const backup = path.join(root, `.automatecli-backup-${randomUUID()}`);
-        if (changes.length) {
-          await mkdir(backup); result.backupDirectory = backup;
-          await writeFile(path.join(backup, "apply-record.json"), JSON.stringify({ ...result, originalRoot: root, plan: changes.map(({ bytes: _bytes, ...item }) => item) }, null, 2), { flag: "wx" });
-        }
-        for (const change of changes) {
-          let moved = false; const saved = path.join(backup, change.path); let temporary: string | undefined;
-          try {
-            await safeRoot(root); await safeParents(root, change.path, true); await check(change.path);
-            const target = path.join(root, change.path);
-            if (manifest.files.some(item => item.path === change.path)) {
-              await mkdir(path.dirname(saved), { recursive: true });
-              await rename(target, saved); moved = true;
-              const original = manifest.files.find(item => item.path === change.path)!;
-              const movedBytes = await bytesAt(backup, change.path);
-              if (digest(movedBytes.bytes) !== original.sha256) throw new Error("Original changed during apply; its latest contents are preserved in the backup.");
-            }
-            await safeRoot(root); await safeParents(root, change.path);
-            if (change.action === "write") {
-              temporary = path.join(path.dirname(target), `.automatecli-new-${randomUUID()}`);
-              await writeFile(temporary, change.bytes!, { flag: "wx", mode: change.mode });
-              // Hard-link installation is atomic and refuses to overwrite a concurrently created destination.
-              await link(temporary, target); await unlink(temporary); temporary = undefined;
-            }
-            result.applied.push(change.path);
-          } catch (error) {
-            result.conflicts.push({ path: change.path, reason: (error as Error).message });
-            if (moved) {
-              try { await safeRoot(root); await safeParents(root, change.path); await link(saved, path.join(root, change.path)); await unlink(saved); }
-              catch { result.conflicts.push({ path: change.path, reason: `The original is preserved at ${saved}. Restore it manually; a destination may now exist.` }); }
-            }
-            break;
-          } finally { if (temporary) await unlink(temporary).catch(() => {}); }
-        }
-        result.status = result.conflicts.length ? result.applied.length ? "partial" : "conflict" : "applied";
-      }
-      if (result.backupDirectory) await writeFile(path.join(result.backupDirectory, "apply-result.json"), JSON.stringify(result, null, 2)).catch(() => { result.conflicts.push({ path: "Apply record", reason: "Could not save the backup result record. Original file backups remain in the reported folder." }); if (result.applied.length) result.status = "partial"; });
+      if (!result.conflicts.length && changes.length) {
+        const binding = await this.recoveryBinding(run);
+        const previous = await new FolderApplyJournal(this.store.directory).discover(binding);
+        if (previous.some(operation => operation.status !== "restored")) throw Error("A previous folder apply has retained effects or uncertain receipts. Inspect and recover that operation before applying again.");
+        const recovery = await new FolderApplyJournal(this.store.directory, this.hooks).apply(binding, changes.map(change => ({ ...change, original: manifest.files.find(file => file.path === change.path) })));
+        result.applied = recovery.applied; result.conflicts = recovery.conflicts; result.backupDirectory = recovery.backupDirectory;
+        result.status = recovery.status === "applied" ? "applied" : recovery.applied.length ? "partial" : "conflict";
+      } else if (!result.conflicts.length) result.status = "applied";
       run.folderApply = result;
       try { await this.store.save(); } catch { result.conflicts.push({ path: "Application history", reason: "Files may have changed, but application history could not be saved. Inspect the reported backup folder before retrying." }); result.status = result.applied.length ? "partial" : "conflict"; }
       return result;
     } finally { this.unlock(); }
   }
-}
-
-// Small dependency-free ZIP writer. Store entries without compression; all names are generated or validated.
-function zip(files: { name: string; bytes: Buffer }[]): Buffer {
-  const local: Buffer[] = [], directory: Buffer[] = []; let offset = 0;
-  for (const file of files) {
-    const name = Buffer.from(file.name); let crc = 0xffffffff;
-    for (const byte of file.bytes) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); }
-    crc = (crc ^ 0xffffffff) >>> 0;
-    const header = Buffer.alloc(30); header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6); header.writeUInt32LE(crc, 14); header.writeUInt32LE(file.bytes.length, 18); header.writeUInt32LE(file.bytes.length, 22); header.writeUInt16LE(name.length, 26);
-    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x800, 8); central.writeUInt32LE(crc, 16); central.writeUInt32LE(file.bytes.length, 20); central.writeUInt32LE(file.bytes.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42);
-    local.push(header, name, file.bytes); directory.push(central, name); offset += header.length + name.length + file.bytes.length;
-  }
-  const central = Buffer.concat(directory); const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(central.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...local, central, end]);
 }

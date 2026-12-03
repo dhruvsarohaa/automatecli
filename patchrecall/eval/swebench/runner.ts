@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Store } from "../../server/store";
 import { Workflow } from "../../server/workflow";
+import { LocalSecretResolver } from "../../server/adapters/local-secrets";
+import type { SecretResolver } from "../../server/ports";
 import { inspectProject } from "../../server/projects";
 import { redact } from "../../server/process";
 import { runVerify, savedState, type VerifyOptions } from "../../cli/automatecli";
@@ -63,6 +65,8 @@ export type RunContext = {
   /** Attempts for the loop condition. The agent-alone condition always uses one. */
   maxAttempts: number;
   appDataDirectory: string;
+  /** Explicit scopes, including a missing key, never inherit another app profile. */
+  secrets?: SecretResolver;
   provenance: Provenance;
   datasetSha256: string;
   checkRunner: CheckRunner;
@@ -128,7 +132,8 @@ export async function runOne(item: PlanItem, ctx: RunContext): Promise<{ record:
     const project: Project = await inspectProject(directories.project);
     Object.assign(project, { name: instance.instanceId, autoConfigure: false, setup: [], checks: [ctx.checkRunner.commandFor(instance, { baseSha })], smartContext: false, contextPolicy: "public", visibility: "public" });
     store.data.projects = [project]; await store.save();
-    workflow = new Workflow(store, noMemory, ctx.repairEngine);
+    const secrets = ctx.secrets ?? new LocalSecretResolver(ctx.appDataDirectory);
+    workflow = new Workflow(store, noMemory, ctx.repairEngine, undefined, undefined, { secrets });
 
     const changeStarted = Date.now();
     try {
@@ -172,7 +177,7 @@ export async function runOne(item: PlanItem, ctx: RunContext): Promise<{ record:
               checks: [ctx.checkRunner.commandFor(instance, { baseSha, selectHeadSha: candidateSha })],
               reviewer: ctx.verifyReviewer?.reviewer, reviewModel: ctx.verifyReviewer?.model, reviewEndpoint: ctx.verifyReviewer?.endpoint,
             };
-            const verified = await runVerify(options, { settings: { ...saved, timeoutSeconds: settings.timeoutSeconds }, appDataDirectory: ctx.appDataDirectory, reviewEngine: ctx.reviewEngine, runsDirectory: directories.verify, stdout: quiet, stderr: quiet });
+            const verified = await runVerify(options, { settings: { ...saved, timeoutSeconds: settings.timeoutSeconds }, appDataDirectory: ctx.appDataDirectory, secrets, reviewEngine: ctx.reviewEngine, runsDirectory: directories.verify, stdout: quiet, stderr: quiet });
             verifyDirectory = verified.directory;
             const evidence = verified.evidenceJson ? JSON.parse(verified.evidenceJson) as { review?: { reviewedSha: string | null; error: string | null; reviewer?: ReviewerRecord }; integrity?: IntegrityFlag[] } : undefined;
             const reviewCompleted = evidence?.review?.reviewedSha === candidateSha && !evidence.review.error;

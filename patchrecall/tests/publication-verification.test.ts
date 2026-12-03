@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Store, defaults } from "../server/store";
+import { Workflow } from "../server/workflow";
+import { FixtureReviewEngine } from "../server/engines/fixtures";
+import { git } from "../server/process";
+import { inspectProject } from "../server/projects";
+import { candidateVerified } from "../server/verification";
+
+test("publication checks and reviews the authored SHA using saved settings without replacing source evidence", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "publication-verification-"));
+  const repository = path.join(directory, "repository");
+  await mkdir(repository);
+  const store = new Store(path.join(directory, "state"));
+  let workflow: Workflow | undefined;
+  try {
+    await git(repository, ["init", "-q", "-b", "main"]);
+    await writeFile(path.join(repository, "value.mjs"), "export const value = 1;\n");
+    await writeFile(path.join(repository, "check.mjs"), "import { value } from './value.mjs'; if (value !== 2) process.exit(1);\n");
+    await git(repository, ["add", "-A"]);
+    await git(repository, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "Baseline"]);
+    const base = await git(repository, ["rev-parse", "HEAD"]);
+    await git(repository, ["checkout", "-qb", "candidate"]);
+    await writeFile(path.join(repository, "value.mjs"), "export const value = 2;\n");
+    await git(repository, ["add", "-A"]);
+    await git(repository, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "Candidate"]);
+    const candidate = await git(repository, ["rev-parse", "HEAD"]);
+    await git(repository, ["checkout", "-q", "main"]);
+    await store.load();
+    const project = await inspectProject(repository);
+    project.autoConfigure = false;
+    project.setup = [];
+    project.checks = [{ command: process.execPath, args: ["check.mjs"] }];
+    store.data.projects = [project];
+    store.data.settings = { ...defaults(), model: "saved-route" };
+    const reviewed: { sha: string; model: string }[] = [];
+    workflow = new Workflow(store, { request: async () => { throw new Error("No memory for verification"); } }, undefined,
+      new FixtureReviewEngine(async run => { reviewed.push({ sha: run.candidateSha, model: run.settings.model }); return { reviewedSha: run.candidateSha, findings: [], raw: {} }; }));
+    const source = await workflow.createVerify(project, { head: candidate, base });
+    await workflow.activeTasks.get(source.id);
+    assert.ok(candidateVerified(source), source.error);
+    const sourceEvidence = await readFile(path.join(workflow.artifacts(source), "evidence.json"), "utf8");
+    const authored = await git(repository, ["-c", "user.name=Author", "-c", "user.email=author@example.com", "commit-tree", `${candidate}^{tree}`, "-p", base, "-m", "fix: approved message"]);
+    assert.notEqual(authored, candidate);
+    store.data.settings.model = "changed-route";
+    project.checks = [{ command: "missing-executable", args: [] }];
+    const final = await workflow.validatePublication(source, project, authored);
+    assert.equal(final.publicationOf, source.id);
+    assert.equal(final.candidateSha, authored);
+    assert.equal(final.reviewedSha, authored);
+    assert.equal(final.checks[0].commitSha, authored);
+    assert.equal(final.checks[0].code, 0);
+    assert.equal(final.baseline!.checks[0].code, 1);
+    assert.equal(final.settings.model, "saved-route");
+    assert.ok(candidateVerified(final));
+    assert.deepEqual(reviewed, [{ sha: candidate, model: "saved-route" }, { sha: authored, model: "saved-route" }]);
+    assert.equal(source.candidateSha, candidate);
+    assert.equal(source.reviewedSha, candidate);
+    assert.equal(await readFile(path.join(workflow.artifacts(source), "evidence.json"), "utf8"), sourceEvidence);
+    assert.equal(await git(repository, ["rev-parse", "HEAD"]), base);
+    assert.equal(await git(repository, ["status", "--porcelain"]), "");
+  } finally {
+    await workflow?.shutdown();
+    await store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

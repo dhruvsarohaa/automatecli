@@ -31,12 +31,12 @@ function python(name) {
 
 console.log("Installing isolated upstream engines. This downloads Python packages and the Greptile CLI; it does not request reviews or model inference.");
 run("uv", ["python", "install", "3.12"]);
-for (const [name, requirement] of [
+for (const [name, ...requirements] of [
   ["aider", "aider-chat==0.86.2"],
-  ["graphiti", "graphiti-core[google-genai]==0.31.1"],
+  ["graphiti", "graphiti-core[google-genai]==0.31.1", "pyasn1==0.6.5"],
 ]) {
   if (!existsSync(python(name))) run("uv", ["venv", "--python", "3.12", path.join(engines, name)]);
-  run("uv", ["pip", "install", "--python", python(name), requirement]);
+  run("uv", ["pip", "install", "--python", python(name), ...requirements]);
 }
 
 const npmCli = process.env.npm_execpath;

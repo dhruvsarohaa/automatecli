@@ -1,0 +1,9 @@
+# Workspace deletion requests and restore replay
+
+Workspace owners can request deletion after typing the current workspace name. The request creates a durable receipt, revokes every membership in the selected workspace, and fences paired runner credentials. The workspace disappears from the directory. The original requester can read or retry the receipt after that change. The console shows **Purge pending**. [API and operator instructions](../../patchrecall/server/hosted/README.md#workspace-deletion-and-restore-replay)
+
+Native PostgreSQL verified that unrelated accounts and viewers cannot request deletion, concurrent requests from the same requester return the same receipt, and no access crosses into the neighboring workspace. A requester session that expired during a lock wait caused the deletion transaction to roll back. The dispatcher swept queued work and held the assigned job's capacity for reconciliation. The restore drill started an older physical database copy and confirmed that those original records would have been accessible. Replaying the privileged manifest twice restored the deletion fence and blocked membership reactivation. All destructive requests targeted disposable fixtures.
+
+Desktop and mobile Chromium exercised the keyboard confirmation, cancellation and receipt at 1280 px and 390 px. The production build, typecheck, compiled hosted integration test and all 43 focused PostgreSQL tests passed. [Desktop confirmation](../../patchrecall/test-results/hosted-console/1280-workspace-deletion.png) · [Mobile confirmation](../../patchrecall/test-results/hosted-console/390-workspace-deletion.png)
+
+This work used the ₹0 operating cap. Independent tombstone export and replay are operator steps. Physical purge, external-store cleanup and automated replication outside the backup remain open.
