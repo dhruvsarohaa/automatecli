@@ -22,7 +22,7 @@ html:has(.lp) { background:#141311; }
   --card-ok:#1f7a4a; --card-ok-bg:rgba(31,122,74,.12); --card-bad:#a3402f; --card-bad-bg:rgba(163,64,47,.1);
   --card-shadow:0 1px 2px rgba(0,0,0,.2), 0 16px 40px rgba(0,0,0,.32);
   --diff-ok:#9fdcb9; --diff-ok-bg:rgba(70,217,138,.08); --diff-bad:#e9a99e; --diff-bad-bg:rgba(229,138,124,.1);
-  --band:#efece4; --band-ink:#1b1a17; --band-ink-2:#5d584f; --band-line:rgba(27,26,23,.14);
+  --limit:rgba(27,26,23,.64);
   --stage-ink:#f6f4ee; --stage-ink-2:#b8b2a7;
   /* Type and motion */
   --display:"Newsreader", Georgia, serif;
@@ -51,7 +51,7 @@ html:has(.lp) { background:#141311; }
   --card-ok:#16733f; --card-ok-bg:#e7f4ec; --card-bad:#a8382a; --card-bad-bg:#fbeceb;
   --card-shadow:0 1px 2px rgba(27,26,23,.08), 0 16px 40px rgba(27,26,23,.14);
   --diff-ok:#16733f; --diff-ok-bg:#e7f4ec; --diff-bad:#a8382a; --diff-bad-bg:#fbeceb;
-  --band:#f3f0e9; --band-ink:#1b1a17; --band-ink-2:#4d4943; --band-line:rgba(27,26,23,.14);
+  --limit:#f5f3ee;
   --stage-ink:#f6f4ee; --stage-ink-2:#d7efe0;
   color-scheme:light;
 }
@@ -260,16 +260,15 @@ html:has(.lp) { background:#141311; }
 .lp-decide-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
 .lp-decide .lp-mock { height:32px; }
 
-/* ---------- Guardrails ---------- */
-.lp-band { margin-top:120px; padding:112px 0; background:var(--band); color:var(--band-ink); }
-.lp-band-grid { display:grid; grid-template-columns:minmax(0,5fr) minmax(0,7fr); gap:64px; }
-.lp-band h2 { color:var(--band-ink); }
-.lp-band-grid > div > p { max-width:400px; margin-top:20px; color:var(--band-ink-2); font-size:16px; line-height:26px; }
-.lp-spec > div { display:grid; grid-template-columns:200px minmax(0,1fr); align-items:baseline; gap:16px; padding:24px 0; border-top:1px solid var(--band-line); }
-.lp-spec > div:last-child { border-bottom:1px solid var(--band-line); }
-.lp-spec .lp-spec-head { padding:0 0 12px; border-top:0; color:var(--band-ink-2); font:400 12px/16px var(--mono); }
-.lp-spec dt { font:400 28px/32px var(--mono); font-variant-numeric:tabular-nums; }
-.lp-spec dd { font-size:16px; line-height:24px; }
+/* ---------- Guardrails: the limits as three cards on the page colour, so the lamp light passes behind them ---------- */
+.lp-guard-head { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:48px; align-items:end; }
+.lp-guard-head p { color:var(--ink-2); font-size:16px; line-height:26px; text-wrap:pretty; }
+.lp-limits { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px; margin-top:48px; }
+.lp-limits > div { display:flex; flex-direction:column; justify-content:space-between; gap:48px; min-height:248px; padding:28px; border-radius:20px; background:var(--limit); box-shadow:inset 0 0 0 1px var(--line-2); }
+.lp-limits dt { display:flex; align-items:baseline; gap:12px; color:var(--ink); font:400 64px/64px var(--display); font-variant-numeric:lining-nums tabular-nums; letter-spacing:-.01em; }
+.lp-limits dt span { color:var(--ink-3); font:400 14px/20px var(--mono); letter-spacing:0; }
+.lp-limits dd { padding-top:20px; border-top:1px solid var(--line-2); color:var(--ink-2); font-size:16px; line-height:24px; }
+.lp-limits dd b { color:var(--ink); font-weight:500; }
 
 /* ---------- Call to action and footer ---------- */
 .lp-cta { padding-top:120px; padding-bottom:64px; }
@@ -329,8 +328,9 @@ html:has(.lp) { background:#141311; }
   .lp-steps-head { grid-template-columns:1fr; gap:16px; }
   .lp-step { grid-template-columns:1fr; gap:12px; }
   .lp-step-copy { order:-1; padding:12px 12px 0; }
-  .lp-band { margin-top:96px; padding:80px 0; }
-  .lp-band-grid { grid-template-columns:1fr; gap:40px; }
+  .lp-guard-head { grid-template-columns:1fr; gap:16px; }
+  .lp-limits { grid-template-columns:1fr; margin-top:40px; }
+  .lp-limits > div { min-height:0; gap:32px; }
   .lp-cta { padding-top:96px; }
   .lp-compare, .lp-compare tbody, .lp-compare tr, .lp-compare th, .lp-compare td { display:block; width:auto; }
   .lp-compare thead { display:none; }
@@ -365,8 +365,8 @@ html:has(.lp) { background:#141311; }
   .lp-step-visual { height:auto; min-height:180px; padding:20px 16px; }
   .lp-step-card code { white-space:pre-wrap; overflow-wrap:anywhere; }
   .lp-decide { width:100%; }
-  .lp-spec > div { grid-template-columns:120px minmax(0,1fr); }
-  .lp-spec dt { font-size:24px; line-height:28px; }
+  .lp-limits > div { padding:24px; }
+  .lp-limits dt { font-size:48px; line-height:48px; }
   .lp-compare td { grid-template-columns:96px minmax(0,1fr); }
   .lp-cta { padding-top:80px; }
   .lp-cta-box { padding:40px 24px; }

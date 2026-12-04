@@ -163,19 +163,16 @@ export default function HomePage() {
       </ol>
     </section>
 
-    <section className="lp-band" id="guardrails" aria-labelledby="guard-heading">
-      <div className="lp-wrap lp-band-grid">
-        <div>
-          <h2 id="guard-heading">Built to be trusted with real code</h2>
-          <p>Hard limits are checked before a model sees your code. A run over a limit is rejected and recorded, never cut short.</p>
-        </div>
-        <dl className="lp-spec">
-          <div className="lp-spec-head" aria-hidden="true"><span>Limit</span><span>Applies to</span></div>
-          <div><dt>24</dt><dd>Changed files in one patch</dd></div>
-          <div><dt>48,000</dt><dd>Bytes of diff sent to a model</dd></div>
-          <div><dt>128,000</dt><dd>Bytes of review context, so a review covers the whole change</dd></div>
-        </dl>
+    <section className="lp-wrap lp-section lp-guard" id="guardrails" aria-labelledby="guard-heading">
+      <div className="lp-guard-head">
+        <h2 id="guard-heading">Built to be trusted with real code</h2>
+        <p>Hard limits are checked before a model sees your code. A run over a limit is rejected and recorded, never cut short.</p>
       </div>
+      <dl className="lp-limits">
+        <div><dt>24<span>files</span></dt><dd><b>Changed files</b> in one patch</dd></div>
+        <div><dt>48,000<span>bytes</span></dt><dd><b>Diff</b> sent to a model</dd></div>
+        <div><dt>128,000<span>bytes</span></dt><dd><b>Review context</b>, so a review covers the whole change</dd></div>
+      </dl>
     </section>
 
     <section className="lp-wrap lp-cta" aria-labelledby="cta-heading">
