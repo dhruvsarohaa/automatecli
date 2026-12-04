@@ -25,12 +25,9 @@ Fixed in 5a4e623 (status is set first, recording is wrapped, output writes are c
 ### 5. Cancelling a completed run relabelled it "cancelled"
 `server/workflow.ts:951`. `action(run, "cancel")` set `status = "cancelled"` for any run, including `completed`, and logged "Stopped by you". Fixed in 5a4e623: a run with no active controller that is already completed or cancelled is left alone.
 
-### 6. Restart recovery left phases running and discarded evidence of runs that had ended earlier
-`server/workflow.ts:282-283, 290, 308`.
-- A run blocked by the journal path kept a phase in `running` and implementation phases in `building`, so the UI showed work in progress on a blocked run. Fixed in 5a4e623 with `settleInterrupted`.
-- A run with no journal never closed its `running` phase receipts, because the receipt cleanup matched the error text "application stopped" and this path writes different text. Fixed in 5a4e623 by tracking which runs were running at startup.
-- Every restart ran `invalidateRecoveryEvidence` on every blocked, cancelled or failed run, wiping the recorded checks and review of a run that had simply ended (for example "Validation still fails at the attempt limit"). It now applies only to runs that were running when the process stopped; resuming a run still invalidates its evidence at resume time.
-Fixed in 5a4e623.
+### 6. Restart recovery discarded the evidence of runs that had ended on their own
+`server/workflow.ts:282-283`. Every restart ran `invalidateRecoveryEvidence` and deleted `phaseResume` on every blocked, cancelled or failed run, wiping the recorded checks and review of a run that had simply ended (for example "Validation still fails at the attempt limit", or one the user stopped). It now applies only to runs that were executing at the stop (status `running`, or `blocked` with the "application stopped" message `Store.load` writes); resuming any run still invalidates its evidence at resume time.
+Secondary hardening: `recoverInterrupted` now also settles `running` phases and `building` implementation phases itself and closes `running` phase receipts for journal-less runs, so it no longer depends on `Store.load` having done so first (`Store.load` does this at normal startup, so the effect is limited to direct callers). Fixed in 5a4e623 and the follow-up commit.
 
 ### 7. Model timing history could fail the model request
 `server/workflow.ts:160-172` (`modelCall`). A non-ENOENT read or write error on `model-calls.jsonl` rejected the telemetry hook, failing the model request, and a rejected write also poisoned the write chain for later calls. Fixed in 5a4e623: best effort with a warning.

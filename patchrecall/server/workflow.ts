@@ -263,8 +263,9 @@ export class Workflow {
     if (phase) Object.assign(phase, { status: "failed", detail: run.error });
   }
   async recoverInterrupted() {
-    // Only these were executing at the stop. Runs that already ended keep the evidence they ended with; resuming one invalidates it then.
-    const interrupted = new Set(this.store.data.runs.filter(run => run.status === "running").map(run => run.id));
+    // Only these were executing at the stop (Store.load has usually already turned "running" into "blocked" with this message). Runs that
+    // ended on their own keep the evidence they ended with; resuming one invalidates it then.
+    const interrupted = new Set(this.store.data.runs.filter(run => run.status === "running" || run.status === "blocked" && run.error?.includes("application stopped")).map(run => run.id));
     for (const run of this.store.data.runs) if ((run.kind === "change" || run.kind === undefined) && (run.status === "running" || ["blocked", "cancelled", "failed"].includes(run.status))) {
       try {
         const journal = await readExecutionJournal(this.ports.artifacts, run);
