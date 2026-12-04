@@ -467,11 +467,56 @@ function WorkspaceDataPanel({ prefix, workspace, access, onDeleted }: {
   </details>;
 }
 
+function NewProjectForm({ prefix, access, onCreated, onClose }: { prefix: string; access: Access; onCreated: (project: HostedProject) => void; onClose: () => void }) {
+  const [state, setState] = useState<{ state: "loading" } | { state: "error"; message: string }>();
+  const pending = useRef<AbortController | null>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => { nameField.current?.focus(); }, []);
+  useEffect(() => () => { pending.current?.abort(); }, []);
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending.current) return;
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("name") ?? "").trim(), description = String(form.get("description") ?? "").trim();
+    if (!name) { setState({ state: "error", message: "Enter a project name." }); return; }
+    const controller = new AbortController();
+    pending.current = controller;
+    setState({ state: "loading" });
+    try {
+      const reply = await hostedFetch(`${prefix}/projects`, access.token, controller.signal, { name, ...(description && { description }) });
+      const body = await reply.json().catch(() => ({}));
+      if (controller.signal.aborted) return;
+      if (reply.ok) { setState(undefined); onCreated(body as HostedProject); return; }
+      if (reply.status === 401) access.onExpired();
+      if (reply.status === 403 && body.error === "access_denied") access.onForbidden?.();
+      setState({ state: "error", message: reply.status === 400 ? "Use a shorter name (160 characters) and description (2,000 characters)."
+        : reply.status === 403 ? "Only workspace owners and members can create projects." : "The service could not create the project." });
+    } catch {
+      if (!controller.signal.aborted) setState({ state: "error", message: "The service did not confirm the project. Refresh before trying again." });
+    } finally { pending.current = null; }
+  }
+
+  return <form className="hc-pair" method="post" onSubmit={create}>
+    <label htmlFor="hc-project-name">Project name</label>
+    <input ref={nameField} id="hc-project-name" name="name" autoComplete="off" maxLength={160} required />
+    <label htmlFor="hc-project-description">Description (optional)</label>
+    <input id="hc-project-description" name="description" autoComplete="off" maxLength={2000} />
+    {state?.state === "error" && <p className="hc-notice" role="alert">{state.message}</p>}
+    <div className="hc-pair-actions">
+      <Button size="small" type="submit" disabled={state?.state === "loading"}>{state?.state === "loading" ? "Creating…" : "Create project"}</Button>
+      <Button size="small" type="button" variant="ghost" onClick={onClose} disabled={state?.state === "loading"}>Cancel</Button>
+    </div>
+  </form>;
+}
+
 function WorkspaceView({ workspace, access, onDeleted }: {
   workspace: WorkspaceMembership; access: Access; onDeleted: (receipt: WorkspaceDeletion) => void;
 }) {
   const prefix = `${directoryPath}/${workspace.id}`;
-  const projects = useHostedQuery<HostedProject[]>(`${prefix}/projects`, access);
+  const [projectRevision, setProjectRevision] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const projects = useHostedQuery<HostedProject[]>(`${prefix}/projects`, { ...access, revision: access.revision + projectRevision });
   const [projectId, setProjectId] = useState<string>();
   const project = projects.state === "ready" ? projects.data.find(value => value.id === projectId) ?? projects.data[0] : undefined;
   return <>
@@ -480,7 +525,11 @@ function WorkspaceView({ workspace, access, onDeleted }: {
     <WorkspaceDataPanel prefix={prefix} workspace={workspace} access={access} onDeleted={onDeleted} />
     <div className="hc-workspace" data-owner={workspace.role === "owner"}>
       <nav className="hc-project-pane" aria-labelledby="hc-project-title">
-        <header className="hc-section-title"><h2 id="hc-project-title">Projects</h2></header>
+        <header className="hc-section-title"><h2 id="hc-project-title">Projects</h2>
+          {workspace.role !== "viewer" && !creating && <Button size="small" variant="secondary" onClick={() => setCreating(true)}>New project</Button>}</header>
+        {creating && <NewProjectForm prefix={prefix} access={access} onClose={() => setCreating(false)} onCreated={created => {
+          setCreating(false); setProjectId(created.id); setProjectRevision(value => value + 1);
+        }} />}
         {projects.state !== "ready" ? <QueryStatus query={projects} loading="Loading projects…" />
           : projects.data.length ? <ul className="hc-rows">{projects.data.map(item => <li key={item.id}>
             <button type="button" className="hc-choice" aria-pressed={project?.id === item.id} onClick={() => setProjectId(item.id)}>{item.name}</button>
