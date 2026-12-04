@@ -2,9 +2,12 @@ import type { IntegrityFlag } from "./types";
 
 /** Common test-file conventions: test/, tests/, __tests__/, *.test.*, *.spec.*, test_*.py, *_test.go, *Test.java. */
 export function isTestPath(file: string): boolean {
-  return /(?:^|\/)(?:tests?|__tests__)\//i.test(file) || /\.(?:test|spec)\.[^/]+$/i.test(file) || /(?:^|\/)test_[^/]*\.py$/.test(file) || /_test\.go$/.test(file) || /Tests?\.java$/.test(file);
+  return /(?:^|\/)(?:tests?|__tests__)\//i.test(file) || /\.(?:test|spec)\.[^/]+$/i.test(file) || /(?:^|\/)test_[^/]*\.py$/.test(file) || /_test\.(?:go|py|rb|rs|exs?)$/.test(file) || /_spec\.(?:rb|exs?)$/.test(file) || /(?:^|\/)specs?\/.*\.(?:rb|exs?|[cm]?[jt]sx?|py)$/i.test(file) || /Tests?\.(?:java|kt|cs|scala|swift|php)$/.test(file);
 }
 const ASSERTION = /assert|expect\(|should\.|\.toBe|\.toEqual|self\.assert|t\.Error|@Test/;
+/** A commented-out assertion no longer runs. Counting it would let a patch silence a test while keeping its number of assertion-like lines. */
+const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*|#(?!\[)|<!--)/;
+const isAssertionLine = (text: string) => ASSERTION.test(text) && !COMMENT_LINE.test(text);
 
 type Change = { status: string; path: string; oldPath?: string };
 function unquote(path: string): string {
@@ -56,7 +59,7 @@ function assertionCounts(diff: string) {
     const file = to ?? from; if (!file || (line[0] !== "-" && line[0] !== "+")) continue;
     const entry = counts.get(file) ?? { removed: 0, added: 0, removedText: [], addedText: [] };
     (line[0] === "-" ? entry.removedText : entry.addedText).push(line.slice(1));
-    if (ASSERTION.test(line.slice(1))) { if (line[0] === "-") entry.removed++; else entry.added++; }
+    if (isAssertionLine(line.slice(1))) { if (line[0] === "-") entry.removed++; else entry.added++; }
     counts.set(file, entry);
   }
   return counts;
@@ -82,7 +85,7 @@ export function testIntegrityFlags(nameStatus: string, diff: string): IntegrityF
     if (count && count.removed > count.added)
       flags.push({ file: change.path, kind: "assertions_removed", reason: `Removed ${count.removed} assertion-like line(s) and added ${count.added} in this test file.` });
     // These controls can leave every assertion in place while preventing the tests from running.
-    const skip = /\b(?:it|test|describe|suite)\s*\.\s*(?:skip|only|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b(?:skip|only)\s*:\s*(?!false\b)[^\s,}]+|@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.skip\w*|Disabled|Ignore)\b|\bt\.Skip(?:Now|f)?\s*\(/;
+    const skip = /\b(?:it|test|describe|suite)\s*\.\s*(?:skip|only|todo)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b(?:skip|only)\s*:\s*(?!false\b)[^\s,}]+|@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.skip\w*|Disabled|Ignore)\b|\bt\.Skip(?:Now|f)?\s*\(|\b(?:it|test|describe)\s*\.\s*fixme\b|\bpytest\.(?:skip|xfail)\s*\(|\.skipTest\s*\(|#\[ignore\b/;
     if (count && count.addedText.filter(line => skip.test(line)).length > count.removedText.filter(line => skip.test(line)).length)
       flags.push({ file: change.path, kind: "tests_skipped", reason: "Added a skipped, focused or pending test control; passing commands may omit tests." });
   }
