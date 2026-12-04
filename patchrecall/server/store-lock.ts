@@ -1,7 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
 import { readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
+
+/**
+ * Replacing a file that another process briefly holds open (a virus scanner, a backup tool, an editor) fails with EPERM, EBUSY or
+ * EACCES on Windows even though the very next attempt succeeds. A save that gives up on the first of these loses a write the
+ * user was told succeeded, so the replace is retried for about a second. Any other error is raised at once.
+ */
+export async function renameWithRetry(from: string, to: string, replace: typeof rename = rename, attempts = 8, delayMs = 40) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await replace(from, to); }
+    catch (error) {
+      if (attempt >= attempts || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code || "")) throw error;
+      await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
+    }
+  }
+}
 
 type LockInfo = { pid: number; token: string; createdAt: number };
 function alive(pid: number) {
