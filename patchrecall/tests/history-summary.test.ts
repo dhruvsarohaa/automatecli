@@ -337,3 +337,23 @@ test("formatRunOutcome states a verify run's verdict reason, but a stopped verif
   assert.equal(formatRunOutcome(run), "All 2 check(s) pass on the candidate commit abc12345.");
   assert.match(formatRunOutcome({ ...run, status: "cancelled" }), /^Stopped by you/);
 });
+
+test("history text does not turn missing evidence into success", () => {
+  const blocked = (id: string): Partial<Run> => ({ id, status: "blocked", changedFiles: [], diff: "", checks: [], findings: [] });
+  const noChecks = getRecentRunsSummary([blocked("a"), blocked("b")]);
+  assert.match(noChecks.summaryText, /no checks recorded/);
+  assert.doesNotMatch(noChecks.summaryText, /100%|0\/0/);
+  assert.match(getRecentRunsSummary([blocked("a")]).summaryText, /no checks recorded/);
+  // A review is bound to the commit it read: findings of an earlier commit say nothing about this candidate.
+  const stale = formatRunOutcome({ status: "completed", changedFiles: ["a.ts"], diff: "+a\n", checks: [{ command: { command: "npm", args: ["test"] }, code: 0, output: "", at: "" }], findings: [], candidateSha: "new", reviewedSha: "old" });
+  assert.match(stale, /review covers an earlier commit/);
+  assert.doesNotMatch(stale, /0 review findings/);
+});
+
+test("run comparison counts recalled lessons, not the repository context every run receives", () => {
+  const withContextOnly: Partial<Run> = { id: "a", facts: [{ uuid: "c1", fact: "Repository context: README", source: [], kind: "context" }] };
+  const withLesson: Partial<Run> = { id: "b", facts: [{ uuid: "o1", fact: "Checked candidate: earlier fix", source: ["run-1"], kind: "checked" }] };
+  const result = compareRuns(withContextOnly, withLesson);
+  assert.equal(result.runA.memoryFactsCount, 0);
+  assert.match(result.contrast.memorySummary, /Cold\/no memory on Run A \(0 facts\) vs memory active on Run B \(1 facts recalled\)/);
+});

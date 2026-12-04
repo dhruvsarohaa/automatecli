@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, writeFile, readFile, rename, readdir } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { link, mkdir, open, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execute, redact } from "./process";
 import { gitEnvironment } from "./env";
@@ -73,17 +73,36 @@ export class LearningInbox {
     const record: LearningRecord = {
       version: 1, id, runId: run.id, attempt: run.attempt, role, projectGroup: run.projectId, createdAt: new Date().toISOString(),
       provenance: { origin: "workflow", engine: role === "fixer" ? run.settings.engineRegistry?.repair || "aider" : run.settings.engineRegistry?.review || "greptile", model: role === "fixer" ? run.settings.model : run.reviewEvidence?.model || run.settings.modelReview?.model || "not reported", access: "configured_engine", fixture, source: "Local run evidence. Reconstructed supervision, not a transcript of every internal engine/API call.", license: "unknown", rightsApproved: false },
-      evidence: { baseSha: run.baseSha, candidateSha: run.candidateSha, checksPassed, baselineFailed: !!run.baseline?.checks.some(check => check.code !== 0), protectedFilesChanged, checkCount: checks.length, reviewedSha: run.reviewedSha, findings: run.findings.length, limitations },
+      evidence: { baseSha: run.baseSha, candidateSha: run.candidateSha, checksPassed, baselineFailed: !!run.baseline?.checks.some(check => check.code !== null && check.code !== 0 && !check.error), protectedFilesChanged, checkCount: checks.length, reviewedSha: run.reviewedSha, findings: run.findings.length, limitations },
       messages, disposition: "quarantine",
     };
-    // Exclusive creation keeps duplicate captures idempotent and avoids overwriting approvals.
-    await writeFile(destination, JSON.stringify(record, null, 2), { flag: "wx", mode: 0o600 }).catch(error => { if (error.code !== "EEXIST") throw error; });
+    // The record is written and synced under a temporary name, then linked into place. Linking fails with EEXIST when a record (or a human's
+    // approval) is already there, so a duplicate capture never overwrites it, and a crash can never leave a half-written record behind
+    // under the final name, where it would look captured and break the list for good.
+    const temporary = `${destination}.${randomUUID()}.tmp`;
+    try {
+      const handle = await open(temporary, "wx", 0o600);
+      try { await handle.writeFile(JSON.stringify(record, null, 2)); await handle.sync(); } finally { await handle.close(); }
+      await link(temporary, destination).catch(async error => {
+        if (error.code === "EEXIST") return;
+        // A file system without hard links still gets exclusive creation, just not the crash-safe write.
+        if (!["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EXDEV"].includes(error.code)) throw error;
+        await writeFile(destination, JSON.stringify(record, null, 2), { flag: "wx", mode: 0o600 }).catch(inner => { if (inner.code !== "EEXIST") throw inner; });
+      });
+    } finally { await unlink(temporary).catch(() => {}); }
   }
   async list() {
     const names = await readdir(this.directory).catch(() => []);
-    return Promise.all(names.filter(name => /^[a-f\d]{40}\.json$/.test(name)).map(async name => {
-      const record = JSON.parse(await readFile(path.join(this.directory, name), "utf8")) as LearningRecord;
-      return { id: record.id, role: record.role, runId: record.runId, attempt: record.attempt, disposition: record.disposition, evidence: record.evidence, fixture: record.provenance.fixture };
+    const records = await Promise.all(names.filter(name => /^[a-f\d]{40}\.json$/.test(name)).map(async name => {
+      try {
+        const record = JSON.parse(await readFile(path.join(this.directory, name), "utf8")) as LearningRecord;
+        return { id: record.id, role: record.role, runId: record.runId, attempt: record.attempt, disposition: record.disposition, evidence: record.evidence, fixture: record.provenance.fixture };
+      } catch (error) {
+        // One unreadable record must not hide every other record in the inbox.
+        console.error(`Learning record ${name} is unreadable and was skipped: ${redact((error as Error).message)}`);
+        return undefined;
+      }
     }));
+    return records.filter((record): record is NonNullable<typeof record> => record !== undefined);
   }
 }
