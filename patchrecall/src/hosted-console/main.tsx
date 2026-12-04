@@ -19,6 +19,7 @@ async function boot() {
   const result = await completeSignIn(auth0, env);
   root.render(<StrictMode><HostedConsole signIn={{
     initialToken: result && "token" in result ? result.token : undefined,
+    initialExpiresAt: result && "token" in result ? result.expiresAt : undefined,
     message: result && "error" in result ? result.error : undefined,
     start: () => void startSignIn(auth0, env),
     end: token => void signOut(auth0, token, env),
