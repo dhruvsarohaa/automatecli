@@ -2,11 +2,11 @@ import "./env";
 import { createServer } from "node:http";
 import next from "next";
 import { Store } from "./store";
-import { Api, applySecurityHeaders } from "./api";
+import { Api, applySecurityHeaders, listenPort } from "./api";
 import { loadCredentials } from "./credentials";
 import { redact } from "./process";
 
-const port = Number(process.env.PORT || 3000);
+const port = listenPort(process.env.PORT);
 const hostname = "127.0.0.1";
 const origin = `http://${hostname}:${port}`;
 const app = next({ dev: !process.argv.includes("--production"), hostname, port });
@@ -36,15 +36,27 @@ const server = createServer((req, res) => {
   else void handle(req, res);
 });
 server.requestTimeout = 1_800_000;
+server.on("error", error => {
+  console.error((error as NodeJS.ErrnoException).code === "EADDRINUSE" ? `Port ${port} is already in use. Stop the other AutomateCLI or set PORT to a free port.` : `The local server failed: ${redact((error as Error).message)}`);
+  process.exit(1);
+});
 server.listen(port, hostname, () => console.log(`AutomateCLI ready at ${origin}`));
 let shuttingDown = false;
+const SHUTDOWN_DEADLINE_MS = 60_000;
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => {
-  if (shuttingDown) return;
+  if (shuttingDown) {
+    // A second Ctrl+C means the first one is stuck. State that was already saved is intact; only changes since the last save are lost.
+    console.error("Second shutdown request: exiting without waiting for running work to finish.");
+    process.exit(1);
+  }
   shuttingDown = true;
   console.log(`Shutdown requested: ${signal}`);
+  // Without a deadline one stuck tool process keeps the app (and its lock on the data directory) alive after Ctrl+C.
+  setTimeout(() => { console.error(`Shutdown did not finish within ${SHUTDOWN_DEADLINE_MS / 1000} seconds; exiting.`); process.exit(1); }, SHUTDOWN_DEADLINE_MS).unref();
   api.intelligence.stop();
   api.workflow.stopAdmitting();
   server.close();
+  server.closeIdleConnections();
   void api.shutdown().then(() => process.exit(0), error => { console.error("Shutdown could not flush local state:", redact((error as Error).message)); process.exit(1); });
 });
 process.on("uncaughtExceptionMonitor", error => console.error("Process terminating after an uncaught error:", redact(error.message)));

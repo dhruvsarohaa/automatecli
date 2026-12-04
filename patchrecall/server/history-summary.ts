@@ -52,7 +52,11 @@ export function formatRunOutcome(run?: Partial<Run> | null): string {
   // 3. Review findings stats
   const findingsCount = Array.isArray(run.findings) ? run.findings.length : 0;
   const reviewed = Boolean(run.reviewedSha) || run.phases?.some(p => p.id === "review" && p.status === "done");
-  const reviewPart = reviewed || run.status === "awaiting_fix" || run.status === "awaiting_memory" || run.status === "completed"
+  // A review is bound to the commit it read. Its findings (or their absence) say nothing about a different candidate commit.
+  const reviewOfOtherCommit = Boolean(run.candidateSha && run.reviewedSha && run.reviewedSha !== run.candidateSha);
+  const reviewPart = reviewOfOtherCommit
+    ? "review covers an earlier commit, not this candidate"
+    : reviewed || run.status === "awaiting_fix" || run.status === "awaiting_memory" || run.status === "completed"
     ? `${findingsCount} review finding${findingsCount === 1 ? "" : "s"}`
     : "Review not run";
 
@@ -141,10 +145,11 @@ export function getRecentRunsSummary(runs?: Partial<Run>[] | null): RecentRunsSu
   }
 
   const count = sample.length;
-  const passRate = checksTotal > 0 ? Math.round((checksPassed / checksTotal) * 100) : 100;
+  // With no checks recorded there is no pass rate. Reporting 100% would present the absence of evidence as success.
+  const passRate = checksTotal > 0 ? `${checksPassed}/${checksTotal} checks passed (${Math.round((checksPassed / checksTotal) * 100)}%)` : "no checks recorded";
   const summaryText = count === 1
-    ? `Latest run changed ${totalFilesModified} file(s) (+${totalAdditions} −${totalDeletions}) with ${checksPassed}/${checksTotal} checks passed and ${findingsTotal} review finding(s).`
-    : `In the last ${count} runs: ${checksPassed}/${checksTotal} checks passed (${passRate}%), +${totalAdditions} −${totalDeletions} lines across ${totalFilesModified} file modification(s), and ${findingsTotal} review finding(s).`;
+    ? `Latest run changed ${totalFilesModified} file(s) (+${totalAdditions} −${totalDeletions}) with ${checksTotal > 0 ? `${checksPassed}/${checksTotal} checks passed` : "no checks recorded"} and ${findingsTotal} review finding(s).`
+    : `In the last ${count} runs: ${passRate}, +${totalAdditions} −${totalDeletions} lines across ${totalFilesModified} file modification(s), and ${findingsTotal} review finding(s).`;
 
   return {
     totalRuns: count,
@@ -283,7 +288,8 @@ export function buildRunSideComparison(run: Partial<Run>): RunSideComparison {
   const checksTotal = checks.length;
 
   const findingsCount = Array.isArray(run.findings) ? run.findings.length : 0;
-  const facts = Array.isArray(run.facts) ? run.facts : [];
+  // Repository context is returned for every task. Only lessons from earlier runs show that memory was in play.
+  const facts = (Array.isArray(run.facts) ? run.facts : []).filter(fact => fact?.kind !== "context");
   const memoryFactsCount = facts.length;
   const memoryFacts = facts.map(f => typeof f.fact === "string" ? f.fact : "").filter(Boolean);
   const memoryNote = run.memoryNote || undefined;

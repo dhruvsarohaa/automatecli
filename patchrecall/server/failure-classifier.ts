@@ -15,12 +15,12 @@ export type FailureInput = {
 
 // Order matters: a setup mistake is named before a provider answer, and a rejected credential before a retryable status.
 const RULES: [FailureClass, RegExp][] = [
-  ["config", /(?:key|keys|token|credentials?|endpoint|model)s? (?:is|are) (?:required|missing|not set)|missing credentials|choose a (?:coding )?model|set a valid model endpoint|use https or a loopback|not configured|no validation command|configure a check|command not found|not recognized as an internal|\bENOENT\b|executable .{0,80}(?:not found|missing)|(?:invalid|bad|unknown) model|model\b.{0,60}(?:not found|not supported|not listed)|not installed|no (?:coding|review) model|is not registered/i],
+  ["config", /(?:key|keys|token|credentials?|endpoint|model)s? (?:is|are) (?:required|missing|not set)|missing credentials|choose a (?:coding )?model|set a valid model endpoint|use https or a loopback|not configured|no validation command|configure a check|command not found|not recognized as an internal|\bENOENT\b|executable .{0,80}(?:not found|missing)|(?:invalid|bad|unknown) model|model\b.{0,60}(?:not found|not supported|not listed)|not installed|no (?:coding|review) model|is not registered|worktree setup failed|rewrite tracked files|modified committed source/i],
   ["auth", /\b(?:401|403)\b|unauthori[sz]ed|forbidden|UNAUTHENTICATED|PERMISSION_DENIED|invalid api.?key|authentication|not signed in|\bsign[- ]?in\b|\blog ?in\b|access denied|insufficient (?:permissions|quota scope)/i],
   ["rate_limit", /\b429\b|rate.?limit|too many requests|RESOURCE_EXHAUSTED|quota|usage limit/i],
   ["timeout", /timed?[ -]?out|timeout|deadline.exceeded|DEADLINE_EXCEEDED|ETIMEDOUT|phase deadline/i],
-  ["network", /\bECONNRESET\b|\bECONNREFUSED\b|\bENOTFOUND\b|\bEAI_AGAIN\b|\bEPIPE\b|\bENETUNREACH\b|socket hang up|fetch failed|network|\b(?:500|502|503|504)\b|service unavailable|bad gateway|UNAVAILABLE|returned an empty response|did not return valid JSON/i],
-  ["crash", /exit(?:ed)?(?: with)?(?: code| status)? ?[1-9]\d*|non-?zero exit|exit code [1-9]|crash|traceback \(most recent call|SIGSEGV|SIGABRT|SIGKILL|\bkilled\b|segmentation fault|unhandled|uncaught|panic|could not complete|unexpected commit|stopped unexpectedly|spawn \S+ (?:failed|EACCES|EPERM)/i],
+  ["network", /\bECONNRESET\b|\bECONNREFUSED\b|\bENOTFOUND\b|\bEAI_AGAIN\b|\bEPIPE\b|\bENETUNREACH\b|socket hang up|fetch failed|network|(?<![\w.-])(?:500|502|503|504)(?![\w.-]|\s*(?:lines?|files?|bytes?|ms|characters?|chars|tokens?|seconds?|KB|MB))|service unavailable|bad gateway|UNAVAILABLE|returned an empty response|did not return valid JSON/i],
+  ["crash", /exit(?:ed)?(?: with)?(?: code| status)? ?[1-9]\d*|non-?zero exit|exit code [1-9]|crash|traceback \(most recent call|SIGSEGV|SIGABRT|SIGKILL|\bkilled\b|segmentation fault|unhandled|uncaught|panic|could not complete|unexpected commit|stopped unexpectedly|server process stopped|application stopped|spawn \S+ (?:failed|EACCES|EPERM)/i],
 ];
 
 /** An explicit HTTP status in the message is the most reliable signal, and several of our messages mention "authentication" whatever the status. */

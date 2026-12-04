@@ -32,8 +32,11 @@ export function policyFiles(paths: string[]) {
 
 const aiTerm = /\b(?:ai|a\.i\.|llms?|large language models?|chatgpt|copilot|generative|machine[- ]generated|ai[- ](?:generated|assisted|written|authored))\b/i;
 const banTerm = /\b(?:(?:not|never) (?:be )?(?:accept(?:ed|ing)?|allow(?:ed)?|permit(?:ted)?|welcome|merge[d]?|use[d]?|submit(?:ted)?)|do not|don't|must not|may not|cannot|can't|prohibit(?:ed|s)?|forbid(?:den|s)?|bann?(?:ed|s)?|will be (?:closed|rejected)|reject(?:ed|s)?|declin(?:e[ds]?|ing))\b/i;
+// Plain wording the list above misses: "No AI-generated code", "unwelcome", "disallowed". Not when the sentence says something is not required.
+const plainBan = /\bno (?:ai\b|a\.i\.|llms?\b|chatgpt|copilot|generative|machine[- ]generated)|\bunwelcome\b|\bdisallow(?:ed|s)?\b/i;
+const notNeeded = /\b(?:required|needed|necessary)\b/i;
 // A rule with a condition ("without understanding it", "unless you can explain it") allows the work when the condition is met.
-const conditionTerm = /\b(?:without|unless|as long as|provided (?:that|you)|except (?:when|where))\b|\bif\b[^,.]*(?:understand|explain|review|verify|test)[^,.]*[,]/i;
+const conditionTerm =/\b(?:without|unless|as long as|provided (?:that|you)|except (?:when|where))\b|\bif\b[^,.]*(?:understand|explain|review|verify|test)[^,.]*[,]/i;
 // "If you use AI, your pull request will be closed" names a consequence, so it is a ban even though it says "if".
 const consequence = /\b(?:will be (?:closed|rejected|banned|declined|removed)|result in (?:a )?ban)\b/i;
 // "we do not use this", "no longer required": the document mentions the practice in order to say it does not apply.
@@ -92,12 +95,13 @@ export function assessPolicy(files: Record<string, string>, readErrors: string[]
     for (const sentence of sentences(name, files[name])) {
       const text = sentence.quote;
       if (aiTerm.test(text) && policy.ai.stance !== "banned") {
+        const isBan = banTerm.test(text) || plainBan.test(text) && !notNeeded.test(text);
         const ifClause = text.match(/\bif\b(.*?)(?:,|\bthen\b)/i)?.[1];
-        if (withoutDisclosure.test(text) || (discloseTerm.test(text) && !banTerm.test(text))) { if (policy.ai.stance === "none_found") policy.ai = { stance: "disclosure", evidence: sentence }; }
-        else if (banTerm.test(text) && conditionTerm.test(text) && !consequence.test(text)) { if (policy.ai.stance !== "conditional") policy.ai = { stance: "conditional", evidence: sentence }; }
+        if (withoutDisclosure.test(text) || (discloseTerm.test(text) && !isBan)) { if (policy.ai.stance === "none_found") policy.ai = { stance: "disclosure", evidence: sentence }; }
+        else if (isBan && conditionTerm.test(text) && !consequence.test(text)) { if (policy.ai.stance !== "conditional") policy.ai = { stance: "conditional", evidence: sentence }; }
         // A condition about another activity (for example learning) is not an unconditional contribution ban.
-        else if (banTerm.test(text) && ifClause && !aiTerm.test(ifClause)) { if (!["conditional", "unknown"].includes(policy.ai.stance)) policy.ai = { stance: "unknown", evidence: sentence }; }
-        else if (banTerm.test(text)) policy.ai = { stance: "banned", evidence: sentence };
+        else if (isBan && ifClause && !aiTerm.test(ifClause)) { if (!["conditional", "unknown"].includes(policy.ai.stance)) policy.ai = { stance: "unknown", evidence: sentence }; }
+        else if (isBan) policy.ai = { stance: "banned", evidence: sentence };
         else if (/\b(?:allow(?:ed)?|permit(?:ted)?|welcome|accept(?:ed)?)\b/i.test(text) && policy.ai.stance === "none_found") policy.ai = { stance: conditionTerm.test(text) || /\bonly if\b|\bif you\b/i.test(text) ? "conditional" : "permitted", evidence: sentence };
         else if (/\b(?:contribut\w*|patch\w*|pull requests?|policy|must|should|approval|case.by.case)\b/i.test(text) && policy.ai.stance === "none_found") policy.ai = { stance: "unknown", evidence: sentence };
       }

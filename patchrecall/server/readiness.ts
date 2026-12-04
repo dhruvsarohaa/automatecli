@@ -1,4 +1,5 @@
 import { execute, git, redact } from "./process";
+import { projectEnvironment } from "./env";
 import { findExecutable } from "./projects";
 import { greptileAccountReady } from "./review";
 import type { MemoryEngine } from "./memory";
@@ -212,7 +213,7 @@ export async function checkReadiness(project: Project, settings: Settings, memor
       if (project.runtime?.mode === "container") {
         if (!project.runtime.image) return { id: "toolchain", name: "Toolchain & dependencies", status: "action_required", detail: "Choose a container image in Repository settings.", action: "Repository settings" };
         if (!findExecutable("docker")) return { id: "toolchain", name: "Toolchain & dependencies", status: "action_required", detail: "The detected runtime needs Docker. Install/start Docker, or install the required local toolchain and detect setup again.", action: "Install Docker", url: "https://docs.docker.com/get-started/get-docker/" };
-        const result = await execute({ command: "docker", args: ["info", "--format", "{{.ServerVersion}}"] }, { timeoutMs: 12_000, signal: options.signal });
+        const result = await execute({ command: "docker", args: ["info", "--format", "{{.ServerVersion}}"] }, { timeoutMs: 12_000, signal: options.signal, inheritEnv: false, env: projectEnvironment() });
         if (result.code !== 0) return { id: "toolchain", name: "Toolchain & dependencies", status: "action_required", detail: "Docker is not ready. Install/start Docker, or supply the runtime locally and detect setup again.", action: "Install or start Docker", url: "https://docs.docker.com/get-started/get-docker/" };
         return { id: "toolchain", name: "Toolchain & dependencies", status: "ready", detail: `${project.runtime.image} supplies ${project.runtime.toolchain}. Image download and dependency installation run automatically when the task starts.` };
       }

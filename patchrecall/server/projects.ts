@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { execute, git, findExecutable } from "./process";
+import { scrubbedEnvironment } from "./env";
 import type { Command, Project } from "./types";
 
 export { findExecutable };
@@ -52,7 +53,7 @@ export class RepositoryConnector {
         await onStaging?.(temporary);
         signal?.throwIfAborted();
         const result = await this.run({ command: "git", args: ["-c", "protocol.file.allow=never", "-c", "core.longpaths=true", "clone", "--progress", "--", source.url, temporary] }, {
-          timeoutMs: 300_000, signal, env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
+          timeoutMs: 300_000, signal, inheritEnv: false, env: { ...scrubbedEnvironment(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
         });
         if (result.code !== 0) throw new Error(`GitHub clone failed. Check the URL and your Git credentials/repository access. ${result.output.slice(-1000)}`);
         await rename(temporary, destination);

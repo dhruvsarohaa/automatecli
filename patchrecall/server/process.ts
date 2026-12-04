@@ -25,14 +25,37 @@ export class CommandExecutionError extends Error {
   }
 }
 
+// Shapes of secrets that are recognisable without knowing their value: provider keys, GitHub and Slack tokens, bearer headers,
+// JWTs and the user:password part of a URL. A run's output is saved and shown, so a tool that echoes one of these must not keep it.
+const SECRET_SHAPES = [
+  /\b(?:sk-[a-zA-Z0-9_-]{16,}|AIza[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
+  /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}\b/g,
+];
 export function redact(text: string) {
   let clean = redactCredentials(text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, ""));
   for (const [name, value] of Object.entries(process.env)) {
-    if (/(KEY|TOKEN|SECRET|PASSWORD)/i.test(name) && value && value.length >= 6) {
+    if (/(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i.test(name) && value && value.length >= 6) {
       clean = clean.split(value).join("[redacted]");
     }
   }
-  return clean.replace(/\b(?:sk-[a-zA-Z0-9_-]{16,}|AIza[\w-]{20,})\b/g, "[redacted]");
+  for (const shape of SECRET_SHAPES) clean = clean.replace(shape, "[redacted]");
+  return clean
+    .replace(/\b(authorization\s*[:=]\s*(?:bearer|basic|token)?\s*)[^\s"',;]{8,}/gi, "$1[redacted]")
+    .replace(/\b(bearer\s+)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/gi, "$1[redacted]")
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[redacted]@");
+}
+
+/**
+ * The arguments that run a .cmd or .bat file through cmd.exe. Node's own quoting follows C runtime rules, which cmd.exe does not
+ * share, so an argument such as `x & calc` or `%PATH%` would be interpreted by the shell. Every part is wrapped in quotes here,
+ * where cmd.exe treats & | < > ^ as text, and the few characters that cannot be made literal are refused rather than guessed at.
+ */
+export function windowsBatchArguments(script: string, args: string[]): string[] {
+  const quote = (value: string) => {
+    if (/[\r\n\0"%]/.test(value)) throw new Error("A command argument contains a quote, percent sign or line break, which cmd.exe cannot pass safely to a .cmd or .bat file. Use an executable directly, or node plus the script path in arguments.");
+    return `"${value.replace(/\\+$/, backslashes => backslashes + backslashes)}"`;
+  };
+  return ["/d", "/s", "/c", `"${[script, ...args].map(quote).join(" ")}"`];
 }
 
 export async function execute(
@@ -50,6 +73,7 @@ export async function execute(
   if (options.signal?.aborted) throw new Error("Run cancelled.");
   let execCommand = spec.command;
   let execArgs = spec.args;
+  let verbatim = false;
 
   if (process.platform === "win32") {
     let resolved = spec.command;
@@ -59,7 +83,8 @@ export async function execute(
     if (/\.(cmd|bat)$/i.test(resolved)) {
       const comspec = process.env.COMSPEC || "cmd.exe";
       execCommand = comspec;
-      execArgs = ["/d", "/s", "/c", resolved, ...spec.args];
+      execArgs = windowsBatchArguments(resolved, spec.args);
+      verbatim = true;
     } else if (/\.ps1$/i.test(resolved)) {
       throw new Error("Use an executable directly. For an npm CLI, use node plus the CLI script path in arguments.");
     }
@@ -74,6 +99,7 @@ export async function execute(
       cwd: options.cwd,
       shell: false,
       windowsHide: true,
+      windowsVerbatimArguments: verbatim,
       detached: process.platform !== "win32",
       env: {
         ...(options.inheritEnv === false ? {} : process.env),
@@ -176,9 +202,12 @@ export async function execute(
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     const capture = (text: string) => {
+      // Output keeps arriving until the process is really gone; none of it is kept once the limit is reached.
+      if (exceeded) return;
       raw += text;
       if (raw.length > 2_000_000) {
         exceeded = true;
+        raw = raw.slice(0, 2_000_000);
         terminate();
       }
       pendingLine += text;
@@ -191,7 +220,7 @@ export async function execute(
 
     child.stdout.on("data", (chunk: Buffer) => {
       const text = stdoutDecoder.write(chunk);
-      standardOut += text;
+      if (!exceeded) standardOut += text;
       capture(text);
     });
 
@@ -219,7 +248,7 @@ export async function execute(
       cleanupTimers();
 
       const finalOut = stdoutDecoder.end();
-      if (finalOut) {
+      if (finalOut && !exceeded) {
         standardOut += finalOut;
         capture(finalOut);
       }
@@ -256,7 +285,8 @@ export async function execute(
 }
 
 export async function git(cwd: string, args: string[], signal?: AbortSignal) {
-  const result = await execute({ command: "git", args }, { cwd, signal, timeoutMs: 30_000, inheritEnv: false, env: gitEnvironment() });
+  // A repository's own config can name a program for git to run on every status or diff (core.fsmonitor), so it is switched off here.
+  const result = await execute({ command: "git", args: ["-c", "core.fsmonitor=false", ...args] }, { cwd, signal, timeoutMs: 30_000, inheritEnv: false, env: gitEnvironment() });
   if (result.code !== 0) throw new Error(result.output.trim() || `Git failed: ${args[0]}`);
   return result.stdout.trim();
 }
