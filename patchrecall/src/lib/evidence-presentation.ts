@@ -16,3 +16,16 @@ export function historyReason(run?: Partial<Run> | null): string {
   if (run?.kind === "verify" && run.verify?.verdict && ["completed", "blocked", "failed"].includes(run.status || "")) return recordedVerifyVerdict(run)!.reasons[0] || "";
   return [...new Set([run?.error, run?.reviewError].filter((reason): reason is string => Boolean(reason)))].join("\n");
 }
+
+export type CheckIdentity = { state: "match" | "different" | "missing" | "recorded"; sha?: string; text: string };
+/**
+ * Which commit a recorded check belongs to. Given the commit the check is supposed to cover, a check that ran on another commit
+ * (or that recorded none) is called out, so a pass on the wrong commit is never read as evidence for this candidate.
+ */
+export function checkIdentity(check: { commitSha?: string }, expected?: string): CheckIdentity {
+  const short = (sha: string) => sha.slice(0, 12);
+  if (!check.commitSha) return { state: "missing", text: "No commit recorded" };
+  if (!expected) return { state: "recorded", sha: check.commitSha, text: short(check.commitSha) };
+  if (check.commitSha === expected) return { state: "match", sha: check.commitSha, text: short(check.commitSha) };
+  return { state: "different", sha: check.commitSha, text: `${short(check.commitSha)}, not ${short(expected)}` };
+}
