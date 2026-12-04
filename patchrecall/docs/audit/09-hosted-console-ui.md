@@ -1,0 +1,57 @@
+# Audit 09: hosted console UI
+
+Scope: `src/hosted-console/**`, `src/components/hosted-*.tsx`, hosted browser tests. Line numbers refer to the code as it stood at `59ebcb4` (before the split) unless a new file is named. "Fixed in a976716" means the commit titled "Split the hosted console into focused components and harden its failure paths".
+
+The 663-line `hosted-console.tsx` is now a 249-line shell (workspace session, project creation, sign-in). Runs, devices, workspace data, secrets and onboarding live in `hosted-runs.tsx`, `hosted-devices.tsx`, `hosted-workspace-data.tsx`, `hosted-secrets.tsx` and `hosted-onboarding.tsx`. Shared pure logic (request helpers, failure wording, formatting) is in `src/hosted-console/{http,format,messages}.ts` so Node tests can exercise it, and the hooks are in `hooks.ts`.
+
+## P1
+
+1. **Publication activity did not show the commit it covers** (`hosted-publication.tsx:106`). Principle 2 says a publication shows the exact commit. After approval the panel showed only the stage and operation ID, so a reviewer revisiting a job could not tell which commit had been approved or open the pull request. Scenario: two candidates for one run, one published; the activity list is indistinguishable. Fixed in a976716: each operation shows `Commit <sha>`, a link to the pull request when the service returns a plain HTTPS URL, and the service's reason when one is recorded. Unknown stages show as received instead of `undefined`.
+2. **A failed approval discarded the preview and the typed draft, and showed raw browser errors** (`hosted-publication.tsx:83-97`, `:50`). The preview was cleared before the request. A timeout left the user with no preview, an emptied form and the text `Failed to fetch`. Fixed in a976716: the preview stays through a transient failure, but is cleared when the service says it can never be approved (revision conflict, ineligible evidence, revoked grant, policy block) or when the activity list shows the approval did go through. Network and timeout failures have plain wording. The form remembers what was typed, so discarding a preview does not cost the draft.
+3. **A provider session never ended at its known expiry** (`main.tsx:21`, `auth0.ts:61`). The token's `expiresAt` was computed and dropped. The user kept working until the first request returned 401, then every pane failed at once. Fixed in a976716: the console ends the session at expiry and when a sleeping tab wakes, with its own message ("Your sign-in expired"). Operator-issued tokens have no known expiry and are unchanged.
+4. **One malformed value blanked the whole console** (`hosted-console.tsx:62`, `:317-322`; no error boundary). `Intl.DateTimeFormat.format` throws `RangeError` on an invalid timestamp and `BigInt()` throws on a non-numeric amount. Either took down every pane, including sign-out. Fixed in a976716: formatters cannot throw (`Time unavailable`, `Unavailable`), and `HostedErrorBoundary` contains any other render fault to the workspace view, keeping the header, workspace picker and Refresh usable.
+5. **No way to revoke a runner device** (API: `runner-devices/:id/revoke`, `api.ts:59`). A lost laptop stayed paired until an operator acted outside the console. Fixed in a976716: owners get `Revoke` per live device with a two-step confirmation that starts focus on the safe choice. The row shows revoked only after the service confirms (no optimistic success), and a stale or unconfirmed outcome reloads the list with a message that survives the reload.
+6. **No secrets surface** (API: `secrets`, `secrets/:id/rotate`, `secrets/:id/revoke`, `api.ts:85-89`). Fixed in a976716: a per-project `Secrets` panel lists names, purposes and versions (never values), and members and owners can add, rotate and revoke. Values are entered in password fields, never kept in state, and cleared after a confirmed save. Revoke asks first. The service's 403 for an already revoked secret is not shown as a role refusal. The panel degrades to "Secrets are unavailable for this service" when the service is off.
+
+## P2
+
+7. **A failed read said "Refresh to try again" with no way to do so** (`hosted-console.tsx:44-48`). Only the page-level Refresh existed, which reloads every pane. Fixed in a976716: transient failures show `Try again` beside the message; permanent refusals (feature off, access changed, limit exceeded, not found) do not offer a pointless retry. Throttling and identity outages have their own wording. The text still contains "could not load" for the browser journey.
+8. **Viewers and members saw missing controls with no explanation** (`hosted-console.tsx:524-539`). A viewer saw no New project, no device pane and no queue button, and could not tell a role from a fault. Fixed in a976716: viewers see a read-only note, an empty run pane tells members to ask an owner to pair a device, and a draft run shows why queueing is unavailable.
+9. **No first-run guidance** (`hosted-console.tsx:533-536`). A new workspace showed "No projects in this workspace yet." and nothing else; an account with no workspace saw "No accessible workspaces on this page." Fixed in a976716: a role-aware three-step guide (create a project, pair a runner, stage a repair), an explanatory empty run pane and device pane, and a clear no-workspace state. The guide marks no step done, because only owners can see device state.
+10. **Retrying a timed-out project creation could create a duplicate** (`hosted-console.tsx:487`). Fixed in a976716: each form instance sends one client-generated project ID, and an unconfirmed outcome reloads the list. Whether the service answers a repeated ID with the existing project or a conflict is unverified (see cross-area proposals); both outcomes are handled without creating a second project.
+11. **Focus was lost after dialogs and forms closed** (project creation, successful deletion request, publication approve and discard). Fixed in a976716: focus moves to the Projects heading, the deletion receipt, or the Publication heading respectively; Cancel returns focus to its trigger. Field errors on the project, device and token forms are tied to their inputs with `aria-invalid` and `aria-describedby`.
+12. **An expired preview was still sent for approval** (`hosted-publication.tsx:83`). Fixed in a976716: the click is refused locally with "Nothing was published", and an unreadable expiry is treated as expired. The check uses the browser clock, so a badly skewed clock could refuse a still-valid preview. The user can prepare a new one.
+13. **Deletion copy did not say the request cannot be cancelled here** (`hosted-console.tsx:436`). Fixed in a976716.
+14. **Refresh unmounts every pane while it reloads**, so an open publication panel, a half-typed secret or an expanded confirmation is lost on the page-level Refresh. Deferred: showing stale data while revalidating changes the "Loading…" states the browser journey asserts, and I could not run that journey.
+15. **No job cancellation** (API: `jobs/:id/cancel`, writers). A queued or running job cannot be cancelled from the console. Deferred: needs its own confirmation flow and the job revision handling, and is a new feature rather than a repair.
+16. **Publication activity does not update on its own.** After approval the stage stays at "Approved and queued" until the user chooses Refresh publication. Deferred: polling needs a server-side hint for an interval and a stop condition (cross-area).
+17. **No reconcile action for `reconciliation-required` publications** (API: `publications/:id/reconcile`). The stage is shown and the next approval is refused with an explanation, but the user cannot act. Deferred: the endpoint needs a trusted observation the console cannot supply.
+
+## P3
+
+18. Export, support download and deletion treat any 403 as "workspace access changed" (`hosted-console.tsx:368`, `:104`, `:424`), even when the body is not `access_denied`. Deferred: needs the server to return the code consistently on those routes.
+19. The config-load failure in `main.tsx:14` has no retry button. Deferred.
+20. The workspace picker has both a wrapping label and an `aria-label` (`hosted-console.tsx:566-567`). Harmless duplication. Deferred.
+21. The Usage and Workspace data panels are native `details` elements and only load when opened. Keyboard and screen-reader behaviour is correct; no change.
+
+## Mobile and styling
+
+New styles are in `src/hosted-console/console.css` (the owned file), not `src/app/hosted/hosted.css`. They use the existing tokens, a 4px grid, one accent, no gradients or glows, sentence case, visible focus (the existing `.hc` focus rules plus an explicit ring on the pull request link), and 44px minimum control height. Layouts are single-column grids that wrap, so the 390px layout is unchanged in structure. I could not look at them in a browser.
+
+## Tests
+
+- `tests/hosted-console-views.test.ts` (new, 14 tests): failure wording and retry rules, session clock, preview expiry, safe links, malformed amounts and times, refusal handling in `postJson` (401 and `access_denied` reach the session; a revoked-secret 403 does not), write-failure wording, `QueryStatus`, `ConfirmAction`, the error boundary's reset logic, role-aware first-run, secret rows, device rows and publication activity (commit shown, hostile URL not linked).
+- `tests/hosted-console-auth.test.ts` and `hosted-console-site.test.ts` pass unchanged.
+- Not run: `tests/browser/hosted-console.ts`, `tests/browser/hosted-publication.ts` and `hosted-auth0-signin.ts` (need builds, PostgreSQL, Chromium). I read both journeys against the new markup and kept every selector they use: exact `Refresh`, `Cancel`, `Done` and `Pair a device` buttons are unique; `Runner devices` is still owner-only; retry text is `Try again`; the usage and enrollment error wording is unchanged; the stale-approval case still clears the preview and shows an alert containing "preview" or "eligible". The esbuild bundle of `main.tsx` compiles.
+
+## Cross-area proposals
+
+- **server/hosted (06):** the secret service maps `secret_revoked` to HTTP 403 (`api.ts:336`). 409 or 410 would let clients tell it from a role refusal without parsing the code.
+- **server/hosted (06):** document and test what `POST projects` does with a repeated `id` (return the existing project when identical, 409 otherwise). The console now relies on a repeated ID never creating a second project.
+- **server/hosted (06):** return `error: "access_denied"` consistently on export, support and deletion 403s so the console can stop treating every 403 as lost membership.
+- **server/hosted (06):** a read-only device summary for members (count and any online) would let first-run guidance mark the pairing step done for non-owners. Today only owners can list devices.
+- **server/hosted (06):** an endpoint or response field reporting session expiry would extend the proactive sign-out to operator-issued tokens.
+- **server/hosted (06):** a polling hint (`retryAfter` or a terminal flag) on `publications` would allow live stage updates.
+- **docs:** `server/hosted/README.md` says owners can pair devices and does not mention device revocation or the Secrets panel in the console.
+- **styles:** `src/app/hosted/hosted.css` and `console.css` now both carry console styles. Merging them is a follow-up for whoever owns `src/app`.
+- **browser fixture:** `tests/browser/hosted-console.ts` does not inject a secrets service, so the new panel is covered only by unit tests. Injecting one would allow an end-to-end add, rotate and revoke.
