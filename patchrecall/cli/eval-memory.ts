@@ -1,5 +1,7 @@
 // `npm run eval:memory`: runs the memory evaluation described in evaluation/memory/PROTOCOL.md. See that file for what is measured and why.
 import path from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { renderRecallBench, runRecallBench } from "../eval/memory/recall-bench";
 import { getDataRoot } from "../server/store";
 import { loadCredentials } from "../server/credentials";
 import { redact } from "../server/process";
@@ -22,6 +24,8 @@ checkout, and records one JSON line per task run in evaluation/memory/runs/<time
   --pilot                 Allow a run while the protocol still has TBD placeholders. Every record and summary is labelled pilot.
   --dry-run               Print the plan and exit. Runs nothing and writes nothing.
   --check-sequences       Check that the hidden checks of every sequence behave as the protocol requires (needs no model), and exit.
+  --recall-bench          Run the retrieval-only recall benchmark (fixed corpus and queries, needs no model, deterministic), print it, and exit.
+                          With --out <dir> the numbers are also written to <dir>/recall-bench.json.
   --sequences <ids>       Comma-separated sequence ids. Default: every sequence whose checks are valid. Pilot only.
   --arms <names>          Comma-separated: no-memory, own-memory, other-memory. Default: all three. Pilot only. other-memory needs own-memory.
   --repeats <n>           Passes over every sequence and arm. Default: the protocol's number (pilot: 1).
@@ -39,7 +43,7 @@ checked outcome only after a clean review, so without one there is no memory to 
 Exit codes: 0 every run valid, 1 some run invalid (results are still written), 2 refused or usage error, 3 unexpected error.`;
 
 export type MemoryCliOptions = {
-  pilot: boolean; dryRun: boolean; checkSequences: boolean; sequences?: string[]; arms?: Arm[]; repeats?: number; maxAttempts?: number; settings?: string; out?: string;
+  pilot: boolean; dryRun: boolean; checkSequences: boolean; recallBench?: boolean; sequences?: string[]; arms?: Arm[]; repeats?: number; maxAttempts?: number; settings?: string; out?: string;
   maxConsecutiveInvalid: number; keepTemp: boolean; allowAccountCli?: boolean;
 };
 
@@ -58,6 +62,7 @@ export function parseArguments(argv: string[]): MemoryCliOptions | "help" {
     if (flag === "--pilot") { options.pilot = true; continue; }
     if (flag === "--dry-run") { options.dryRun = true; continue; }
     if (flag === "--check-sequences") { options.checkSequences = true; continue; }
+    if (flag === "--recall-bench") { options.recallBench = true; continue; }
     if (flag === "--keep-temp") { options.keepTemp = true; continue; }
     if (flag === "--allow-account-cli") { options.allowAccountCli = true; continue; }
     if (!["--sequences", "--arms", "--repeats", "--max-attempts", "--settings", "--out", "--max-consecutive-invalid"].includes(flag)) throw new UsageError(`Unknown option "${argv[i]}".`);
@@ -94,6 +99,13 @@ export async function main(argv: string[], deps: MemoryDeps = {}): Promise<numbe
   try { options = parseArguments(argv); } catch (error) { err(`${(error as Error).message}\n\n${USAGE}\n`); return 2; }
   if (options === "help") { out(USAGE + "\n"); return 0; }
   try {
+    if (options.recallBench) {
+      // Retrieval only: a fixed corpus and fixed queries through the recall entry point. No model, no network, deterministic.
+      const report = await runRecallBench();
+      out(renderRecallBench(report) + "\n");
+      if (options.out) { await mkdir(path.resolve(options.out), { recursive: true }); await writeFile(path.join(path.resolve(options.out), "recall-bench.json"), JSON.stringify(report, null, 2)); }
+      return report.forbiddenRecalled ? 1 : 0;
+    }
     if (options.checkSequences) {
       const { validity } = await prepareSequences(options.sequences, sequencesDirectory);
       for (const item of validity) out(`${item.valid ? "ok     " : "INVALID"} ${item.id}${item.reason ? `: ${item.reason}` : ` (${item.tasks.length} tasks: each hidden functional check fails at its starting state; the reference solution passes; the naive solution fails the convention check)`}\n`);
