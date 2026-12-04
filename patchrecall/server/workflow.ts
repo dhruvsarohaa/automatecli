@@ -162,10 +162,14 @@ export class Workflow {
     if (calls.length > 60) calls.splice(0, calls.length - 60);
     // Full timing history stays local and contains no prompt or credential.
     const name = "model-calls.jsonl";
+    // Telemetry is best effort: a full disk or a damaged timing file must not fail the model request it describes, and a failed write
+    // must not poison the chain for the next call.
     const pending = (this.modelWrites.get(run.id) || Promise.resolve()).then(async () => {
-      let previous = "";
-      try { previous = await this.artifactText(run, name); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      await this.ports.artifacts.write(run.id, name, previous + JSON.stringify(event) + "\n");
+      try {
+        let previous = "";
+        try { previous = await this.artifactText(run, name); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        await this.ports.artifacts.write(run.id, name, previous + JSON.stringify(event) + "\n");
+      } catch (error) { console.warn(`Model timing history was not saved: ${redact((error as Error).message)}`); }
     });
     this.modelWrites.set(run.id, pending);
     try { await pending; } finally { if (this.modelWrites.get(run.id) === pending) this.modelWrites.delete(run.id); }
@@ -252,7 +256,15 @@ export class Workflow {
     }
     await this.ports.persistence.flush();
   }
+  /** A run that was executing when the process stopped has no running phase or building implementation phase any more. */
+  private settleInterrupted(run: Run) {
+    interruptImplementation(run, false, run.error || "The run was interrupted.");
+    const phase = run.phases.find(item => item.status === "running");
+    if (phase) Object.assign(phase, { status: "failed", detail: run.error });
+  }
   async recoverInterrupted() {
+    // Only these were executing at the stop. Runs that already ended keep the evidence they ended with; resuming one invalidates it then.
+    const interrupted = new Set(this.store.data.runs.filter(run => run.status === "running").map(run => run.id));
     for (const run of this.store.data.runs) if ((run.kind === "change" || run.kind === undefined) && (run.status === "running" || ["blocked", "cancelled", "failed"].includes(run.status))) {
       try {
         const journal = await readExecutionJournal(this.ports.artifacts, run);
@@ -275,15 +287,16 @@ export class Workflow {
         }
         const clean = identity ? await this.ports.git.run(run.worktree, ["rev-parse", "HEAD"]) === run.baseSha && !await this.candidateGit(run, ["status", "--porcelain"]) : false;
         run.executionRecovery = decideExecutionRecovery(run, journal, identity, run.validationSetup || [], clean);
-        invalidateRecoveryEvidence(run); delete run.phaseResume;
-        if (run.status === "running") { run.status = "blocked"; run.error = "The application stopped during execution. " + run.executionRecovery.reason; }
+        if (interrupted.has(run.id)) { invalidateRecoveryEvidence(run); delete run.phaseResume; }
+        if (run.status === "running") { run.status = "blocked"; run.error = "The application stopped during execution. " + run.executionRecovery.reason; this.settleInterrupted(run); }
       } catch (error) {
         run.executionRecovery = { version: 1, decision: "blocked", stage: "edit", operationId: "invalid-journal", attempt: run.attempt, reason: redact((error as Error).message), at: iso() };
         invalidateRecoveryEvidence(run); delete run.phaseResume;
-        if (run.status === "running") { run.status = "blocked"; run.error = run.executionRecovery.reason; }
+        if (run.status === "running") { run.status = "blocked"; run.error = run.executionRecovery.reason; this.settleInterrupted(run); }
       }
     }
-    for (const run of this.store.data.runs) if (run.status === "blocked" && run.error?.includes("application stopped")) {
+    // A run without a journal never reached its first durable operation, but its phase receipts can still say "running".
+    for (const run of this.store.data.runs) if (interrupted.has(run.id) || run.status === "blocked" && run.error?.includes("application stopped")) {
       for (const phase of run.implementationPhases || []) for (const receipt of phase.executions || []) if (receipt.status === "running") {
         finishReceipt(receipt, new Error("The application stopped during phase execution."));
         await saveReceipt(path.join(this.artifacts(run), "phases", receipt.id), receipt);
@@ -305,11 +318,7 @@ export class Workflow {
       if (run.status === "running") {
         run.status = "blocked";
         run.error = "The previous server process stopped while this run was in progress. Generated changes remain in the worktree.";
-        const phase = run.phases.find(p => p.status === "running");
-        if (phase) {
-          phase.status = "failed";
-          phase.detail = run.error;
-        }
+        this.settleInterrupted(run);
       }
       if (run.kind !== "verify" && run.status === "blocked" && run.error?.includes("application stopped")) await this.journal.capture(run, "diagnostic", undefined, { defer: true });
     }
@@ -462,7 +471,7 @@ export class Workflow {
     run.changedFiles = (await this.ports.git.run(worktree, ["diff", "--name-only", "-z", ...range, "--"], signal)).split("\0").filter(Boolean);
     run.diff = await this.ports.git.run(worktree, ["diff", ...range, "--"], signal);
     await this.ports.artifacts.write(run.id, "candidate.patch", run.diff);
-    run.verify!.diffSha256 = await diffSha256(worktree, run.baseSha, head);
+    run.verify!.diffSha256 = await diffSha256(worktree, run.baseSha, head, signal);
     await this.inspectIntegrity(run, signal);
     await this.checks(run, "candidate", signal);
     if (await this.ports.git.run(worktree, ["rev-parse", "HEAD"], signal) !== head || await this.candidateGit(run, ["status", "--porcelain"], signal)) throw new Error("Validation checks modified the committed candidate tree. Candidate checks must leave working tree clean and HEAD unchanged.");
@@ -574,18 +583,24 @@ export class Workflow {
           phase.status = "failed";
           phase.detail = run.error;
         }
-        await this.event(run, phase?.id || "edit", run.error);
-        if (technical && technical !== run.error) await this.event(run, phase?.id || "edit", `Technical detail: ${technical}`);
-        await this.captureLearning(run, phase?.id === "review" ? "reviewer" : "fixer");
+        // The status above is already final. Recording it can still fail (a full disk, a broken event sink); that must not turn into a
+        // rejected task promise, which nothing awaits and which would end the process as an unhandled rejection.
         try {
-          if (!run.snapshotId && run.worktree) {
-            const head = await this.ports.git.run(run.worktree, ["rev-parse", "HEAD"]).catch(() => "");
-            if (head) run.snapshotId = head;
+          await this.event(run, phase?.id || "edit", run.error);
+          if (technical && technical !== run.error) await this.event(run, phase?.id || "edit", `Technical detail: ${technical}`);
+          await this.captureLearning(run, phase?.id === "review" ? "reviewer" : "fixer");
+          try {
+            if (!run.snapshotId && run.worktree) {
+              const head = await this.ports.git.run(run.worktree, ["rev-parse", "HEAD"]).catch(() => "");
+              if (head) run.snapshotId = head;
+            }
+            if (run.kind !== "verify") await this.journal.capture(run, "diagnostic", undefined, { defer: true });
+          } catch (memoryError) {
+            run.error += `\nLocal memory journal failed: ${redact((memoryError as Error).message)}`;
+            await this.ports.persistence.flush().catch(() => {});
           }
-          if (run.kind !== "verify") await this.journal.capture(run, "diagnostic", undefined, { defer: true });
-        } catch (memoryError) {
-          run.error += `\nLocal memory journal failed: ${redact((memoryError as Error).message)}`;
-          await this.ports.persistence.flush().catch(() => {});
+        } catch (recordingError) {
+          console.error(`Run ${run.id} stopped, but its failure could not be fully recorded: ${redact((recordingError as Error).message)}`);
         }
       } finally {
         finishSession();
@@ -615,7 +630,8 @@ export class Workflow {
       artifactsFolder: this.artifacts(run),
       secrets: this.ports.secrets,
       onModelCall: event => this.modelCall(run, event),
-      onOutput: text => { void this.event(run, "edit", text); },
+      // Fire and forget, so a failed event write must be caught here: nothing awaits it and an unhandled rejection ends the process.
+      onOutput: text => { void this.event(run, "edit", text).catch(error => console.warn(`Engine output was not recorded: ${redact((error as Error).message)}`)); },
     }), { signal, purpose: "repository-edit" });
   }
   async executeImplementationPhase(run: Run, phase: ImplementationPhase, signal: AbortSignal, feedback?: string) {
@@ -886,7 +902,9 @@ export class Workflow {
       await this.candidateGit(run, ["add", "-A"], signal);
       if (await this.ports.git.run(run.worktree, ["diff", "--cached", "--name-only"], signal)) {
         const message = this.candidateCommitMessage ?? `AutomateCLI: ${run.task.replace(/[\r\n]/g, " ").slice(0, 72)}`;
-        await this.ports.git.run(run.worktree, ["-c", "user.name=AutomateCLI", "-c", "user.email=automatecli@localhost", "commit", "-m", message], signal);
+        // The candidate commit is a recording step, not the user's own commit: their hooks (which can rewrite files or reject the commit) and
+        // a signing key that needs a passphrase prompt must not run or block it. The hooks directory below does not exist, so Git finds none.
+        await this.ports.git.run(run.worktree, ["-c", "user.name=AutomateCLI", "-c", "user.email=automatecli@localhost", "-c", "commit.gpgsign=false", "-c", `core.hooksPath=${path.join(this.artifacts(run), "no-hooks")}`, "commit", "--no-verify", "-m", message], signal);
       }
       run.candidateSha = await this.ports.git.run(run.worktree, ["rev-parse", "HEAD"], signal);
       run.snapshotId = run.candidateSha;
@@ -949,7 +967,10 @@ export class Workflow {
   }
   async action(run: Run, action: "fix" | "remember" | "finish" | "cancel" | "resume", note?: string) {
     if (action === "cancel") {
-      this.controllers.get(run.id)?.abort(); run.status = "cancelled";
+      const controller = this.controllers.get(run.id);
+      // A finished run has nothing left to stop. Relabelling it "cancelled" would hide a completed result and log a stop that never happened.
+      if (!controller && ["completed", "cancelled"].includes(run.status)) return;
+      controller?.abort(); run.status = "cancelled";
       await this.event(run, "edit", "Stopped by you. The worktree is preserved.");
       if (run.kind !== "verify" && !this.controllers.has(run.id)) await this.journal.capture(run, "diagnostic");
       return;
