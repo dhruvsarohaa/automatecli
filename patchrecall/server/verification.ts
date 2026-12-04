@@ -65,6 +65,10 @@ export function verifyVerdict(run: Partial<Run>, failure?: string): VerifyVerdic
     if (!errored.length && checks.length < planned && (stage === "baseline" || baselineComplete)) blocked.push(`${stage === "baseline" ? "Baseline" : "Candidate"} checks did not finish (${checks.length} of ${planned}).`);
     if (stage === "baseline") baselineComplete = !errored.length && checks.length >= planned;
   }
+  // The comparison below is only meaningful if the baseline ran on the commit this run started from. Older records carry no commit on
+  // their baseline checks, so only a recorded, different commit counts as a mismatch.
+  const misplaced = run.baseSha ? baseline.filter(check => check.commitSha && check.commitSha !== run.baseSha) : [];
+  if (misplaced.length) blocked.push(`${misplaced.length} baseline check(s) ran on ${short(misplaced[0].commitSha)}, not on the run's base ${short(run.baseSha)}, so they cannot be compared with the candidate.`);
   candidate.forEach((check, index) => {
     if (check.error) return;
     const before = baseline[index];

@@ -45,10 +45,13 @@ export async function resolveVerifyRefs(cwd: string, input: { head: string; base
 }
 
 /** SHA-256 of `git diff --binary base head`, taken over raw bytes so it can be reproduced independently. */
-export function diffSha256(cwd: string, baseSha: string, headSha: string): Promise<string> {
+export function diffSha256(cwd: string, baseSha: string, headSha: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     const args = ["-c", "core.quotepath=true", "-c", "diff.renames=true", "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", baseSha, headSha, "--"];
-    execFile("git", args, { cwd, encoding: "buffer", maxBuffer: 512 * 1024 * 1024, windowsHide: true, env: gitEnvironment() as NodeJS.ProcessEnv }, (error, stdout) => {
+    // A stopped run ends this Git process too; it can otherwise keep reading a very large diff after the run is gone.
+    execFile("git", args, { cwd, encoding: "buffer", maxBuffer: 512 * 1024 * 1024, windowsHide: true, env: gitEnvironment() as NodeJS.ProcessEnv, signal }, (error, stdout) => {
+      if (signal?.aborted) return reject(signal.reason ?? error);
       if (error) return reject(new Error("Git could not produce the binary diff for the evidence hash."));
       resolve(createHash("sha256").update(stdout).digest("hex"));
     });
