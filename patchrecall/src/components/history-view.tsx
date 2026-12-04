@@ -223,11 +223,10 @@ export function HistoryView({
 
       {/* History Toolbar: Filter tabs & Search box */}
       <div className="history-toolbar">
-        <div className="history-filter-pills" role="tablist" aria-label="Filter runs by status">
+        <div className="history-filter-pills" role="group" aria-label="Filter runs by status">
           <button
             type="button"
-            role="tab"
-            aria-selected={statusFilter === "all"}
+            aria-pressed={statusFilter === "all"}
             className={cn("pill-btn", statusFilter === "all" && "pill-btn-active")}
             onClick={() => setStatusFilter("all")}
           >
@@ -235,8 +234,7 @@ export function HistoryView({
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={statusFilter === "finished"}
+            aria-pressed={statusFilter === "finished"}
             className={cn("pill-btn", statusFilter === "finished" && "pill-btn-active")}
             onClick={() => setStatusFilter("finished")}
           >
@@ -244,8 +242,7 @@ export function HistoryView({
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={statusFilter === "blocked"}
+            aria-pressed={statusFilter === "blocked"}
             className={cn("pill-btn", statusFilter === "blocked" && "pill-btn-active")}
             onClick={() => setStatusFilter("blocked")}
           >
@@ -253,8 +250,7 @@ export function HistoryView({
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={statusFilter === "running"}
+            aria-pressed={statusFilter === "running"}
             className={cn("pill-btn", statusFilter === "running" && "pill-btn-active")}
             onClick={() => setStatusFilter("running")}
           >

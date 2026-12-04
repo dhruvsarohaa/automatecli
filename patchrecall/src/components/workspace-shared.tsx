@@ -2,21 +2,12 @@ import type { ReactNode } from "react";
 import { ArrowClockwise, CheckCircle, ListChecks, Stop, WarningCircle, WarningOctagon, X } from "@phosphor-icons/react";
 import { historyReason, historyStatusLabel } from "@/lib/evidence-presentation";
 import { cn } from "@/lib/utils";
-import { stageTitle, statusTone } from "@/lib/verify-presentation";
+import { statusTone } from "@/lib/verify-presentation";
+export { stages, stageName, stoppedPhase } from "@/lib/run-progress";
 import { RecoveryText } from "./recovery-text";
 import { getRunStatusInfo } from "../../server/status";
-import type { PhaseId, Run } from "../../server/types";
+import type { Run } from "../../server/types";
 
-export const stages: { id: PhaseId; title: string; engine: string; description: string }[] = [
-  { id: "prepare", title: "Prepare", engine: "Git + your toolchain", description: "Clean checkout and configured dependency setup." },
-  { id: "diagnose", title: "Baseline", engine: "Your configured checks", description: "Observed results before Coding engine changes code." },
-  { id: "recall", title: "Recall", engine: "Local memory", description: "Relevant repository context and knowledge from earlier work." },
-  { id: "plan", title: "Plan", engine: "Planning model", description: "Implementation phases from the selected local context." },
-  { id: "edit", title: "Edit", engine: "Coding engine", description: "Your task, observed failures, and recalled context." },
-  { id: "validate", title: "Checks", engine: "Your toolchain", description: "The validation commands you choose." },
-  { id: "review", title: "Review", engine: "Configured reviewer", description: "Repository-aware feedback on the commit." },
-  { id: "remember", title: "Save outcome", engine: "Persistent local memory", description: "Automatic evidence; explicitly accepted conventions." },
-];
 export const statusText: Record<string, string> = {
   running: "In progress",
   awaiting_fix: "Review needs attention",
@@ -26,10 +17,6 @@ export const statusText: Record<string, string> = {
   failed: "Failed",
   cancelled: "Stopped",
 };
-/** The phase a finished run stopped at. Phases after it never ran, so they read as not reached rather than as waiting. */
-export function stoppedPhase(run: Run) { return ["blocked", "failed", "cancelled"].includes(run.status) ? run.phases.find(phase => phase.status === "failed") : undefined; }
-/** One name per phase, shared by the progress rail and the evidence tabs. */
-export function stageName(run: Run, id: PhaseId) { return run.kind === "ask" && id === "edit" ? "Answer" : stageTitle(run, id, stages.find(item => item.id === id)?.title || id); }
 export const finishExplanation ="Candidate checks passed and review completed. Add an accepted convention, or finish without one. The candidate and recorded evidence are kept.";
 export function dateLabel(value: string) { return new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); }
 export function ErrorMessage({ message, close }: { message: string; close?: () => void }) {

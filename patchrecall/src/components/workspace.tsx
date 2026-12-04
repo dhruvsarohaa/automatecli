@@ -22,7 +22,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { connectionsRoute } from "../../server/ui-routes";
 import { clearSubmittedDraft, emptyDraft, retainProjectDrafts, updateProjectDraft, type ProjectDraft, type ProjectDrafts } from "@/lib/project-drafts";
-import { currentRun, WorkspacePoller } from "@/lib/workspace-sync";
+import { currentRun, selectedRunId, WorkspacePoller } from "@/lib/workspace-sync";
 import type { EngineStatus, PhaseId, Run, StoreData } from "../../server/types";
 
 /** Kept importable from here so existing consumers and tests do not depend on the file split. */
@@ -53,7 +53,10 @@ export function Workspace() {
   const snapshot = useRef(state); snapshot.current = state;
   const [stage, setStage] = useState<PhaseId>("edit");
   const reducedMotion = useReducedMotion();
-  const refresh = useCallback(async () => { await poller.current?.refresh(); }, []);
+  // A run's details failing to load must not read as a lost connection: the state read succeeded, so say which run is stale.
+  const [detailError, setDetailError] = useState<{ id: string; message: string } | null>(null);
+  // Callers refresh because something just changed, so they get a read that starts after the change, not one already in flight.
+  const refresh = useCallback(async () => { await poller.current?.refresh({ fresh: true }); }, []);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("view") === "connections") setView("engines");
   }, []);
@@ -64,17 +67,27 @@ export function Workspace() {
       setState(previous => ({ ...next, runs: [...next.runs, ...(previous?.runs || []).filter(run => !next.runs.some(item => item.id === run.id))] }));
       setProjectId(current => next.projects.some(project => project.id === current) ? current : next.projects[0]?.id || "");
       setDrafts(current => retainProjectDrafts(current, next.projects.map(project => project.id)));
-      const selected = { ...selection.current };
-      const id = selected.runId || next.runs.find(run => run.projectId === (selected.projectId || next.projects[0]?.id))?.id;
-      if (id && selected.view === "workspace") {
-        const value = await api<Run>(`runs/${id}`, undefined, signal);
-        if (!signal.aborted && selected.projectId === selection.current.projectId && selected.runId === selection.current.runId) setRunDetail(value);
+      const id = selectedRunId(selection.current, next);
+      if (id && selection.current.view === "workspace") {
+        let value: Run;
+        try { value = await api<Run>(`runs/${id}`, undefined, signal); } catch (error) {
+          if (signal.aborted) throw error;
+          setDetailError({ id, message: (error as Error).message }); return;
+        }
+        // The user may have moved to another run while this was in flight; only the run now selected may take the details.
+        if (!signal.aborted && selectedRunId(selection.current, next) === id) { setRunDetail(value); setDetailError(null); }
       }
     }, () => setConnection({ reconnecting: false, lastSuccess: new Date().toISOString(), error: "" }), error => setConnection(previous => ({ ...previous, reconnecting: true, error: (error as Error).message })), () => snapshot.current?.runs.some(run => run.status === "running") ? 1200 : 5000);
     poller.current = loop; void loop.refresh();
     return () => { loop.stop(); poller.current = null; };
   }, []);
-  useEffect(() => { void refresh(); }, [projectId, runId, view, refresh]);
+  // Changing project, run or view reads again at once instead of waiting for the next poll. The first render is already covered by the poller's first read.
+  const lastSelection = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${projectId}|${runId}|${view}`;
+    if (lastSelection.current !== null && lastSelection.current !== key) void refresh();
+    lastSelection.current = key;
+  }, [projectId, runId, view, refresh]);
   const running = state?.runs.some(run => run.status === "running");
   const project = state?.projects.find(project => project.id === projectId);
   const runs = state?.runs.filter(run => run.projectId === projectId) || [];
@@ -120,24 +133,25 @@ export function Workspace() {
   async function prepareProject(redetect = false) { if (!project) return; await perform("prepare", async () => { await api(`projects/${project.id}/prepare`, { redetect, probeModel: true }); await refresh(); }); }
 
   return <div className="app-shell">
-    <aside className="sidebar">
+    <a className="skip-link" href="#workspace-main">Skip to content</a>
+    <aside className="sidebar" aria-label="Workspace">
       <a className="brand" href="/" aria-label="AutomateCLI home"><span className="brand-mark"><Stack size={20} weight="regular" /></span><span>AutomateCLI</span></a>
       <div className="workspace-label">Personal workspace</div>
       <nav aria-label="Main navigation">{([
         ["overview", FolderSimple, "Project"], ["workspace", Code, "Workbench"], ["memory", Brain, "Memory"], ["history", ClockCounterClockwise, "History"], ["contributions", GitPullRequest, "Contributions"], ["performance", ListChecks, "Performance"], ["engines", Cpu, connectionsRoute.label],
       ] as const).map(([id, Icon, label]) => <button key={id} className={cn("nav-item", view === id && "active")} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{view === id && <motion.span className="nav-selection" layoutId="workspace-navigation" transition={reducedMotion ? { duration: 0 } : { type: "spring", bounce: 0, duration: .3 }} />}<Icon size={18} weight="regular" /><span>{label}</span></button>)}</nav>
       <div className="repository-label"><span>Projects</span><button className="rail-icon" onClick={() => setConnectOpen(true)} aria-label="Connect repository"><Plus size={16} weight="regular" /></button></div>
-      <div className="repository-list">{state?.projects.map(repository => <button key={repository.id} title={repository.name} onClick={() => { selectProject(repository.id); setProjectTab("overview"); setView("overview"); }} className={cn("repository-item", repository.id === projectId && "selected")}><FolderSimple size={16} weight="regular" /><span>{repository.name.split("/").at(-1)}</span></button>)}{state && !state.projects.length && <button className="rail-empty rail-connect" onClick={() => setConnectOpen(true)}>Add your first project<Plus size={16} weight="regular" /></button>}</div>
+      <div className="repository-list" role="group" aria-label="Projects">{state?.projects.map(repository => <button key={repository.id} title={repository.name} onClick={() => { selectProject(repository.id); setProjectTab("overview"); setView("overview"); }} aria-current={repository.id === projectId ? "true" : undefined} className={cn("repository-item", repository.id === projectId && "selected")}><FolderSimple size={16} weight="regular" /><span>{repository.name.split("/").at(-1)}</span></button>)}{state && !state.projects.length && <button className="rail-empty rail-connect" onClick={() => setConnectOpen(true)}>Add your first project<Plus size={16} weight="regular" /></button>}</div>
       <button className="sidebar-add" onClick={() => setConnectOpen(true)}><Plus size={16} weight="regular" />Connect repository</button>
       <div className="sidebar-footer"><div><strong>Runs on your machine</strong><p>You control the connections</p></div></div>
     </aside>
-    <main className="main-shell">
+    <main className="main-shell" id="workspace-main" tabIndex={-1}>
       <header className="topbar"><div className="breadcrumb"><span>{project?.name.split("/").at(-1) || "Workspace"}</span><span className="slash">/</span><strong>{{ overview: "Project", workspace: "Workbench", memory: "Memory", history: "History", contributions: "Contributions", performance: "Performance", engines: connectionsRoute.label }[view]}</strong></div><div className="topbar-right"><ThemeControl /><span className="local-badge" data-connection={connection.reconnecting ? "reconnecting" : connection.lastSuccess ? "connected" : "connecting"} role="status" title={connection.lastSuccess ? `Last connected ${new Date(connection.lastSuccess).toLocaleTimeString()}` : "Connecting to your local workspace"}><span />{connection.reconnecting ? "Reconnecting" : connection.lastSuccess ? "Connected locally" : "Connecting"}</span><button className="icon-button" aria-label="Open engine settings" onClick={() => setView("engines")}><GearSix size={18} weight="regular" /></button></div></header>
       {error && <div className="global-error"><ErrorMessage message={error} close={() => setError("")} /></div>}
-      {connection.reconnecting && <div className="connection-notice" role="status"><WarningCircle size={16} weight="regular" /><span>Reconnecting to the local server. Showing retained progress.{connection.lastSuccess && ` Last connected ${new Date(connection.lastSuccess).toLocaleTimeString()}.`}</span><button className="text-link" onClick={() => void refresh()}>Retry now</button></div>}
+      {connection.reconnecting && state && <div className="connection-notice" role="status"><WarningCircle size={16} weight="regular" /><span>Reconnecting to the local server. Showing retained progress.{connection.lastSuccess && ` Last connected ${new Date(connection.lastSuccess).toLocaleTimeString()}.`}</span><button className="text-link" onClick={() => void refresh()}>Retry now</button></div>}
       {state?.persistence?.status === "error" && <div className="global-error"><ErrorMessage message={`Local save failed: ${state.persistence.error}. Keep the app open; evidence is retained in memory while persistence recovers.`} /></div>}
       {state?.recovery && <div className="connection-notice" role="status"><WarningCircle size={16} weight="regular" /><span>Local state was restored from a backup. {state.recovery.reason}<br />Backup: <code>{state.recovery.restoredFrom}</code>{state.recovery.preservedState && <> · Original state: <code>{state.recovery.preservedState}</code></>}</span></div>}
-      {!state ? <div className="loading-page"><div className="loading-line" /><p>Opening your workspace…</p></div> : <motion.div className={cn("page-content", "view-" + view)} key={view} initial={{ opacity: .75 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? .08 : .16 }}>
+      {!state ? (connection.reconnecting ? <div className="loading-page loading-failed" role="alert"><WarningCircle size={24} weight="regular" /><h2>Could not open your workspace</h2><p>{connection.error || "The local server did not answer."} Nothing was changed. The page keeps trying; you can also try now.</p><Button variant="secondary" size="small" onClick={() => void refresh()}>Try again</Button></div> : <div className="loading-page" role="status"><div className="loading-line" /><p>Opening your workspace…</p></div>) : <motion.div className={cn("page-content", "view-" + view)} key={view} initial={{ opacity: .75 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? .08 : .16 }}>
         {view === "overview" && <><div className="page-title"><div><h1>{project?.name.split("/").at(-1) || "Your next project starts here"}</h1><p>{project?.name || "Connect a repository to understand it, find open work and build with context."}</p></div>{project ? <Button variant="secondary" size="small" onClick={() => setProfileOpen(true)}><GearSix size={16} weight="regular" />Project settings</Button> : <Button onClick={() => setConnectOpen(true)}>Connect repository<Plus size={16} weight="regular" /></Button>}</div><ImportActivity operations={state.imports || []} onCancel={id => void perform("cancel-import", async () => { await api(`imports/${id}/cancel`, {}); await refresh(); })} onOpen={id => { selectProject(id); openProject(); }} />{project && <><WorkspaceFlows active="overview" onProject={() => openProject()} onWorkbench={() => setView("workspace")} /><FolderSource project={project} onUpdated={refresh} /><ProjectInsights key={project.id} project={project} version={`${runs[0]?.updatedAt || ""}:${project.folder?.snapshotId || ""}`} onQuestion={draftQuestion} tab={projectTab} onTabChange={setProjectTab} onMemory={() => setView("memory")} onRun={id => { stageChosenFor.current = id; setRunId(id); setView("workspace"); setStage("validate"); }} onTask={draftTask} /></>}</>}
         {view === "workspace" && <>
           <div className="page-title"><div><h1>Workbench</h1><p>{project ? `${project.name} · your task, its progress and its evidence` :"Connect a repository, describe a task, then inspect its patch, checks and review evidence."}</p></div>{project && <Button variant="secondary" size="small" onClick={() => openProject()}><FolderSimple size={16} weight="regular" />Explore project</Button>}</div>
@@ -150,7 +164,7 @@ export function Workspace() {
             <section className="composer" aria-label="New repository task"><div className="composer-heading"><span className="section-heading">{taskKind === "ask" ? "Ask about this repository" : taskKind === "verify" ? "Verify a branch" : "Describe a change"}</span></div>
               <div className="query-modes" role="group" aria-label="Task mode"><button type="button" aria-pressed={taskKind === "change"} disabled={running} onClick={() => setTaskKind("change")}><Code size={18} weight="regular" />Change code</button><button type="button" aria-pressed={taskKind === "ask"} disabled={running} onClick={() => setTaskKind("ask")}><MagnifyingGlass size={18} weight="regular" />Ask repository</button><button type="button" aria-pressed={taskKind === "verify"} disabled={running} onClick={() => setTaskKind("verify")}><ShieldCheck size={18} weight="regular" />Verify branch</button></div>{taskKind === "verify" ? <VerifyEntry key={project.id} project={project} disabled={Boolean(running)} onStarted={async started => { setRunId(started.id); setStage("diagnose"); await refresh(); }} /> : <form onSubmit={startTask}><label htmlFor="task" className="sr-only">{taskKind === "ask" ? "Ask a repository question" : "Describe your coding task"}</label><textarea id="task" value={task} onChange={event => setTask(event.target.value)} placeholder={taskKind === "ask" ? "Ask how the committed source works, or where a behavior is implemented…" : "Describe a fix or a feature"} disabled={running} minLength={taskKind === "ask" ? 3 : 10} maxLength={12000} /><div className="composer-footer"><span><GitBranch size={16} weight="regular" />{taskKind === "ask" ? "Committed source · no edits or checks" : followUpOf && task.trim() ? "Starts from the pull request's commit · adds to it after your approval" : securityPackage && task.trim() ? `Separate branch · re-scans ${securityPackage} as a check` : "Changes use a separate branch"}</span><Button type="submit" disabled={task.trim().length < (taskKind === "ask" ? 3 : 10) || running || pending === "run"}>{pending === "run" ? "Starting…" : taskKind === "ask" ? "Ask repository" : "Run task"}<ArrowRight size={16} weight="regular" /></Button></div></form>}
             </section>
-            {run && <><RunPanel run={run} stage={stage} setStage={setStage} pending={pending} onAction={action} onOpenEngines={() => setView("engines")} onOpenContext={() => openProject("context")} />{run.kind !== "verify" && <FolderRunActions run={run} project={project} />}</>}
+            {run && <><RunPanel run={run} stage={stage} setStage={setStage} pending={pending} onAction={action} onOpenEngines={() => setView("engines")} onOpenContext={() => openProject("context")} onOpenSettings={() => setProfileOpen(true)} staleReason={detailError?.id === run.id ? detailError.message : undefined} />{run.kind !== "verify" && <FolderRunActions run={run} project={project} />}</>}
             {!run && <div className="ready-workbench"><CheckCircle size={18} weight="regular" /><div><h2>Describe your next task</h2><p>Describe one change above. Your patch, checks and review will appear here.</p></div><button className="text-link" onClick={() => setView("engines")}>Manage connections<ArrowRight size={16} weight="regular" /></button></div>}
             <details className="project-setup-disclosure"><summary>Source and execution setup<ArrowRight size={16} weight="regular" /></summary><ProjectReadiness project={project} settings={state.settings} pending={pending === "prepare" || pending === "inspect"} onInspect={() => void perform("inspect", async () => { await api(`projects/${project.id}/inspect`, {}); await refresh(); })} onCheck={() => void prepareProject()} onDetect={() => void prepareProject(true)} onSettings={() => setProfileOpen(true)} onEngines={() => setView("engines")} /></details>
             <div className="project-feature-links"><button onClick={() => openProject()}><FolderSimple size={16} weight="regular" /><span>Repository overview</span><ArrowRight size={16} weight="regular" /></button><button onClick={() => openProject("issues")}><GithubLogo size={16} weight="regular" /><span>Open issues</span><ArrowRight size={16} weight="regular" /></button><button onClick={() => openProject("tests")}><ListChecks size={16} weight="regular" /><span>Validation history</span><ArrowRight size={16} weight="regular" /></button></div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowClockwise, ArrowRight, ArrowUpRight, Brain, Check, CheckCircle, Code, Copy, DownloadSimple, FileCode, GitBranch, ListChecks, Stop, WarningOctagon } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowRight, ArrowUpRight, Brain, Check, CheckCircle, Code, Copy, DownloadSimple, FileCode, GitBranch, ListChecks, Stop, WarningCircle, WarningOctagon, GearSix } from "@phosphor-icons/react";
 import { Button } from "./ui/button";
 import { ContributionAction } from "./contribution";
 import { ReviewCoverage } from "./execution-profile";
@@ -9,6 +9,8 @@ import { VerifyResult } from "./verify-result";
 import { RunPerformance } from "./run-performance";
 import { RecoveryText } from "./recovery-text";
 import { ActivityLog, CheckComparison, CheckEvidence, EmptyEvidence, FactRow } from "./run-evidence";
+import { runAnnouncement } from "@/lib/run-progress";
+import type { RunStatusAction } from "../../server/status";
 import { ErrorMessage, Status, dateLabel, finishExplanation, stageName, stages, stoppedPhase } from "./workspace-shared";
 import { candidateVerified, historyStatusLabel } from "@/lib/evidence-presentation";
 import { cn } from "@/lib/utils";
@@ -17,10 +19,18 @@ import { isPhaseApplied, phaseStatusLabel } from "../../server/phase-status";
 import { getRunStatusInfo } from "../../server/status";
 import type { PhaseId, Run } from "../../server/types";
 
-export function RunPanel({ run, stage: requestedStage, setStage, pending, onAction, onOpenEngines, onOpenContext }: { run: Run; stage: PhaseId; setStage: (value: PhaseId) => void; pending: string; onAction: (action: string, note?: string) => Promise<void>; onOpenEngines?: () => void; onOpenContext?: () => void }) {
-  const [note, setNote] = useState(""); const [copied, setCopied] = useState(false);
+/** The one remedy a run status offers. Every kind the status can carry is drawn, so a blocked run never names a fix that has no button. */
+function StatusAction({ action, setStage, onOpenSettings }: { action: RunStatusAction; setStage: (value: PhaseId) => void; onOpenSettings?: () => void }) {
+  if (action.kind === "view_check") return <Button size="small" variant="secondary" onClick={() => setStage("validate")}><ListChecks size={16} weight="regular" />{action.label}</Button>;
+  if (action.kind === "link") return <a className="inline-action-btn" href={action.href} target="_blank" rel="noreferrer">{action.label}<ArrowUpRight size={16} weight="regular" /></a>;
+  if (action.kind === "settings" && onOpenSettings) return <Button size="small" variant="secondary" onClick={onOpenSettings}><GearSix size={16} weight="regular" />{action.label}</Button>;
+  return null;
+}
+
+export function RunPanel({ run, stage: requestedStage, setStage, pending, onAction, onOpenEngines, onOpenContext, onOpenSettings, staleReason }: { run: Run; stage: PhaseId; setStage: (value: PhaseId) => void; pending: string; onAction: (action: string, note?: string) => Promise<void>; onOpenEngines?: () => void; onOpenContext?: () => void; onOpenSettings?: () => void; staleReason?: string }) {
+  const [note, setNote] = useState(""); const [copied, setCopied] = useState(false); const [copyFailed, setCopyFailed] = useState(false);
   const reducedMotion = useReducedMotion();
-  useEffect(() => { setNote(""); setCopied(false); }, [run.id]);
+  useEffect(() => { setNote(""); setCopied(false); setCopyFailed(false); }, [run.id]);
   // Keep the selected tab in view inside the tab strip (it scrolls sideways on phones) without scrolling the page.
   useEffect(() => {
     const tab = document.getElementById(`tab-${requestedStage}`), strip = tab?.parentElement;
@@ -33,32 +43,20 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
   const statusInfo = getRunStatusInfo(run);
   const canAccept = candidateVerified(run);
   const verifying = run.kind === "verify";
+  const blockedBanner = run.status === "blocked" && !(verifying && run.verify?.verdict);
   const stop = stoppedPhase(run);
   const stopName = stop ? stageName(run, stop.id) : "";
   const notReached = Boolean(stop) && phase.status === "pending";
   // Each tab carries its phase's state as a small dot, so the tabs alone show how far the run got (the rail is hidden on phones).
   const tabState = (id: PhaseId) => { const status = run.phases.find(item => item.id === id)?.status; return status === "pending" && stop ? "not-reached" : status === "done" && stop && id === "remember" ? "recorded" : status; };
-  return <section className="run-panel">
+  return <section className="run-panel" aria-label={`${verifying ? "Verification" : "Run"} ${run.id.slice(0, 8)}`}>
+    <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{runAnnouncement(run)}</p>
+    {staleReason && <div className="connection-notice run-stale-notice" role="status"><WarningCircle size={16} weight="regular" /><span>These details may be out of date. The last refresh of this run failed: {staleReason}</span></div>}
     <div className="run-panel-header">
       <div className="run-status-cluster">
         <span className="section-heading">{verifying ? "Verification" : "Current attempt"}</span>
         <Status status={run.status} run={run} compact />
-        {statusInfo.action && (
-          <span className="status-inline-action">
-            {statusInfo.action.kind === "view_check" && (
-              <Button size="small" variant="secondary" onClick={() => setStage("validate")}>
-                <ListChecks size={16} weight="regular" />
-                {statusInfo.action.label}
-              </Button>
-            )}
-            {statusInfo.action.kind === "link" && (
-              <a className="inline-action-btn" href={statusInfo.action.href} target="_blank" rel="noreferrer">
-                {statusInfo.action.label}
-                <ArrowUpRight size={16} weight="regular" />
-              </a>
-            )}
-          </span>
-        )}
+        {statusInfo.action && !blockedBanner && <span className="status-inline-action"><StatusAction action={statusInfo.action} setStage={setStage} onOpenSettings={onOpenSettings} /></span>}
         {!verifying && run.status === "awaiting_memory" && (
           <span className="status-inline-action">
             <Button size="small" variant="secondary" title={finishExplanation} disabled={Boolean(pending)} onClick={() => onAction("finish")}>
@@ -81,7 +79,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
       </div>
       <span className="run-id" title={`Run ${run.id}`}>{run.id.slice(0, 8)}</span>
     </div>
-    {run.status === "blocked" && !(verifying && run.verify?.verdict) && (
+    {blockedBanner && (
       <div className="status-action-banner status-action-blocked" role="alert">
         <div className="status-banner-content">
           <WarningOctagon size={18} weight="regular" />
@@ -91,20 +89,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
             <p><RecoveryText message={statusInfo.explanation} /></p>
           </div>
         </div>
-        <div className="status-banner-actions">
-          {statusInfo.action?.kind === "view_check" && (
-            <Button size="small" variant="secondary" onClick={() => setStage("validate")}>
-              <ListChecks size={16} weight="regular" />
-              {statusInfo.action.label}
-            </Button>
-          )}
-          {statusInfo.action?.kind === "link" && (
-            <a className="inline-action-btn" href={statusInfo.action.href} target="_blank" rel="noreferrer">
-              {statusInfo.action.label}
-              <ArrowUpRight size={16} weight="regular" />
-            </a>
-          )}
-        </div>
+        {statusInfo.action && <div className="status-banner-actions"><StatusAction action={statusInfo.action} setStage={setStage} onOpenSettings={onOpenSettings} /></div>}
       </div>
     )}
     <h2 className="run-task">{runTitle(run)}</h2><div className="run-meta"><span><GitBranch size={16} weight="regular" />{verifying ? run.verify?.headRef : run.branch}</span><span>{dateLabel(run.createdAt)}</span>{run.status === "running" && <button className="text-link" onClick={() => onAction("cancel")} disabled={pending === "cancel"}><Stop size={16} weight="regular" />Stop run</button>}</div>
@@ -160,7 +145,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
         )}
         {run.diff ? <><div className="diff-heading"><span>{run.changedFiles.length} changed file(s)</span><a className="text-link" href={`/api/runs/${run.id}/patch`} download><DownloadSimple size={16} weight="regular" />Download patch</a></div><div className="diff-view"><pre>{run.diff.split("\n").map((line, index) => <span key={index} className={cn("diff-line", line.startsWith("+") && "diff-add", line.startsWith("-") && "diff-remove", line.startsWith("@@") && "diff-location")}>{line || " "}</span>)}</pre></div></> : <EmptyEvidence icon={<FileCode size={24} weight="regular" />} text={phase.status === "running" ? "Coding engine is building the implementation phases. Active progress is displayed above." : notReached ? `No patch was made. The run stopped at ${stopName}, before Coding engine edited any code.` : phase.status === "failed" ? `No patch was kept. ${phase.detail || "The edit did not complete."}` : "The patch will appear after Coding engine completes its edits."} />}
       </>}
-      {stage === "validate" && <>{!verifying && <CheckComparison run={run} />}{run.checks.length ? <CheckEvidence checks={run.checks} prefix={`candidate-${run.attempt}`} /> : <EmptyEvidence icon={<ListChecks size={24} weight="regular" />} text={notReached ? `No candidate checks ran. The run stopped at ${stopName}, so there is no candidate to check.` : "Candidate results appear after Coding engine edits. A passing baseline does not claim the candidate passed."} />}</>}
+      {stage === "validate" && <>{!verifying && <CheckComparison run={run} />}{run.checks.length ? <CheckEvidence checks={run.checks} prefix={`candidate-${run.attempt}`} expectedSha={run.candidateSha} /> : <EmptyEvidence icon={<ListChecks size={24} weight="regular" />} text={notReached ? `No candidate checks ran. The run stopped at ${stopName}, so there is no candidate to check.` : "Candidate results appear after Coding engine edits. A passing baseline does not claim the candidate passed."} />}</>}
       {stage === "review" && <><ReviewCoverage run={run} />{run.integrity?.flags.map(flag => <ErrorMessage key={`${flag.file}:${flag.kind}`} message={`Test integrity: ${flag.file}: ${flag.reason}`} />)}{run.reviewError && <ErrorMessage message={run.reviewError} />}{run.reviewedSha && <p className="review-sha">Reviewed commit <code>{run.reviewedSha.slice(0, 12)}</code></p>}{run.findings.map(finding => <article className="finding" key={finding.id}><div><span className="finding-severity">{finding.severity}</span><code>{finding.file}{finding.line ? `:${finding.line}` : ""}</code></div><p>{finding.body}</p></article>)}{!run.findings.length && <EmptyEvidence icon={phase.status === "done" ? <CheckCircle size={24} weight="regular" /> : <Code size={24} weight="regular" />} text={phase.status === "done" ? "The configured reviewer returned no findings for this candidate. This feedback is not a guarantee of correctness." : notReached ? `No review ran. The run stopped at ${stopName}, so there is no candidate to review.` : phase.detail || "Review findings appear after the checks pass."} />}</>}
       {stage === "plan" && (
         <div className="plan-display-container">
@@ -223,7 +208,7 @@ export function RunPanel({ run, stage: requestedStage, setStage, pending, onActi
     {!verifying && run.status === "awaiting_fix" && <div className="run-action-bar"><p>{run.findings.length} review finding(s) and {run.integrity?.flags.length ?? 0} test-integrity flag(s) to inspect. {run.attempt >= run.settings.maxAttempts ? "The attempt limit has been reached." : "Send them to Coding engine for another attempt."}</p><div><Button variant="secondary" size="small" disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish with findings</Button><Button size="small" disabled={Boolean(pending) || run.attempt >= run.settings.maxAttempts} onClick={() => onAction("fix")}>Repair findings<ArrowRight size={16} weight="regular" /></Button></div></div>}
     {!verifying && run.status === "awaiting_memory" && <div className="remember-form"><label htmlFor="memory-note">Add an accepted convention</label><p>{canAccept ? "The outcome is already saved. Add a specific lesson to accept it as a project convention, or finish without one. Finishing keeps the candidate and recorded evidence." : "This candidate has no complete matching check and review evidence. Finish to keep it as diagnostics; an accepted convention requires completed checks and review."}</p>{run.reviewError && <ErrorMessage message={run.reviewError} />}<textarea disabled={!canAccept} id="memory-note" rows={3} maxLength={6000} value={note} onChange={event => setNote(event.target.value)} placeholder="For this project, preserve… Its commit and check results will be attached." /><div><Button variant="secondary" size="small" title={finishExplanation} disabled={Boolean(pending)} onClick={() => onAction("finish")}>Finish (keep evidence)</Button><Button size="small" disabled={!canAccept || !note.trim() || Boolean(pending)} onClick={() => onAction("remember", note)}>Accept convention<Brain size={16} weight="regular" /></Button></div></div>}
     {!verifying && run.kind !== "ask" && ["awaiting_memory", "completed"].includes(run.status) && run.candidateSha && <ContributionAction run={run} />}
-    {run.worktree && <div className="worktree-path"><span>Worktree</span><code>{run.worktree}</code><button className="icon-button" aria-label="Copy worktree path" onClick={async () => { await navigator.clipboard.writeText(run.worktree); setCopied(true); setTimeout(() => setCopied(false), 1800); }}>{copied ? <Check size={16} weight="regular" /> : <Copy size={16} weight="regular" />}</button></div>}
+    {run.worktree && <div className="worktree-path"><span>Worktree</span><code>{run.worktree}</code><button className="icon-button" aria-label="Copy worktree path" onClick={async () => { try { await navigator.clipboard.writeText(run.worktree); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { setCopyFailed(true); } }}>{copied ? <Check size={16} weight="regular" /> : <Copy size={16} weight="regular" />}</button>{copyFailed && <small role="status">Copy was blocked by the browser. Select the path to copy it.</small>}</div>}
     <RunPerformance run={run} />
     <ActivityLog key={run.id} run={run} />
   </section>;
