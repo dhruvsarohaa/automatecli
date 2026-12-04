@@ -4,6 +4,7 @@ import { CopyStartCommand } from "@/components/copy-start-command";
 import { BenchmarkProofCells } from "@/components/benchmark-proof";
 import { LandingThemeToggle } from "@/components/landing-theme-toggle";
 import { LandingAutomates } from "@/components/landing-automates";
+import { LandingSmoothScroll } from "@/components/landing-smooth-scroll";
 
 /* Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
    Direction: a run receipt on an engineer's desk. Exact, unhurried, a little warm.
@@ -60,6 +61,7 @@ function RunLog() {
 
 export default function HomePage() {
   return <main className="lp" id="top">
+    <LandingSmoothScroll />
     <Ambient />
     <header className="lp-hero">
       <RunLog />
