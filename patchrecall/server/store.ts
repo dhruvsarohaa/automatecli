@@ -1,5 +1,5 @@
 import "./env";
-import { mkdir, readFile, rename, chmod, unlink, open, readdir, copyFile } from "node:fs/promises";
+import { mkdir, readFile, chmod, unlink, open, readdir, copyFile, stat } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -10,7 +10,7 @@ import { redact } from "./process";
 import { addTiming, beginTiming, emptyStats } from "./run-metrics";
 import { projectSource } from "./project-capabilities";
 import { storeSchemaIssues, validateStoreSchema } from "./store-schema";
-import { claimFileLock, claimStoreOwner } from "./store-lock";
+import { claimFileLock, claimStoreOwner, renameWithRetry } from "./store-lock";
 export { validateStoreSchema } from "./store-schema";
 
 import { fileURLToPath } from "node:url";
@@ -110,6 +110,21 @@ export function defaults(): Settings {
 const digest = (raw: string) => createHash("sha256").update(raw).digest("hex");
 const backupTime = (file: string) => Number(/^state-(\d+)/.exec(file)?.[1] || 0);
 const newestBackupsFirst = (left: string, right: string) => backupTime(right) - backupTime(left) || right.localeCompare(left);
+/**
+ * Which backups to keep out of `files`. Every save writes one, and a run saves several times a second, so "the newest five" would all
+ * be seconds old and a bad write noticed a minute later would have replaced every copy. The newest few are kept for interrupted writes,
+ * plus the newest backup at least 10 minutes old and the newest at least an hour old for damage that is noticed late.
+ */
+export function retainedBackups(files: string[], now = Date.now(), max = 5): Set<string> {
+  const ordered = [...files].sort(newestBackupsFirst), keep = new Set(ordered.slice(0, Math.max(1, max - 2)));
+  for (const minutes of [10, 60]) {
+    const older = ordered.find(file => now - backupTime(file) >= minutes * 60_000);
+    if (older) keep.add(older);
+  }
+  for (const file of ordered) { if (keep.size >= max) break; keep.add(file); }
+  return keep;
+}
+const STALE_TEMPORARY_MS = 5 * 60_000;
 export class StoreRecoveryError extends Error {
   constructor(message: string, public readonly stateFile: string) { super(message); this.name = "StoreRecoveryError"; }
 }
@@ -196,7 +211,7 @@ export class Store {
     if (!this.readOnly && !this.ownerRelease) this.ownerRelease = await claimStoreOwner(this.directory, this);
     let release = async () => {};
     try {
-      if (!this.readOnly) release = await this.acquireLock();
+      if (!this.readOnly) { release = await this.acquireLock(); await this.removeStaleTemporaries(); }
       if (existsSync(this.stateFile)) {
         const raw = await readFile(this.stateFile, "utf8");
         this.expectedStateDigest = digest(raw);
@@ -250,6 +265,21 @@ export class Store {
       throw error;
     } finally {
       await release();
+    }
+  }
+
+  /**
+   * A crash between writing a snapshot and renaming it leaves a full copy of the state under a temporary name. They are never read
+   * again, so each one is dead weight that grows with every unclean exit. Only files this store's own naming produced and that are
+   * clearly older than any save in progress are removed.
+   */
+  private async removeStaleTemporaries(): Promise<void> {
+    const candidates = [
+      ...(await readdir(this.directory).catch(() => [] as string[])).filter(file => /^state-\d+-\d+-[0-9a-f-]{36}\.tmp$/.test(file)).map(file => path.join(this.directory, file)),
+      ...(await readdir(this.backupsDir).catch(() => [] as string[])).filter(file => /^state-\d+-[0-9a-f-]{36}\.json\.tmp$/.test(file)).map(file => path.join(this.backupsDir, file)),
+    ];
+    for (const file of candidates) {
+      try { if (Date.now() - (await stat(file)).mtimeMs > STALE_TEMPORARY_MS) await unlink(file); } catch { /* Already gone, or still held: the next start tries again. */ }
     }
   }
 
@@ -313,9 +343,8 @@ export class Store {
       if (!existsSync(this.backupsDir)) return;
       const files = (await readdir(this.backupsDir)).filter((f) => f.startsWith("state-") && f.endsWith(".json"));
       if (files.length <= maxBackups) return;
-      files.sort(newestBackupsFirst);
-      const toDelete = files.slice(maxBackups);
-      for (const file of toDelete) await unlink(path.join(this.backupsDir, file));
+      const keep = retainedBackups(files, Date.now(), maxBackups);
+      for (const file of files) if (!keep.has(file)) await unlink(path.join(this.backupsDir, file));
     } catch (error) { throw new StoreRecoveryError(`Backup retention failed: ${error instanceof Error ? error.message : String(error)}`, this.stateFile); }
   }
 
@@ -326,8 +355,8 @@ export class Store {
     if ((currentRaw === undefined ? undefined : digest(currentRaw)) !== this.expectedStateDigest) throw Error("Saved state changed since this Store loaded it. Reload before saving; this stale writer cannot overwrite newer history.");
     const issues = storeSchemaIssues(this.data);
     if (issues.length) throw Error(`State cannot be saved: ${issues.join("; ")}`);
-    await mkdir(this.directory, { recursive: true });
-    await mkdir(this.backupsDir, { recursive: true });
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await mkdir(this.backupsDir, { recursive: true, mode: 0o700 });
 
     // Detailed streaming evidence is appended in batches; snapshots retain only a tail.
     const pending = this.pendingEvents.splice(0);
@@ -358,7 +387,7 @@ export class Store {
     }
     // A synced, atomically named backup exists before replacing primary state.
     // Backup failure stops the write and is visible through persistence status.
-    try { await this.writeBackup(snapshot); await rename(temp, this.stateFile); }
+    try { await this.writeBackup(snapshot); await renameWithRetry(temp, this.stateFile); }
     catch (error) { await unlink(temp).catch(() => {}); throw error; }
     this.expectedStateDigest = digest(snapshot);
     await chmod(this.stateFile, 0o600).catch(() => {});
@@ -373,13 +402,18 @@ export class Store {
     const handle = await open(temp, "wx", 0o600);
     try { await handle.writeFile(snapshot, "utf8"); await handle.sync(); }
     finally { await handle.close(); }
-    try { await rename(temp, file); }
+    try { await renameWithRetry(temp, file); }
     catch (error) { await unlink(temp).catch(() => {}); throw error; }
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
-    try { if (this.saving) await this.saving; if (this.dirty && !this.readOnly) await this.save(); }
+    try {
+      // A save that was already failing (a locked file, a full disk that has since cleared) still gets one more attempt before the
+      // process lets go of the data directory; only that final attempt's failure is reported.
+      if (this.saving) await this.saving.catch(() => {});
+      if (this.dirty && !this.readOnly) await this.save();
+    }
     finally {
       if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = undefined; }
       this.closed = true; await this.ownerRelease?.(); this.ownerRelease = undefined;

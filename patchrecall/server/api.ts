@@ -11,13 +11,13 @@ import { getDefaultRegistry } from "./engines";
 import { buildProjectOverview } from "./project-overview";
 import { buildMemoryTimeline } from "./memory-timeline";
 import { compareRuns } from "./history-summary";
-import { credentialNames, credentialPresence, saveCredential } from "./credentials";
+import { credentialNames, credentialPresence, credentialValueProblem, saveCredential } from "./credentials";
 import { canonicalizeEndpoints, codingModel, connectionHasKey, localModels } from "./connections";
 import { canonicalEndpoint, endpointKindFor } from "./endpoint-forms";
 import { AccountCliRepairEngine } from "./engines/account-cli";
 import { AIDER_STARTUP_TIMEOUT_MS } from "./engines/aider";
 import { accountCommand } from "./account-tools";
-import { greptileEnvironment } from "./env";
+import { gitEnvironment, greptileEnvironment, projectEnvironment } from "./env";
 import { indexRepository } from "./repository-context";
 import { IssueService, localIssues, sortIssues } from "./project-issues";
 import { SecurityScanService, findingCheck, scanSummary, securityIssues } from "./security-scan";
@@ -38,7 +38,9 @@ import { summarizeMetrics } from "./run-metrics";
 import { candidateVerified } from "./verification";
 import { explainError } from "./user-errors";
 
-const command = z.object({ command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(60), restartPolicy: z.enum(["rerun", "manual"]).optional() });
+// The saved-state schema refuses a NUL byte in a command. It must be refused here too: otherwise the project is changed in memory,
+// the save that follows fails, and every later save fails with it until the app restarts.
+const command = z.object({ command: z.string().trim().min(1).max(1000).refine(value => !value.includes("\0"), "A command cannot contain a NUL byte."), args: z.array(z.string().max(4000).refine(value => !value.includes("\0"), "A command argument cannot contain a NUL byte.")).max(60), restartPolicy: z.enum(["rerun", "manual"]).optional() });
 // Keys can be sent to any of these endpoints, so plain HTTP is only accepted on loopback.
 const endpointSchema = z.string().max(1000).refine(value => { if (!value) return true; try { modelEndpoint(value); return true; } catch { return false; } }, "Use HTTPS or loopback HTTP, without credentials or query parameters.");
 const codingConnectionSchema = z.object({ mode: z.enum(["api", "local", "account"]), provider: z.enum(["openai", "anthropic", "gemini", "openrouter", "compatible", "ollama"]), baseUrl: endpointSchema.optional(), tool: z.enum(["codex", "claude", "antigravity"]).optional(), executable: command.optional() }).refine(value => value.mode !== "local" || ["ollama", "compatible"].includes(value.provider), "Local connections require Ollama or an OpenAI-compatible server.").refine(value => value.mode !== "api" || value.provider !== "ollama", "Use the local model connection for Ollama.");
@@ -55,21 +57,61 @@ const settingsSchema = z.object({ reviewMode: z.enum(["selected-model", "greptil
   phaseTimeoutSeconds: z.record(z.string().regex(/^[a-z0-9-]{1,60}$/), z.number().int().min(1).max(1800)).optional(),
   modelCapacity: z.strictObject({ contextTokens: z.number().int().min(512).max(1048576).optional(), outputTokens: z.number().int().positive().max(1048576).optional(), queueTimeoutSeconds: z.number().int().min(1).max(1800).optional() }).optional(),
   engineRegistry: engineRegistrySchema, reviewPolicy: z.enum(["required", "best_effort"]).optional(), codingBaseUrl: endpointSchema.optional(), modelReview: z.object({ baseUrl: endpointSchema.refine(value => !!value, "Set a reviewer endpoint."), model: z.string().trim().max(200) }).optional(), memoryPolicy: z.enum(["required", "optional", "local_only"]).optional(), learning: z.object({ enabled: z.boolean() }).optional(), codingConnection: codingConnectionSchema.optional(), accountExecutables: z.object({ codex: command.optional(), claude: command.optional(), antigravity: command.optional() }).optional() }).refine(value => !value.codingConnection || /^[\w./:-]*$/.test(value.model), "Use a model identifier without spaces or shell characters.");
-const projectSchema = z.object({ name: z.string().trim().min(1).max(100), baseBranch: z.string().min(1).max(300), setup: z.array(command).max(8), checks: z.array(command).max(8),
+const projectSchema = z.object({ name: z.string().trim().min(1).max(100), baseBranch: z.string().min(1).max(300).refine(value => safeBranchName(value), "Use a valid branch name: no leading dash, spaces, control characters, or the sequences .. @{ // ~ ^ : ? * [ \\."), setup: z.array(command).max(8), checks: z.array(command).max(8),
   runtime: z.object({ mode: z.enum(["host", "container"]), image: z.string().max(200).optional() }).optional() });
-const connectionSchema = z.object({ path: z.string().trim().min(1).max(2000).optional(), url: z.string().trim().min(1).max(2000).optional() })
+const connectionSchema = z.object({ path: z.string().trim().min(1).max(2000).refine(value => !value.includes("\0"), "Enter a directory path without NUL bytes.").optional(), url: z.string().trim().min(1).max(2000).optional() })
   .refine(value => Boolean(value.path) !== Boolean(value.url), "Choose one GitHub URL or one local directory.");
 
-function json(res: ServerResponse, code: number, value: unknown) {
-  res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(value));
+/** An error that already knows the status the client should see; anything else is a 400, or a 500 for a storage fault. */
+export class HttpError extends Error {
+  // Not called `status`: explainError reads a numeric `status` as an HTTP reply from a model server.
+  constructor(public readonly httpStatus: number, message: string) { super(message); this.name = "HttpError"; }
 }
-async function body(req: IncomingMessage) {
-  let text = "";
-  for await (const chunk of req) { text += chunk; if (text.length > 100_000) throw new Error("Request is too large."); }
-  return JSON.parse(text || "{}");
+export const MAX_BODY_BYTES = 100_000;
+const BODY_DEADLINE_MS = 30_000;
+// Faults of this machine rather than of the request. Missing files and permission errors usually trace back to a path the user typed, so they stay 400.
+const STORAGE_FAULTS = new Set(["ENOSPC", "EIO", "EMFILE", "ENFILE", "EROFS", "EDQUOT", "ENOMEM"]);
+export function statusFor(error: unknown): number {
+  if (error instanceof HttpError) return error.httpStatus;
+  if (error instanceof z.ZodError) return 400;
+  return STORAGE_FAULTS.has((error as NodeJS.ErrnoException | undefined)?.code || "") ? 500 : 400;
 }
+function json(res: ServerResponse, code: number, value: unknown, headers: Record<string, string> = {}) {
+  res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers }); res.end(JSON.stringify(value));
+}
+/**
+ * The JSON body, limited in bytes (not characters) and in time. Chunks are joined as bytes and decoded once, so a multi-byte character
+ * that straddles two chunks is not corrupted. A declared oversize body is refused without reading it, and a client that stalls is cut off.
+ */
+export async function body(req: Pick<IncomingMessage, "headers"> & AsyncIterable<unknown>, deadlineMs = BODY_DEADLINE_MS) {
+  const declared = Number(req.headers?.["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) throw new HttpError(413, "Request is too large.");
+  const chunks: Buffer[] = []; let size = 0, timer: NodeJS.Timeout | undefined;
+  const read = (async () => {
+    for await (const chunk of req) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+      size += bytes.length; if (size > MAX_BODY_BYTES) throw new HttpError(413, "Request is too large.");
+      chunks.push(bytes);
+    }
+  })();
+  read.catch(() => {});
+  const stalled = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new HttpError(408, "The request body took too long to arrive.")), deadlineMs); timer.unref?.(); });
+  try { await Promise.race([read, stalled]); } finally { clearTimeout(timer); }
+  const text = Buffer.concat(chunks).toString("utf8");
+  try { return JSON.parse(text || "{}"); } catch { throw new HttpError(400, "The request body is not valid JSON."); }
+}
+/** PORT as a real TCP port. `Number("abc")` is NaN, and listen(NaN) quietly picks a random port the origin check then refuses. */
+export function listenPort(value: string | undefined, fallback = 3000): number {
+  if (value === undefined || value === "") return fallback;
+  const port = Number(value);
+  if (!/^\d+$/.test(value.trim()) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`PORT must be a whole number from 1 to 65535, not "${value}".`);
+  return port;
+}
+/** A branch name is passed to Git as an argument, so it must not read as an option or contain characters Git refuses in a ref. */
+export const safeBranchName = (value: string) => !/^-|\.\.|@\{|\/\/|[\s\x00-\x1f\x7f~^:?*[\\]|[./]$|\.lock$/.test(value) && !value.startsWith("/");
+const noNul = (value: string) => !value.includes("\0");
 // Every response refuses to be framed, so another page can't overlay the workspace and steer clicks.
-export const SECURITY_HEADERS = { "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'", "X-Content-Type-Options": "nosniff" } as const;
+export const SECURITY_HEADERS = { "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin" } as const;
 export function applySecurityHeaders(res: Pick<ServerResponse, "setHeader">) {
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
 }
@@ -194,10 +236,10 @@ export class Api {
     const graph = graphMemoryEnabled(settings);
     // Background repository analysis shares the model server; a check queued behind it would time out without saying why.
     const [git, coding, review, memory] = await this.intelligence.whileForeground(() => Promise.allSettled([
-      execute({ command: "git", args: ["--version"] }, { timeoutMs: 10_000 }),
+      execute({ command: "git", args: ["--version"] }, { timeoutMs: 10_000, inheritEnv: false, env: gitEnvironment() }),
       repair.checkReadiness
         ? repair.checkReadiness(settings)
-        : execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: AIDER_STARTUP_TIMEOUT_MS }),
+        : execute({ command: settings.aider.command, args: [...settings.aider.args, "--version"] }, { timeoutMs: AIDER_STARTUP_TIMEOUT_MS, inheritEnv: false, env: projectEnvironment() }),
       reviewer.checkReadiness
         ? reviewer.checkReadiness(project || {} as Project, settings, undefined, { probeLocal: true })
         : Promise.resolve(undefined),
@@ -240,7 +282,7 @@ export class Api {
       if (req.method === "GET" && route === "/api/credentials") return json(res, 200, { keys: credentialPresence() });
       if (req.method === "POST" && route === "/api/credentials") {
         if (this.workflow.busy()) throw new Error("Wait for the current run before changing credentials.");
-        const input = z.object({ name: z.enum(credentialNames), value: z.string().trim().max(8000).refine(value => !/[\r\n]/.test(value), "Enter a single-line credential.") }).parse(await body(req));
+        const input = z.object({ name: z.enum(credentialNames), value: z.string().trim().max(8000).refine(value => !credentialValueProblem(value), "Enter a single-line credential without control characters.") }).parse(await body(req));
         return json(res, 200, { keys: await saveCredential(this.store.directory, input.name, input.value) });
       }
       if (req.method === "POST" && route === "/api/connections/check") {
@@ -336,7 +378,7 @@ export class Api {
         return json(res, 202, await this.imports.start(connectionSchema.parse(await body(req))));
       }
       if (req.method === "POST" && route === "/api/folders/inspect") {
-        const input = z.object({ path: z.string().trim().min(1).max(2000) }).parse(await body(req));
+        const input = z.object({ path: z.string().trim().min(1).max(2000).refine(noNul, "Enter a directory path without NUL bytes.") }).parse(await body(req));
         return json(res, 200, await this.folders.inspect(input.path));
       }
       if (req.method === "POST" && route === "/api/folders/import") {
@@ -683,14 +725,16 @@ export class Api {
       if (req.method === "GET" && artifactRoute) {
         const run = this.store.data.runs.find(r => r.id === artifactRoute[1]);
         if (!run) return json(res, 404, { error: "Run not found." });
-        const patch = await readFile(path.join(this.workflow.artifacts(run), "candidate.patch"), "utf8");
+        const patch = await readFile(path.join(this.workflow.artifacts(run), "candidate.patch"), "utf8").catch(error => { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "No candidate patch has been written for this run yet."); throw error; });
         res.writeHead(200, { "Content-Type": "text/plain", "Content-Disposition": `attachment; filename="automatecli-${run.id.slice(0, 8)}.patch"`, "Cache-Control": "no-store" }); res.end(patch); return;
       }
       return json(res, 404, { error: "Unknown application endpoint." });
     } catch (error) {
       // Request validation reads as field messages; anything else that is a raw low-level error (fetch failed, a bare timeout, ENOENT) gets a sentence with the fix.
-      const message = error instanceof z.ZodError ? error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; ") : explainError(error);
-      if (!res.headersSent && !res.destroyed) json(res, 400, { error: redact(message) });
+      const message = error instanceof z.ZodError ? error.issues.map(issue => issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message).join("; ") : explainError(error);
+      const status = statusFor(error);
+      // A refused or abandoned body is still arriving; tell the client the connection ends here instead of reading the rest.
+      if (!res.headersSent && !res.destroyed) json(res, status, { error: redact(message) }, status === 413 || status === 408 ? { Connection: "close" } : {});
     }
   }
 }

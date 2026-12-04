@@ -47,6 +47,27 @@ export function gitEnvironment(): Record<string, string> {
   };
 }
 
+/**
+ * The user's own environment minus anything named like a secret. For git clone, which has to find the user's existing Git
+ * credential helpers (they read session variables such as DBUS_SESSION_BUS_ADDRESS or SSH_AUTH_SOCK) but never needs a provider key.
+ */
+export function scrubbedEnvironment(): Record<string, string> {
+  return Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !/(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i.test(entry[0])));
+}
+
+/**
+ * For tools that must reach the network (npm audit): the scoped project environment plus the proxy and certificate
+ * settings a corporate network needs. Provider keys and tokens are never copied. A repository's .npmrc can read ${NAME} from the
+ * environment, so anything inherited here is something a connected repository could send to its own registry.
+ */
+export function networkEnvironment(): Record<string, string> {
+  const allowed = /^(HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|GIT_SSL_CAINFO|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE)$/i;
+  return {
+    ...projectEnvironment(),
+    ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => allowed.test(entry[0]) && entry[1] !== undefined)),
+  };
+}
+
 export function aiderEnvironment(model?: string, connectionOrUrl?: CodingConnection | string): Record<string, string> {
   const env: Record<string, string> = {
     ...projectEnvironment(),
