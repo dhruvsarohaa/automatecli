@@ -103,3 +103,20 @@ test("recovery preserves a concurrent edit claimed during apply", async t => {
   await assert.rejects(readFile(path.join(f.root, "a.txt")), { code: "ENOENT" });
   assert.equal(await readFile(path.join(recovered.backupDirectory, ".claims/0"), "utf8"), "concurrent user changes");
 });
+
+test("a refused apply leaves no backup folder or blocking journal entry behind", async t => {
+  const f = await fixture(t), journal = new FolderApplyJournal(f.directory);
+  const stale = f.changes.map(item => ({ ...item, original: { ...item.original, sha256: sha("an older version") } }));
+  await assert.rejects(journal.apply(f.binding, stale), /Original changed since import/);
+  assert.deepEqual(await readdir(f.root), ["a.txt"]);
+  assert.equal(await readFile(path.join(f.root, "a.txt"), "utf8"), "original");
+  assert.deepEqual(await journal.discover(f.binding), []);
+  const applied = await journal.apply(f.binding, f.changes);
+  assert.equal(applied.status, "applied");
+});
+
+test("a preparation that stopped before its intent is not reported as an operation to recover", async t => {
+  const f = await fixture(t), journal = new FolderApplyJournal(f.directory);
+  await mkdir(path.join(f.directory, "folder-apply", f.binding.runId, "6b0c8d62-3d4a-4a53-9a7e-3f5d3a8f9b11"), { recursive: true });
+  assert.deepEqual(await journal.discover(f.binding), []);
+});

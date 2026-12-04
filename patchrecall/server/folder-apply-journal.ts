@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, realpath, mkdir, open, rename, link, unlink, readdir, readFile } from "node:fs/promises";
+import { lstat, realpath, mkdir, open, rename, link, unlink, readdir, readFile, rm } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
@@ -112,26 +112,36 @@ export class FolderApplyJournal {
   private async prepare(binding: FolderApplyBinding, changes: FolderApplyChange[]): Promise<Loaded> {
     binding = bindingSchema.parse(binding); const root = await rootAt(binding.root), rootInfo = await lstat(root);
     const operationId = randomUUID(), directory = this.operationDirectory(binding, operationId), backup = path.join(root, `.automatecli-backup-${operationId}`);
-    await mkdir(directory, { recursive: true }); await rootAt(directory); await mkdir(backup); const backupInfo = await lstat(backup);
-    const paths: Job["paths"] = [];
-    for (const [index, change] of changes.entries()) {
-      relative.parse(change.path);
-      let before: Identity | null = null, after: Identity | null = null;
-      if (change.original) {
-        const original = await readBounded(root, change.path);
-        if (original.identity.sha256 !== change.original.sha256 || (process.platform !== "win32" && original.identity.mode !== change.original.mode)) throw Error(`Original changed since import: ${change.path}`);
-        before = original.identity; await writeDurable(backup, change.path, original.bytes, before.mode);
-        if (!sameContent((await readBounded(backup, change.path)).identity, before)) throw Error("Original backup verification failed.");
-      } else if (await exists(root, change.path)) throw Error(`New path is occupied: ${change.path}`);
-      if (change.action === "write") {
-        if (!change.bytes) throw Error("Missing staged candidate bytes.");
-        await writeDurable(backup, `.candidates/${index}`, change.bytes, change.mode);
-        after = (await readBounded(backup, `.candidates/${index}`)).identity;
+    let job: Job, jobDigest: string;
+    try {
+      await mkdir(directory, { recursive: true }); await rootAt(directory); await mkdir(backup); const backupInfo = await lstat(backup);
+      const paths: Job["paths"] = [];
+      for (const [index, change] of changes.entries()) {
+        relative.parse(change.path);
+        let before: Identity | null = null, after: Identity | null = null;
+        if (change.original) {
+          const original = await readBounded(root, change.path);
+          if (original.identity.sha256 !== change.original.sha256 || (process.platform !== "win32" && original.identity.mode !== change.original.mode)) throw Error(`Original changed since import: ${change.path}`);
+          before = original.identity; await writeDurable(backup, change.path, original.bytes, before.mode);
+          if (!sameContent((await readBounded(backup, change.path)).identity, before)) throw Error("Original backup verification failed.");
+        } else if (await exists(root, change.path)) throw Error(`New path is occupied: ${change.path}`);
+        if (change.action === "write") {
+          if (!change.bytes) throw Error("Missing staged candidate bytes.");
+          await writeDurable(backup, `.candidates/${index}`, change.bytes, change.mode);
+          after = (await readBounded(backup, `.candidates/${index}`)).identity;
+        }
+        paths.push({ path: change.path, action: change.action, before, after });
       }
-      paths.push({ path: change.path, action: change.action, before, after });
+      job = jobSchema.parse({ version: 1, operationId, binding, rootDev: String(rootInfo.dev), rootIno: String(rootInfo.ino), backupDev: String(backupInfo.dev), backupIno: String(backupInfo.ino), createdAt: new Date().toISOString(), paths });
+      await atomicJson(directory, "intent.json", job); jobDigest = jsonHash(job);
+    } catch (error) {
+      // Nothing in the source folder has been touched before the intent exists. Do not leave a backup folder in the
+      // user's directory or an unreadable operation that would block every later apply.
+      if (!await lstat(path.join(directory, "intent.json")).then(() => true, () => false)) {
+        await rm(backup, { recursive: true, force: true }).catch(() => {}); await rm(directory, { recursive: true, force: true }).catch(() => {});
+      }
+      throw error;
     }
-    const job = jobSchema.parse({ version: 1, operationId, binding, rootDev: String(rootInfo.dev), rootIno: String(rootInfo.ino), backupDev: String(backupInfo.dev), backupIno: String(backupInfo.ino), createdAt: new Date().toISOString(), paths });
-    await atomicJson(directory, "intent.json", job); const jobDigest = jsonHash(job);
     const loaded: Loaded = { job, jobDigest, revision: 0, digest: jobDigest, receipts: [], directory, backup };
     await this.boundary("prepared", loaded); return loaded;
   }
@@ -176,6 +186,8 @@ export class FolderApplyJournal {
     if (names.length > 1000) throw Error("Too many folder apply operations; preserve history before applying again.");
     const result: FolderRecoverySummary[] = [];
     for (const name of names.filter(name => z.string().uuid().safeParse(name).success)) {
+      // An operation with no intent never reached the source folder (its preparation stopped first), so it has nothing to recover and must not block a new apply.
+      if (!await lstat(path.join(parent, name, "intent.json")).then(() => true, error => { if (error.code === "ENOENT") return false; throw error; })) continue;
       try { result.push(await this.summarize(await this.load(binding, name))); }
       catch (error) { result.push({ operationId: name, revision: 0, digest: "", runId: binding.runId, projectId: binding.projectId, snapshotId: binding.snapshotId, candidateSha: binding.candidateSha, status: "invalid", backupDirectory: path.join(binding.root, `.automatecli-backup-${name}`), paths: [], applied: [], restored: [], conflicts: [{ path: "Recovery journal", reason: (error as Error).message }] }); }
     }
