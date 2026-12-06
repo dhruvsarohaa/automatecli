@@ -28,10 +28,36 @@ function noOp(program: string, args: string[]): string | undefined {
   return undefined;
 }
 
-/** A shell wrapper such as `sh -c "git status && exit 0"` is weak only when every statement in it is. */
+/** A statement that succeeds whatever ran before it, so a failure ahead of it in the same list is lost. */
+function alwaysSucceeds(statement: string): boolean {
+  const [program = "", ...args] = statement.trim().split(/\s+/).map(token => token.replace(/^["']|["']$/g, ""));
+  const name = BASE(program);
+  if (name === "exit") return args.length === 0 || /^0+$/.test(args[0]);
+  return name === "true" || name === ":" || PRINTS.has(name);
+}
+
+/**
+ * A script exits with the status of its last list element. `npm test; echo done` and `npm test || true` exit 0 whatever the tests
+ * do, so a pass from them is not evidence. `npm test && echo done` is not flagged: when the tests fail, the script fails with them.
+ * After `set -e` the script stops at the first failure, so `;` keeps failures and nothing is flagged.
+ */
+function swallowsFailure(script: string): string | undefined {
+  if (/(?:^|[\s;&|])set\s+-[a-z]*e/.test(script)) return undefined;
+  const lists = script.split(/;|\r?\n/).map(item => item.trim()).filter(Boolean);
+  const last = lists[lists.length - 1];
+  if (!last) return undefined;
+  const alternatives = last.split("||").map(item => item.trim());
+  if (alternatives.length > 1 && alwaysSucceeds(alternatives[alternatives.length - 1])) return `\`|| ${alternatives[alternatives.length - 1]}\` makes the script succeed even when the command before it fails`;
+  if (lists.length > 1 && !/&&|\|/.test(last) && alwaysSucceeds(last)) return `its exit status comes only from its last statement (${last}), so a failure earlier in the script is ignored`;
+  return undefined;
+}
+
+/** A shell wrapper such as `sh -c "git status && exit 0"` is weak only when every statement in it is, or when it discards the failure of the rest. */
 function scriptNoOp(script: string): string | undefined {
   const statements = script.split(/&&|\|\||;|\r?\n|\|/).map(item => item.trim()).filter(Boolean);
   if (!statements.length) return "the script is empty";
+  const swallowed = swallowsFailure(script);
+  if (swallowed) return swallowed;
   const reasons: string[] = [];
   for (const statement of statements) {
     const [program, ...args] = statement.split(/\s+/).map(token => token.replace(/^["']|["']$/g, ""));

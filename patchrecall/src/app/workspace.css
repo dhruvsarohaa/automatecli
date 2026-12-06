@@ -606,3 +606,18 @@ summary:focus-visible { outline: 2px solid var(--accent); }
 :is(.tracker-step-card, .plan-phase-card)[data-phase-status="verified"] :is(.step-card-icon, .plan-phase-num) {
   color: var(--success-text); background: var(--success-surface);
 }
+
+/* Workbench states: skip link, failed first load, stale results and unverified candidate reasons. All colours come from theme tokens. */
+.skip-link { position: absolute; inset-inline-start: var(--space-2); top: calc(-1 * var(--space-12)); z-index: 100; padding: var(--space-2) var(--space-4); background: var(--surface); color: var(--accent); border: 1px solid var(--accent); border-radius: var(--radius-control); font-size: var(--text-meta); line-height: var(--leading-meta); }
+.skip-link:focus { top: var(--space-2); }
+#workspace-main:focus { outline: none; }
+.loading-failed { text-align: center; padding-inline: var(--space-4); }
+.loading-failed h2 { font-size: var(--text-component); line-height: var(--leading-component); font-weight: var(--weight-medium); margin: 0; }
+.loading-failed p { max-width: 52ch; margin: 0; }
+.check-stale { color: var(--warning-text); background: var(--warning-surface); }
+.check-stale > span { overflow-wrap: anywhere; }
+.check-commit { margin-inline-start: auto; font-size: var(--text-meta); color: var(--text-secondary); }
+.check-commit[data-identity="different"], .check-commit[data-identity="missing"] { color: var(--warning-text); }
+.receipt-reasons { margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); font-size: 14px; line-height: 22px; color: var(--text-primary); }
+.run-stale-notice { border-block-end: 1px solid var(--border); background: var(--warning-surface); color: var(--warning-text); }
+.worktree-path small { color: var(--warning-text); }

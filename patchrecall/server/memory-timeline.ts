@@ -2,6 +2,8 @@ import type { FactTombstone, MemoryReceipt, Project, Run } from "./types";
 import { checkPassed } from "./diagnostics";
 import { candidateVerified } from "./verification";
 
+const MIN_TEXT_MATCH = 12;
+
 export interface MemoryTimelineItem {
   id: string;
   kind: "accepted" | "outcome";
@@ -70,7 +72,8 @@ export function buildMemoryTimeline(project: Project, runs: Run[] = [], tombston
             return true;
           }
           // Check if fact text contains or matches convention note
-          if (typeof fact.fact === "string" && (fact.fact.includes(noteText) || noteText.includes(fact.fact))) {
+          // Containment of a very short string proves nothing: every note contains an empty fact, and a one-word note is inside most facts.
+          if (typeof fact.fact === "string" && fact.fact.trim().length >= MIN_TEXT_MATCH && noteText.length >= MIN_TEXT_MATCH && (fact.fact.includes(noteText) || noteText.includes(fact.fact.trim()))) {
             return true;
           }
           // Check commit SHA

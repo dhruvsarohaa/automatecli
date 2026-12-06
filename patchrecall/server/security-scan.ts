@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { execute } from "./process";
+import { gitEnvironment, networkEnvironment } from "./env";
 import type { Command, Project } from "./types";
 import type { ProjectIssue } from "./project-issues";
 import type { AdvisorySnapshot, DependencySource, FindingCheckCapability, PinnedAdvisory } from "./security-evidence";
@@ -117,13 +118,21 @@ function npmCli(): string | null {
   const candidates = [process.env.npm_execpath, path.join(beside, "node_modules", "npm", "bin", "npm-cli.js"), path.join(beside, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")];
   return candidates.find((candidate): candidate is string => Boolean(candidate) && /npm-cli\.js$/.test(candidate!) && existsSync(candidate!)) || null;
 }
-const runNpmAudit: AuditRunner = async cwd => {
-  const cli = npmCli(), invoke = (args: string[]) => execute(cli ? { command: process.execPath, args: [cli, ...args] } : { command: "npm", args }, { cwd, timeoutMs: 90_000 });
-  const version = await invoke(["--version"]);
-  if (version.code !== 0 || !/^\d+\.\d+\.\d+/.test(version.stdout.trim())) throw new Error("The npm scanner version could not be established.");
-  const result = await invoke(["audit", "--json", "--package-lock-only", "--ignore-scripts"]);
-  return { ...result, scannerVersion: version.stdout.trim() };
-};
+/**
+ * npm runs in the connected repository, where a .npmrc can interpolate ${NAME} from the environment into a registry address or token.
+ * It therefore gets only the scoped network environment, never the process's provider keys or tokens. A private registry is
+ * reached through the user's own ~/.npmrc.
+ */
+export function createNpmAuditRunner(run: typeof execute = execute): AuditRunner {
+  return async cwd => {
+    const cli = npmCli(), invoke = (args: string[]) => run(cli ? { command: process.execPath, args: [cli, ...args] } : { command: "npm", args }, { cwd, timeoutMs: 90_000, inheritEnv: false, env: networkEnvironment() });
+    const version = await invoke(["--version"]);
+    if (version.code !== 0 || !/^\d+\.\d+\.\d+/.test(version.stdout.trim())) throw new Error("The npm scanner version could not be established.");
+    const result = await invoke(["audit", "--json", "--package-lock-only", "--ignore-scripts"]);
+    return { ...result, scannerVersion: version.stdout.trim() };
+  };
+}
+const runNpmAudit = createNpmAuditRunner();
 
 async function source(project: Project): Promise<DependencySource> {
   const [lock, manifest] = await Promise.all([readFile(path.join(project.path, "package-lock.json")), readFile(path.join(project.path, "package.json"))])
@@ -131,7 +140,7 @@ async function source(project: Project): Promise<DependencySource> {
   const inspected = inspectLockfile(lock.toString("utf8")), parsedManifest = JSON.parse(manifest.toString("utf8"));
   if (!object(parsedManifest)) throw new Error("package.json is malformed.");
   validateDependencyGraph(inspected.lock, parsedManifest);
-  const revision = await execute({ command: "git", args: ["rev-parse", "--verify", "HEAD"] }, { cwd: project.path, timeoutMs: 10_000 }).then(result => result.code === 0 && /^[a-f0-9]{40,64}$/.test(result.stdout.trim()) ? result.stdout.trim() : undefined).catch(() => undefined);
+  const revision = await execute({ command: "git", args: ["-c", "core.fsmonitor=false", "rev-parse", "--verify", "HEAD"] }, { cwd: project.path, timeoutMs: 10_000, inheritEnv: false, env: gitEnvironment() }).then(result => result.code === 0 && /^[a-f0-9]{40,64}$/.test(result.stdout.trim()) ? result.stdout.trim() : undefined).catch(() => undefined);
   return { lockfile: "package-lock.json", lockfileSha256: hash(lock), manifestSha256: hash(manifest), capturedAt: new Date().toISOString(), ...(revision ? { revision } : {}) };
 }
 const sameSource = (a?: DependencySource, b?: DependencySource) => Boolean(a && b && a.lockfileSha256 === b.lockfileSha256 && a.manifestSha256 === b.manifestSha256 && a.revision === b.revision);

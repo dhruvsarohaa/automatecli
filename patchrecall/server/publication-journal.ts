@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rename } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Run } from "./types";
@@ -47,7 +47,9 @@ export class PublicationJournal {
     let text: string;
     try { text = await readFile(this.file(runId), "utf8"); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
-    const value = JSON.parse(text);
+    let value: any;
+    try { value = JSON.parse(text); }
+    catch { throw new Error("Publication operation file is not valid JSON, possibly from an interrupted write. Its file is preserved; recover the journal before retrying."); }
     if (value?.version !== 1) throw new Error("This publication operation uses an unsupported version. Its file is preserved; update AutomateCLI before retrying.");
     const hashes = [value.candidateSha, value.tree, value.parentSha, value.remoteBaseSha, ...(value.sha ? [value.sha] : [])];
     if (value.runId !== runId || !hashes.every(hash => typeof hash === "string" && /^[a-f0-9]{40,64}$/.test(hash)) ||
@@ -73,9 +75,11 @@ export class PublicationJournal {
     await mkdir(path.dirname(file), { recursive: true });
     const temporary = `${file}.${randomUUID()}.tmp`;
     const handle = await open(temporary, "wx", 0o600);
-    try { await handle.writeFile(JSON.stringify(operation, null, 2)); await handle.sync(); }
-    finally { await handle.close(); }
-    await rename(temporary, file);
+    try {
+      try { await handle.writeFile(JSON.stringify(operation, null, 2)); await handle.sync(); }
+      finally { await handle.close(); }
+      await rename(temporary, file);
+    } catch (error) { await rm(temporary, { force: true }).catch(() => {}); throw error; }
   }
   async archive(operation: PublicationOperation) {
     await rename(this.file(operation.runId), path.join(this.directory, "contributions", `${operation.runId}.${operation.id}.operation.archived.json`));

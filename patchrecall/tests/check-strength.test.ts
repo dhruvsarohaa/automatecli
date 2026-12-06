@@ -20,6 +20,20 @@ test("real tests and commands that can fail are not flagged", () => {
   ]) assert.equal(weakCheckReason(command), undefined, `${command.command} ${command.args.join(" ")}`);
 });
 
+test("scripts that discard the failure of a real test are weak", () => {
+  for (const script of ["npm test || true", "npm test || exit 0", "npm test; echo done", "npm test\necho done", "npm test || :", "npm run build; npm test || true"]) {
+    assert.match(weakCheckReason(c("sh", "-c", script)) ?? "", /succeed|ignored/, script);
+  }
+  assert.ok(weakCheckReason(c("powershell", "-Command", "npm test; Write-Host done")));
+  assert.ok(weakCheckReason(c("cmd", "/c", "npm test || exit 0")));
+});
+
+test("scripts that keep a test's failure are not weak", () => {
+  for (const script of ["npm test && echo done", "npm test; exit $?", "set -e; npm test; echo done", "npm test || exit 1", "npm run lint || true; npm test", "npm test | tee test.log", "npm test; npm run lint"]) {
+    assert.equal(weakCheckReason(c("sh", "-c", script)), undefined, script);
+  }
+});
+
 test("only a configuration made entirely of such checks counts as having no test", () => {
   assert.equal(onlyWeakChecks([]), false, "no checks is a different problem, reported elsewhere");
   assert.equal(onlyWeakChecks([c("git", "status")]), true);

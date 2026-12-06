@@ -57,7 +57,15 @@ export class MemoryJournal {
     const temporary = this.file(entry.receipt.id) + ".tmp";
     const handle = await open(temporary, "w", 0o600);
     try { await handle.writeFile(JSON.stringify(entry, null, 2)); await handle.sync(); } finally { await handle.close(); }
-    await rename(temporary, this.file(entry.receipt.id));
+    // Windows refuses to replace a file another process (an indexer, an antivirus scan) has open. Retry briefly rather than failing the
+    // remember phase after the payload is already safely on disk.
+    for (let attempt = 0; ; attempt++) {
+      try { await rename(temporary, this.file(entry.receipt.id)); return; }
+      catch (error) {
+        if (attempt >= 6 || !["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code || "")) throw error;
+        await new Promise(resolve => setTimeout(resolve, 40 * (attempt + 1)));
+      }
+    }
   }
 
   private async publish(entry: Entry) {
@@ -94,11 +102,16 @@ export class MemoryJournal {
     const classification = verified ? kind : "diagnostic";
     const hash = createHash("sha256").update([run.id, run.attempt, run.reviewedSha || run.snapshotId || "", classification, classification === "diagnostic" ? `${run.status}:${run.error || ""}` : "", note || ""].join(":" )).digest("hex").slice(0, 32);
     const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20)}`;
-    try {
-      const existing = JSON.parse(await readFile(this.file(id), "utf8")) as Entry;
-      await this.publish(existing);
-      return existing.receipt;
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const name = `${id}.json`;
+    let text: string | undefined;
+    try { text = await readFile(this.file(id), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    if (text !== undefined) {
+      // A record that cannot be read back is quarantined and written again from the run, not allowed to fail the remember phase for good.
+      let existing: unknown;
+      try { existing = JSON.parse(text); } catch { existing = undefined; }
+      if (this.isValidEntry(existing, name)) { await this.publish(existing); return existing.receipt; }
+      await this.quarantine(name, `Unreadable or invalid journal record found while saving ${name}`);
+    }
     const project = { ...original, namespace: verified ? original.namespace : `${original.namespace}__diagnostics` };
     const entry: Entry = JSON.parse(redact(JSON.stringify({
       receipt: { id, kind: classification, status: run.settings.memoryPolicy === "local_only" ? "local_only" : graphMemoryEnabled(run.settings) && graphAllowed(original) ? "pending" : "local", createdAt: now(), attempts: 0 }, runId: run.id, project, settings: run.settings,

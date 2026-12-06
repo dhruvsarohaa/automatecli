@@ -19,6 +19,7 @@ export function CandidateReceipt({ run }: { run: Run }) {
     </dl>
     {mismatchedChecks && <p>Some check commits are missing or differ from the candidate.</p>}
     {run.candidateSha && run.reviewedSha && run.candidateSha !== run.reviewedSha && <p>The reviewed commit differs from the candidate.</p>}
-    {eligibility.blockers.filter(blocker => blocker.code.startsWith("integrity") || blocker.code === "check_plan" || blocker.code === "weak_checks").map((blocker, index) => <p key={index}>{blocker.reason}</p>)}
+    {/* Every reason the candidate is not verified is listed once; the two identity notes above already state their own. */}
+    {!verified && <ul className="receipt-reasons" aria-label="Why this candidate is not verified">{eligibility.blockers.filter(blocker => !(blocker.code === "check_identity" && mismatchedChecks) && !(blocker.code === "review" && run.candidateSha && run.reviewedSha && run.candidateSha !== run.reviewedSha)).map((blocker, index) => <li key={index}>{blocker.reason}</li>)}</ul>}
   </section>;
 }
